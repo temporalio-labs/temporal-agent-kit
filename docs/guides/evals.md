@@ -346,6 +346,7 @@ task queue. You can also register `AgentExperiment` yourself.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
+- `dataset_id` groups the builder's tasks into a named dataset. Omit it to run the tasks inline.
 - `variants` lists the agent configurations to compare. Each variant has a unique ID and can
   supply the agent's full initialization data in `start_data`, such as a system prompt. Omit
   `start_data` to use the agent's normal startup behavior.
@@ -408,9 +409,36 @@ A stand-alone suite also takes `EvalSuiteInput`. Build it with `EvalSuiteInput.o
 
 Params models are frozen, strict, and forbid unknown fields. Params arrive as JSON, so a suite validates them as JSON: a `date` field accepts an ISO date string, but `true` or `"20"` never becomes the number 20.
 
+### Run specific tasks
+
+Add the tasks you want to run with `ExperimentBuilder.task()`. The Python example above
+runs two inline tasks. You can also pass a JSON request directly to `AgentExperiment.run`.
+Supply exactly one of `tasks` or `dataset`. Each task needs an ID and an initial
+`AgentMessage`, whose `type` names the handler.
+
+```json
+{
+  "agent": "SupportAgent",
+  "agent_task_queue": "support",
+  "default_eval_suite": "ShortAnswerEvals",
+  "tasks": [
+    {
+      "id": "brief",
+      "message": {"type": "ask", "payload": {"text": "Explain Workflows."}},
+      "eval_params": {"max_words": 20}
+    },
+    {
+      "id": "standard",
+      "message": {"type": "ask", "payload": {"text": "Explain Activities."}}
+    }
+  ],
+  "variants": [{"id": "baseline"}]
+}
+```
+
 ### Experiment results
 
-The workflow returns `AgentExperimentResult` with four fields.
+The workflow returns `AgentExperimentResult`.
 
 - `experiment_id` is the experiment's Workflow ID.
 - `experiment_run_id` is the experiment's Run ID.
@@ -419,6 +447,7 @@ The workflow returns `AgentExperimentResult` with four fields.
   and `repetition`, and its `outcome`, one of the types below by `status`.
 - `stop` is the `ExperimentStop` that stopped the experiment, with its `reason` and
   `requested_at`, or `null` when every trial ran. See [Stop an experiment](#stop-an-experiment).
+- `dataset_id` identifies the named dataset, when one was supplied.
 
 | `outcome.status` | Type | What it has |
 | --- | --- | --- |
@@ -432,6 +461,44 @@ The turn a suite scored is `result.source`: always the first turn of the trial's
 
 The experiment records its agent, eval suite, and matrix size in its memo under
 `EXPERIMENT_MEMO` as it starts, so a visibility listing shows them without reading its history.
+
+### Run an experiment with a named dataset
+
+Set `dataset_id="support-regressions"` on the builder to group its tasks into a named,
+ordered dataset. In JSON, move the task list to
+`"dataset": {"id": "support-regressions", "tasks": [...]}`.
+Task IDs must be unique within the dataset or inline list.
+
+### Prepare reusable task inputs
+
+Use `TaskInput` to store instructions before choosing an agent. When preparing a request,
+build the handler's typed input and pass its JSON data to the builder. In this example,
+`SupportAgent.ask` accepts `AskInput`.
+
+```python
+from pydantic import BaseModel
+from temporal_agent_kit.evals import AgentVariant, ExperimentBuilder, TaskInput
+
+
+class AskInput(BaseModel):
+    text: str
+
+
+task = TaskInput(instructions="Why did my run time out?")
+payload = AskInput(text=task.instructions)
+
+request = (
+    ExperimentBuilder(
+        agent="SupportAgent",
+        agent_task_queue="support",
+        default_eval_suite=ShortAnswerEvals,
+        dataset_id="support-regressions",
+    )
+    .variant(AgentVariant(id="baseline"))
+    .task("timeout", handler="ask", payload=payload.model_dump(mode="json"))
+    .build()
+)
+```
 
 ### Watch an experiment's progress
 
