@@ -346,7 +346,6 @@ task queue. You can also register `AgentExperiment` yourself.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
-- `dataset_id` groups the builder's tasks into a named dataset. Omit it to run the tasks inline.
 - `variants` lists the agent configurations to compare. Each variant has a unique ID and can
   supply the agent's full initialization data in `start_data`, such as a system prompt. Omit
   `start_data` to use the agent's normal startup behavior.
@@ -409,36 +408,84 @@ A stand-alone suite also takes `EvalSuiteInput`. Build it with `EvalSuiteInput.o
 
 Params models are frozen, strict, and forbid unknown fields. Params arrive as JSON, so a suite validates them as JSON: a `date` field accepts an ISO date string, but `true` or `"20"` never becomes the number 20.
 
-### Run specific tasks
+### Run tasks from a GitHub dataset
 
-Add the tasks you want to run with `ExperimentBuilder.task()`. The Python example above
-runs two inline tasks. You can also pass a JSON request directly to `AgentExperiment.run`.
-Supply exactly one of `tasks` or `dataset`. Each task needs an ID and an initial
-`AgentMessage`, whose `type` names the handler.
+A dataset is a named set of Harbor task folders in a public GitHub repository.
+Each task has an `instruction.md` and can include a `task.toml` and an `environment/`
+directory. Use `[eval] suite`
+in `task.toml` to select a registered suite and `[eval.params]` to supply its inputs.
+A dataset can give its tasks a default suite in `dataset.toml`.
+Use `GitHubDatasetLoader.task_schema()` for the JSON Schema of the supported task tables.
 
-```json
-{
-  "agent": "SupportAgent",
-  "agent_task_queue": "support",
-  "default_eval_suite": "ShortAnswerEvals",
-  "tasks": [
-    {
-      "id": "brief",
-      "message": {"type": "ask", "payload": {"text": "Explain Workflows."}},
-      "eval_params": {"max_words": 20}
-    },
-    {
-      "id": "standard",
-      "message": {"type": "ask", "payload": {"text": "Explain Activities."}}
-    }
-  ],
-  "variants": [{"id": "baseline"}]
-}
+```toml
+[dataset]
+name = "support-regressions"
+
+[eval]
+default_suite = "ShortAnswerEvals"
+
+[[tasks]]
+name = "support/explain-timeout"
 ```
+
+The worker loads tasks in the order declared in `[[tasks]]`. The last part of each
+entry's name identifies its task folder. Without a list, tasks use their paths
+relative to the dataset folder as IDs and run in UTF-8 path order. Register the
+dataset's eval suites on the experiment worker.
+
+```python
+from temporal_agent_kit.evals import (
+    AgentVariant,
+    DatasetRef,
+    ExperimentBuilder,
+    GitHubDatasetLoader,
+)
+from temporal_agent_kit.plugin import AgentKitPlugin
+
+request = (
+    ExperimentBuilder.from_dataset(
+        DatasetRef("github://example/agent-evals@<full-commit-sha>/support-regressions"),
+        agent=SupportAgent,
+        agent_task_queue="support",
+        handler=SupportAgent.ask,
+    )
+    .variant(AgentVariant(id="baseline"))
+    .build()
+)
+
+plugin = AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
+```
+
+The builder infers the instruction field for `TextMessage` and for input models
+with exactly one required string field. Use `instruction_field` to select a
+different string field and `payload_defaults` to supply the other fields. The
+worker checks every task against the handler's schema and the selected suite's
+params before starting a trial.
+
+The worker downloads and caches the pinned commit. The experiment records the dataset
+reference, name, commit SHA and digest. Pass `digest=` on `DatasetRef` to require an
+exact dataset digest as well. Before each trial, the worker checks the cached task
+against the manifest.
+
+If a task needs an image built, configure an `ImageBuilder` on the experiment worker as
+`AgentKitPlugin(dataset_loader=..., image_builder=...)`. The worker looks up each distinct
+environment digest and builds missing images before trials start. Build contexts stay on
+the worker. In `AgentVariant.start_data`, use `IMAGE_PER_TASK_PLACEHOLDER` for the image
+reference and `ENVIRONMENT_PER_TASK_PLACEHOLDER` for the task's declared environment
+settings. Import both from `temporal_agent_kit.evals`. The agent uses those values in
+its setup to start its own sandbox.
+
+Dataset digests use SHA-256 over [RFC 8785 canonical JSON](https://www.rfc-editor.org/rfc/rfc8785)
+with `"format": "tak-digest/1"`. Each task hash includes the SHA-256 of its raw
+instruction, the supported TOML values the task explicitly sets, and the path,
+file digest and executable flag for every file under `environment/`. Environment
+paths use slash separators, NFC normalization, and UTF-8 byte order. Symlinks
+fail validation. Empty directories and `.git/` have no effect. The dataset hash
+includes the ordered task IDs and digests and the default eval suite.
 
 ### Experiment results
 
-The workflow returns `AgentExperimentResult`.
+The workflow returns `AgentExperimentResult` with four fields.
 
 - `experiment_id` is the experiment's Workflow ID.
 - `experiment_run_id` is the experiment's Run ID.
@@ -447,7 +494,6 @@ The workflow returns `AgentExperimentResult`.
   and `repetition`, and its `outcome`, one of the types below by `status`.
 - `stop` is the `ExperimentStop` that stopped the experiment, with its `reason` and
   `requested_at`, or `null` when every trial ran. See [Stop an experiment](#stop-an-experiment).
-- `dataset_id` identifies the named dataset, when one was supplied.
 
 | `outcome.status` | Type | What it has |
 | --- | --- | --- |
@@ -461,44 +507,6 @@ The turn a suite scored is `result.source`: always the first turn of the trial's
 
 The experiment records its agent, eval suite, and matrix size in its memo under
 `EXPERIMENT_MEMO` as it starts, so a visibility listing shows them without reading its history.
-
-### Run an experiment with a named dataset
-
-Set `dataset_id="support-regressions"` on the builder to group its tasks into a named,
-ordered dataset. In JSON, move the task list to
-`"dataset": {"id": "support-regressions", "tasks": [...]}`.
-Task IDs must be unique within the dataset or inline list.
-
-### Prepare reusable task inputs
-
-Use `TaskInput` to store instructions before choosing an agent. When preparing a request,
-build the handler's typed input and pass its JSON data to the builder. In this example,
-`SupportAgent.ask` accepts `AskInput`.
-
-```python
-from pydantic import BaseModel
-from temporal_agent_kit.evals import AgentVariant, ExperimentBuilder, TaskInput
-
-
-class AskInput(BaseModel):
-    text: str
-
-
-task = TaskInput(instructions="Why did my run time out?")
-payload = AskInput(text=task.instructions)
-
-request = (
-    ExperimentBuilder(
-        agent="SupportAgent",
-        agent_task_queue="support",
-        default_eval_suite=ShortAnswerEvals,
-        dataset_id="support-regressions",
-    )
-    .variant(AgentVariant(id="baseline"))
-    .task("timeout", handler="ask", payload=payload.model_dump(mode="json"))
-    .build()
-)
-```
 
 ### Watch an experiment's progress
 
