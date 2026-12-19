@@ -53,6 +53,7 @@ from temporal_agent_kit.evals.eval_workflow import (
     EvalSuiteResult,
     _error_message,
 )
+from temporal_agent_kit.evals.suite_params import UUID_PER_TRIAL_PLACEHOLDER, _contains_trial_uuid
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn
 from temporal_agent_kit.evals.trial_usage import TrialUsage, price_usage
 
@@ -458,6 +459,19 @@ class AgentExperiment:
                     )
                     grading_timeout = loaded.grading_timeout
                     deadline.reschedule(asyncio.get_running_loop().time() + timeout.total_seconds())
+                eval_params = task.eval_params
+                if _contains_trial_uuid(start_data) or _contains_trial_uuid(eval_params):
+                    trial_uuid = str(workflow.uuid4())
+                    if start_data is not None:
+                        start_data = {
+                            key: _replace_trial_uuid(value, trial_uuid)
+                            for key, value in start_data.items()
+                        }
+                    if eval_params is not None:
+                        eval_params = {
+                            key: _replace_trial_uuid(value, trial_uuid)
+                            for key, value in eval_params.items()
+                        }
                 args: list[Any] = [
                     AgentConfig(
                         close_after_idle=timedelta(milliseconds=100),
@@ -491,7 +505,7 @@ class AgentExperiment:
                 source = AgentTurn(workflow_id=agent.workflow_id, run_id=agent.run_id, turn_number=1)
                 suite = await workflow.start_child_workflow(
                     cast(str, task.eval_suite or request.default_eval_suite),
-                    EvalSuiteInput(source=source, params=task.eval_params),
+                    EvalSuiteInput(source=source, params=eval_params),
                     id=f"{trial_id}/eval",
                     task_queue=request.eval_task_queue(task),
                     result_type=EvalSuiteResult,
@@ -554,6 +568,14 @@ class AgentExperiment:
         # stop the experiment through the same path as stop_experiment. See
         # docs/design/experiment-progress-stream.md.
         self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
+
+
+def _replace_trial_uuid(value: JsonValue, trial_uuid: str) -> JsonValue:
+    if isinstance(value, dict):
+        return {key: _replace_trial_uuid(item, trial_uuid) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replace_trial_uuid(item, trial_uuid) for item in value]
+    return trial_uuid if value == UUID_PER_TRIAL_PLACEHOLDER else value
 
 
 def _failure_message(

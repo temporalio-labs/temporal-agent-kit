@@ -9,6 +9,17 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 
+UUID_PER_TRIAL_PLACEHOLDER = "__TAK_UUID_PER_TRIAL__"
+
+
+def _contains_trial_uuid(value: JsonValue) -> bool:
+    if isinstance(value, dict):
+        return any(_contains_trial_uuid(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_trial_uuid(item) for item in value)
+    return value == UUID_PER_TRIAL_PLACEHOLDER
+
+
 class EvalSuiteParams(BaseModel):
     """Read-only, typed parameters published by an eval suite.
 
@@ -66,7 +77,13 @@ class NoParams(EvalSuiteParams):
 
 
 def _encode_params(params: EvalSuiteParams) -> dict[str, JsonValue]:
-    return params.model_dump(mode="json", round_trip=True, by_alias=True, exclude_unset=True)
+    data = params.model_dump(mode="json", round_trip=True, by_alias=True, exclude_unset=True)
+    defaults = params.model_dump(mode="json", round_trip=True, by_alias=True)
+    # A placeholder default must reach the experiment before the suite decodes its params.
+    return data | {
+        name: value for name, value in defaults.items()
+        if name not in data and _contains_trial_uuid(value)
+    }
 
 
 def _decode_params(

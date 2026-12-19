@@ -57,9 +57,11 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":agent_events",
+        ":suite_params",
         "//python/temporal_agent_kit/agent_protocol:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",
+        "@pypi//typing_extensions",
     ],
 )
 
@@ -87,6 +89,7 @@ py_library(
         ":agent_experiment_events",
         ":datasets",
         ":eval_workflow",
+        ":suite_params",
         ":trajectory_activities",
         ":trial_usage",
         "//python/temporal_agent_kit/agent_protocol:__init__",

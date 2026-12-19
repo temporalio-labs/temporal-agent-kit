@@ -203,6 +203,8 @@ class ExperimentBuilder(Generic[_D]):
                 _resolve_suite_checks(declaration, validated_params)
             except ValueError as exc:
                 raise ValueError(f"Task {task.data.id!r}: {exc}") from exc
+            if data is None:
+                data = _encode_params(validated_params) or None
             tasks.append(
                 task.data.model_copy(
                     update={

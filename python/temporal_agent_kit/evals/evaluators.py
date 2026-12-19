@@ -13,18 +13,22 @@ from typing import (
     Literal,
     Protocol,
     Self,
-    TypeVar,
+    cast,
+    get_args,
+    get_origin,
     get_type_hints,
     overload,
 )
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError, model_validator
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
+from typing_extensions import TypeVar
 
 from temporal_agent_kit.agent_protocol import AgentEvent
 from temporal_agent_kit.evals.agent_events import AgentEvents
+from temporal_agent_kit.evals.suite_params import EvalSuiteParams, NoParams, _decode_params, _encode_params
 
 __all__ = [
     "EvaluatorInput",
@@ -34,12 +38,16 @@ __all__ = [
 ]
 
 
+_Params = TypeVar("_Params", bound=EvalSuiteParams, default=NoParams)
+
+
 @dataclass(frozen=True)
-class EvaluatorInput:
+class EvaluatorInput(Generic[_Params]):
     """The requested turn ID and the retained events captured through that turn."""
 
     turn_id: str
     events: AgentEvents
+    params: _Params = cast(_Params, NoParams())
 
     @property
     def turn_events(self) -> AgentEvents:
@@ -85,17 +93,22 @@ class Evaluator(Protocol[_Value]):
     @property
     def __name__(self) -> str: ...
 
-    def __call__(self, evaluation: EvaluatorInput, /) -> Awaitable[EvaluatorResult[_Value]]: ...
+    def __call__(self, evaluation: EvaluatorInput[Any], /) -> Awaitable[EvaluatorResult[_Value]]: ...
 
 
 _EvaluatorKind = Literal["inline", "activity"]
 _EVALUATOR_ATTR = "__agent_evaluator__"
+_EVALUATOR_PARAMS_ATTR = "__agent_evaluator_params__"
 _EVALUATOR_RETRY = RetryPolicy(maximum_attempts=3)
 
 
 def _get_evaluator_name(evaluator: object) -> str | None:
     name = getattr(evaluator, _EVALUATOR_ATTR, None)
     return name if callable(evaluator) and isinstance(name, str) else None
+
+
+def _get_evaluator_params(evaluator: object) -> type[EvalSuiteParams] | None:
+    return getattr(evaluator, _EVALUATOR_PARAMS_ATTR, None)
 
 
 @overload
@@ -181,9 +194,16 @@ def _define_evaluator(
             raise TypeError(
                 f"{decorator} on {evaluator.__name__} cannot resolve its annotations: {exc}"
             ) from exc
+        input_type = hints.get(parameters[0].name)
+        params_type: type[EvalSuiteParams] | None = None
+        if get_origin(input_type) is EvaluatorInput:
+            (declared_params,) = get_args(input_type)
+            if not isinstance(declared_params, type) or not issubclass(declared_params, EvalSuiteParams):
+                raise TypeError(f"{decorator} requires a concrete EvalSuiteParams type")
+            params_type = declared_params
         result_type = hints.get("return")
         if (
-            hints.get(parameters[0].name) is not EvaluatorInput
+            (input_type is not EvaluatorInput and params_type is None)
             or not isinstance(result_type, type)
             or not issubclass(result_type, EvaluatorResult)
         ):
@@ -197,7 +217,7 @@ def _define_evaluator(
             raise ValueError(f"{decorator} on {evaluator.__name__} requires a non-blank name")
 
         @wraps(evaluator, updated=())
-        async def evaluate(evaluation: EvaluatorInput) -> EvaluatorResult[_Value]:
+        async def evaluate(evaluation: EvaluatorInput[Any]) -> EvaluatorResult[_Value]:
             result = await evaluator(evaluation)
             if not isinstance(result, EvaluatorResult):
                 raise ApplicationError(
@@ -230,9 +250,18 @@ def _define_evaluator(
             async def run(events: list[AgentEvent], turn_id: str) -> EvaluatorResult[_Value]:
                 return await evaluate(EvaluatorInput(turn_id=turn_id, events=AgentEvents(events)))
 
-            # The SDK uses the Activity annotation to decode the result in the Workflow.
-            run.__annotations__["return"] = result_type
-            activity_body = activity.defn(name=evaluator_name)(run)
+            async def run_with_params(
+                events: list[AgentEvent], turn_id: str, params: dict[str, JsonValue]
+            ) -> EvaluatorResult[_Value]:
+                assert params_type is not None
+                return await evaluate(EvaluatorInput(
+                    turn_id=turn_id, events=AgentEvents(events), params=_decode_params(params_type, params)
+                ))
+
+            # Keep the existing Activity wire arguments for evaluators without declared params.
+            body = run if params_type is None else run_with_params
+            body.__annotations__["return"] = result_type
+            activity_body = activity.defn(name=evaluator_name)(body)
             config: workflow.ActivityConfig = {
                 "start_to_close_timeout": timedelta(minutes=5),
                 "retry_policy": _EVALUATOR_RETRY,
@@ -240,17 +269,17 @@ def _define_evaluator(
             }
 
             @wraps(evaluator, updated=())
-            async def dispatch(evaluation: EvaluatorInput) -> EvaluatorResult[_Value]:
-                return await workflow.execute_activity(
-                    activity_body,
-                    args=[evaluation.events.all, evaluation.turn_id],
-                    **config,
-                )
+            async def dispatch(evaluation: EvaluatorInput[Any]) -> EvaluatorResult[_Value]:
+                args: list[Any] = [evaluation.events.all, evaluation.turn_id]
+                if params_type is not None:
+                    args.append(_encode_params(evaluation.params))
+                return await workflow.execute_activity(activity_body, args=args, **config)
 
             vars(dispatch)["activity"] = activity_body
             decorated = dispatch
 
         vars(decorated)[_EVALUATOR_ATTR] = evaluator_name
+        vars(decorated)[_EVALUATOR_PARAMS_ATTR] = params_type
         return decorated
 
     return decorate(fn) if fn is not None else decorate

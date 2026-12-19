@@ -491,6 +491,12 @@ image or a build context reference. An agent's setup Activity can load the
 environment files on its worker using that reference. The agent SDK settings
 include the runtime timeout, MCP servers, and skills directory.
 
+To share a sandbox between an agent and an evaluator, use
+`UUID_PER_TRIAL_PLACEHOLDER` in the variant's startup data and in the suite's
+parameters. The experiment substitutes the same UUID in both for a trial.
+An evaluator annotated with `EvaluatorInput[YourSuiteParams]` reads the resolved
+typed values through `evaluation.params`.
+
 Dataset digests use SHA-256 over [RFC 8785 canonical JSON](https://www.rfc-editor.org/rfc/rfc8785)
 with `"format": "tak-digest/1"`. Each task hash includes the SHA-256 of its raw
 instruction, the supported TOML values the task explicitly sets, and the path,

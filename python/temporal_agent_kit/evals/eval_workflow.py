@@ -30,6 +30,7 @@ from temporal_agent_kit.evals.evaluators import (
     EvaluatorInput,
     EvaluatorResult,
     _get_evaluator_name,
+    _get_evaluator_params,
 )
 from temporal_agent_kit.evals.suite_params import (
     EvalSuiteParams,
@@ -300,6 +301,14 @@ def eval_suite_defn(
                 )
             named_evaluators[evaluator_name] = evaluator
 
+        for evaluator_name, evaluator in named_evaluators.items():
+            evaluator_params = _get_evaluator_params(evaluator)
+            if evaluator_params is not None and evaluator_params is not params_type:
+                raise TypeError(
+                    f"{suite.__name__}: evaluator {evaluator_name!r} requires "
+                    f"suite params {evaluator_params.__name__}"
+                )
+
         declaration = _SuiteDeclaration(
             params=params_type,
             checks=named_checks,
@@ -472,7 +481,7 @@ def _suite_run(
         )
         outcomes = await asyncio.gather(
             *(
-                _run_evaluator(evaluator, trajectory.events, trajectory.turn_id)
+                _run_evaluator(evaluator, trajectory.events, trajectory.turn_id, params)
                 for evaluator in evaluators.values()
             )
         )
@@ -515,12 +524,16 @@ def _determine_suite_verdict(checks: Sequence[CheckResult]) -> _SuiteVerdict:
 
 
 async def _run_evaluator(
-    evaluator: Evaluator[Any], events: list[AgentEvent], turn_id: str
+    evaluator: Evaluator[Any], events: list[AgentEvent], turn_id: str, params: EvalSuiteParams
 ) -> EvaluatorResult[Any]:
     try:
         if getattr(evaluator, "activity", None) is None:
             # Nested payloads are mutable even when their event models are frozen.
             events = [event.model_copy(deep=True) for event in events]
+        if _get_evaluator_params(evaluator) is not None:
+            return await evaluator(EvaluatorInput(
+                turn_id=turn_id, events=AgentEvents(events), params=params.model_copy(deep=True)
+            ))
         return await evaluator(EvaluatorInput(turn_id=turn_id, events=AgentEvents(events)))
     except Exception as exc:
         if is_cancelled_exception(exc):
