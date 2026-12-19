@@ -1140,7 +1140,18 @@ def _generated_run(
     async def run(self: Any, *args: Any) -> None:
         runner = _runner_of(self)
         if setup_name is not None:
-            await getattr(self, setup_name)()
+            deadline = asyncio.timeout(runner._task_setup_timeout)
+            try:
+                async with deadline:
+                    await getattr(self, setup_name)()
+            except TimeoutError as exc:
+                if not deadline.expired():
+                    raise
+                raise ApplicationError(
+                    "Task exceeded its setup time budget",
+                    type="AgentSetupTimedOut",
+                    non_retryable=True,
+                ) from exc
         try:
             await runner.run(self)
         except asyncio.CancelledError:
@@ -2088,11 +2099,10 @@ class AgentWorkflowRunner:
         # ``timedelta(0)`` is "never", kept as None from here on so there is one spelling.
         self._close_after_idle: timedelta | None = close_after_idle or None
         setup = config.task_setup
-        self._task_turn_timeout = (
-            ((setup.sandbox.start_timeout or timedelta()) + setup.agent.timeout).total_seconds()
-            if setup is not None and setup.agent.timeout is not None
-            else None
-        )
+        setup_timeout = setup.sandbox.start_timeout if setup is not None else None
+        agent_timeout = setup.agent.timeout if setup is not None else None
+        self._task_setup_timeout = setup_timeout.total_seconds() if setup_timeout is not None else None
+        self._task_turn_timeout = agent_timeout.total_seconds() if agent_timeout is not None else None
         # This agent's short id, stamped on every event it publishes and reported on its status
         # query. A parent assigns it when starting a subagent (pushing down the same short handle
         # it references the child by — see start_subagent); a top-level agent left with no id
@@ -3252,7 +3262,7 @@ class AgentWorkflowRunner:
             async with deadline:
                 result = await self._dispatch_turn(agent, admitted, joined=joined)
         except Exception as e:  # noqa: BLE001 — surface ANY failure, keep the agent alive
-            message = "Task exceeded its setup and agent time budgets" if deadline.expired() else str(e)
+            message = "Task exceeded its agent time budget" if deadline.expired() else str(e)
             self._pub(turn_id, turn_number, MessageHandlerError(message=message))
         except BaseException:
             # Cancellation or workflow teardown — e.g. the instance is evicted (or the worker

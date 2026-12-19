@@ -75,7 +75,6 @@ with workflow.unsafe.imports_passed_through():
         _LOAD_MANIFEST,
         _LOAD_TASK,
         _LoadedDatasetTask,
-        _DatasetTaskRequest,
         DatasetInput,
         DatasetRef,
         Manifest,
@@ -97,6 +96,7 @@ class Settings(BaseModel):
     suffix: str
     reject: str | None = None
     sandbox_id: str | None = None
+    setup_seconds: int = 0
 
 
 class Request(BaseModel):
@@ -106,6 +106,12 @@ class Request(BaseModel):
 
     text: str
     wait: bool = False
+
+
+class AliasedRequest(BaseModel):
+    """An instruction with an alias on the wire."""
+
+    text: str = Field(alias="message")
 
 
 class Reply(BaseModel):
@@ -125,6 +131,11 @@ class ExperimentTestAgent:
             approval_policy_default=ToolApprovalPolicy.allow_tools([]),
         )
 
+    @agent.setup
+    async def setup(self) -> None:
+        if self._settings.setup_seconds:
+            await workflow.sleep(self._settings.setup_seconds)
+
     @agent.accepts
     async def reply(self, request: Request) -> Reply:
         """Return the input with the suffix from start data."""
@@ -137,6 +148,12 @@ class ExperimentTestAgent:
             await workflow.sleep(60)
         if request.text == self._settings.reject:
             raise ValueError("test handler failure")
+        return Reply(text=request.text + self._settings.suffix)
+
+
+    @agent.accepts
+    async def reply_to_alias(self, request: AliasedRequest) -> Reply:
+        """Echo the instruction with its variant suffix."""
         return Reply(text=request.text + self._settings.suffix)
 
 
@@ -1088,8 +1105,12 @@ async def test_dataset_stop_is_accepted_during_either_load(experiment_env, phase
         return manifest
 
     @activity.defn(name=_LOAD_TASK)
-    async def load_task(request: _DatasetTaskRequest) -> _LoadedDatasetTask:
-        assert request.entry == manifest.tasks[0]
+    async def load_task(
+        dataset: DatasetInput, entry: TaskEntry, default_suite: str | None
+    ) -> _LoadedDatasetTask:
+        assert dataset.ref == ref
+        assert entry == manifest.tasks[0]
+        assert default_suite == manifest.default_eval_suite
         assert phase == "task"
         entered.set()
         await release.wait()
@@ -1313,18 +1334,23 @@ async def test_dataset_trial_rejects_an_edit_to_a_local_task(experiment_env, tmp
     assert isinstance(unchanged.outcome, TrialScored)
 
 
-@pytest.mark.parametrize("suite_name", ["ExperimentTestEvals", "SlowExperimentEvals"])
+@pytest.mark.parametrize(
+    ("suite_name", "setup_seconds"),
+    [("ExperimentTestEvals", 7), ("SlowExperimentEvals", 7), ("ExperimentTestEvals", 9)],
+    ids=["agent-timeout-is-scored", "grading-timeout", "setup-timeout"],
+)
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_has_separate_agent_and_grading_timeouts(experiment_env, tmp_path, suite_name):
+async def test_dataset_has_separate_phase_timeouts(experiment_env, tmp_path, suite_name, setup_seconds):
     (tmp_path / "instruction.md").write_text("Wait for the timer.")
     (tmp_path / "task.toml").write_text(
         f'[eval]\nsuite = "{suite_name}"\n'
+        '[environment]\ndocker_image = "python:3.13-slim"\nbuild_timeout_sec = 8\n'
         '[agent]\ntimeout_sec = 1\n'
         '[verifier]\ntimeout_sec = 2\n'
     )
     request = (
         _dataset_experiment(dataset_uri=tmp_path.as_uri(), payload_defaults={"wait": True})
-        .variant(AgentVariant(id="default")).build()
+        .variant(AgentVariant(id="default", start_data={"suffix": "!", "setup_seconds": setup_seconds})).build()
     )
     async with Worker(
         experiment_env,
@@ -1336,16 +1362,47 @@ async def test_dataset_has_separate_agent_and_grading_timeouts(experiment_env, t
         )],
     ):
         result = await experiment_env.execute_workflow(
-            AgentExperiment.run, request, id=f"dataset-timeouts-{suite_name}",
+            AgentExperiment.run, request, id=f"dataset-timeouts-{suite_name}-{setup_seconds}",
             task_queue="dataset-experiments",
         )
     [trial] = result.trials
-    if suite_name == "ExperimentTestEvals":
+    if setup_seconds == 9:
+        assert isinstance(trial.outcome, TrialAgentFailed)
+        assert trial.outcome.error == "AgentSetupTimedOut: Task exceeded its setup time budget"
+    elif suite_name == "ExperimentTestEvals":
         assert isinstance(trial.outcome, TrialScored)
         assert trial.outcome.result.checks["count_replies"].outcome == CheckOutcome.FAIL
     else:
         assert isinstance(trial.outcome, TrialEvalFailed)
         assert trial.outcome.eval is not None
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_dataset_sends_the_handlers_validation_alias(experiment_env, tmp_path):
+    (tmp_path / "instruction.md").write_text("Hello")
+    (tmp_path / "task.toml").write_text('[eval]\nsuite = "ExperimentTestEvals"\n')
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            agent_task_queue="experiment-agents",
+            handler=ExperimentTestAgent.reply_to_alias,
+        )
+        .variant(AgentVariant(id="default"))
+        .build()
+    )
+    async with Worker(
+        experiment_env,
+        task_queue="dataset-experiments",
+        workflows=[ExperimentTestEvals],
+        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+    ):
+        result = await experiment_env.execute_workflow(
+            AgentExperiment.run, request, id="dataset-handler-alias", task_queue="dataset-experiments",
+        )
+    [trial] = result.trials
+    assert isinstance(trial.outcome, TrialScored)
+    assert trial.outcome.result.observations["reply_text"].value == "Hello!"
 
 
 @pytest.mark.parametrize("stage", ["validation", "pin"])

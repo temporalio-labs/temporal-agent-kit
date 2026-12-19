@@ -459,10 +459,15 @@ name = "support/explain-timeout"
 The worker loads tasks in the order declared in `[[tasks]]`. The last part of each
 entry's name identifies its task folder. Without a list, tasks run in UTF-8 path
 order. Task IDs are the folder names and must be unique. Register the
-dataset's eval suites on the experiment worker.
+dataset's eval suites as workflows on the experiment worker. Install the Kit's
+`experiments` extra on that worker.
 
 ```python
+from temporalio.client import Client
+from temporalio.worker import Worker
+
 from temporal_agent_kit.evals import (
+    AgentExperiment,
     AgentVariant,
     DatasetRef,
     ExperimentBuilder,
@@ -481,17 +486,32 @@ request = (
     .build()
 )
 
-plugin = AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
+client = await Client.connect(
+    "localhost:7233",
+    plugins=[AgentKitPlugin(
+        dataset_loader=GitHubDatasetLoader(),
+        evaluators=ShortAnswerEvals.evaluators,
+    )],
+)
+async with Worker(
+    client, task_queue="support",
+    workflows=[AgentExperiment, SupportAgent, ShortAnswerEvals],
+):
+    result = await client.execute_workflow(
+        AgentExperiment.run, request, id="support-regressions", task_queue="support"
+    )
 ```
 
 The builder infers the instruction field for `TextMessage` and for input models
 with exactly one required string field. Use `instruction_field` to select a
 different string field and `payload_defaults` to supply the other fields. The
-worker checks every task against the handler's schema and the selected suite's
-params before starting a trial.
+worker checks every task against the handler's JSON Schema and the selected
+suite's params before starting a trial. The agent applies any custom handler
+validators when it accepts the message.
 
 For a local dataset, use a `file:///absolute/path` reference and
-`AgentKitPlugin(dataset_loader=FolderDatasetLoader())`. For GitHub, the worker
+`AgentKitPlugin(dataset_loader=FolderDatasetLoader())`. Use the folder loader on
+workers where experiment starters are trusted to name local directories. For GitHub, the worker
 downloads and caches the pinned commit. The experiment records the dataset reference,
 name, version and digest. Pass `digest=` on `DatasetRef` to require an exact digest.
 Each trial reloads its task and checks it against the manifest.
@@ -500,9 +520,9 @@ Dataset trials get their deadlines from `task.toml`.
 
 - `[environment].build_timeout_sec` budgets sandbox setup.
 - `[agent].timeout_sec` budgets the agent run after setup. Sandbox-backed agents
-  can enforce it through `config.task_setup.agent.timeout`. The runner also caps
-  the full handler at the combined setup and agent budgets so a timed-out turn can
-  finish and be graded.
+  receive it through `config.task_setup.agent.timeout`. The runner applies the
+  setup budget to `@agent.setup` and the agent budget to the handler, so a timed-out
+  turn can finish and be graded.
 - `[verifier].timeout_sec` budgets the eval suite.
 
 The agent and grading phases each default to five minutes. Sandbox setup also

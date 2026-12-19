@@ -42,7 +42,6 @@ from temporal_agent_kit.evals.datasets import (
     _LOAD_MANIFEST,
     _LOAD_TASK,
     _LoadedDatasetTask,
-    _DatasetTaskRequest,
     DatasetInput,
     DatasetSummary,
     Manifest,
@@ -443,7 +442,7 @@ class AgentExperiment:
                     assert request.dataset is not None
                     load = workflow.start_activity(
                         _LOAD_TASK,
-                        _DatasetTaskRequest(request.dataset, task, default_dataset_suite),
+                        args=[request.dataset, task, default_dataset_suite],
                         result_type=_LoadedDatasetTask,
                         schedule_to_close_timeout=timeout,
                         retry_policy=_DATASET_LOAD_RETRY,

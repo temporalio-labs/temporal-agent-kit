@@ -30,7 +30,6 @@ from temporal_agent_kit.evals.datasets import (
     _LOAD_TASK,
     _DEFAULT_PHASE_TIMEOUT,
     _TRIAL_TIMEOUT_MARGIN,
-    _DatasetTaskRequest,
     _LoadedDatasetTask,
     DatasetInput,
     DatasetLoader,
@@ -42,7 +41,7 @@ from temporal_agent_kit.evals.datasets import (
     TaskSource,
 )
 from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
-from temporal_agent_kit.evals.suite_params import EvalSuiteParams, _decode_params, _encode_params
+from temporal_agent_kit.evals.suite_params import _decode_params
 
 if TYPE_CHECKING:
     from jsonschema import Draft202012Validator
@@ -94,7 +93,7 @@ def _validate_suite(
     source: TaskSource,
     task_suites: dict[str, str],
     default_suite: str | None,
-) -> tuple[str, EvalSuiteParams]:
+) -> str:
     name = source.eval_suite or task_suites.get(source.name or "") or default_suite
     if name is None:
         raise ValueError("No eval suite declared for this task")
@@ -107,7 +106,7 @@ def _validate_suite(
         _resolve_suite_checks(declaration, params)
     except ValueError as exc:
         raise ValueError(f"Invalid params for eval suite {name!r}: {exc}") from exc
-    return name, params
+    return name
 
 
 def _validate_compose(root: Path, compose: Path) -> None:
@@ -139,19 +138,6 @@ def _task_setup(
 ) -> tuple[str, TaskSetup, timedelta]:
     settings = _TaskSettings.model_validate(source.tables)
     tables = settings.model_dump(mode="json", exclude_unset=True)
-    task = settings.task.model_dump(mode="json", exclude_unset=True)
-    if source.name is not None:
-        task["name"] = source.name
-    if task:
-        tables["task"] = task
-    eval_settings = settings.eval.model_dump(mode="json", exclude_unset=True)
-    if source.eval_suite is not None:
-        eval_settings["suite"] = source.eval_suite
-    if source.eval_params is not None:
-        eval_settings["params"] = source.eval_params
-    if eval_settings:
-        tables["eval"] = eval_settings
-
     environment = settings.environment or Environment()
     files = []
     context = None
@@ -266,8 +252,7 @@ class _DatasetActivities:
         except ValueError as exc:
             problems.append(str(exc))
         try:
-            suite, params = _validate_suite(self._suites, source, self._task_suites, default_suite)
-            eval_params = _encode_params(params)
+            suite = _validate_suite(self._suites, source, self._task_suites, default_suite)
         except ValueError as exc:
             problems.append(str(exc))
         if problems:
@@ -275,7 +260,7 @@ class _DatasetActivities:
         return digest, _LoadedDatasetTask(
             payload=payload,
             eval_suite=suite,
-            eval_params=eval_params,
+            eval_params=source.eval_params,
             task_setup=setup,
             grading_timeout=grading_timeout,
         )
@@ -313,18 +298,20 @@ class _DatasetActivities:
         )
 
     @activity.defn(name=_LOAD_TASK)
-    async def load_task(self, request: _DatasetTaskRequest) -> _LoadedDatasetTask:
+    async def load_task(
+        self, mapping: DatasetInput, entry: TaskEntry, default_suite: str | None
+    ) -> _LoadedDatasetTask:
         try:
-            validator = _payload_validator(request.dataset)
+            validator = _payload_validator(mapping)
             _, task = await self._checked_task(
-                request.dataset,
+                mapping,
                 validator,
-                request.entry.id,
-                request.default_eval_suite,
-                expected_digest=request.entry.digest,
+                entry.id,
+                default_suite,
+                expected_digest=entry.digest,
             )
             return task
         except DatasetTaskError as exc:
             raise _invalid_dataset([f"{exc.task_id}: {problem}" for problem in exc.problems]) from exc
         except ValueError as exc:
-            raise _invalid_dataset([f"{request.entry.id}: {exc}"]) from exc
+            raise _invalid_dataset([f"{entry.id}: {exc}"]) from exc

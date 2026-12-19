@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import timedelta
+from json import dumps
 from pathlib import Path
 from typing import Annotated, Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from temporal_agent_kit.agent_protocol.task_setup import Healthcheck, McpServer, NetworkPolicy, TaskSetup
 
-_LOAD_MANIFEST = "load_experiment_dataset_manifest"
-_LOAD_TASK = "load_experiment_dataset_task"
+_LOAD_MANIFEST = "agentkit.eval.load_dataset_manifest"
+"""Preflight a dataset on the experiment worker."""
+_LOAD_TASK = "agentkit.eval.load_dataset_task"
+"""Load and verify one task before its trial starts."""
 _DEFAULT_PHASE_TIMEOUT = timedelta(minutes=5)
 _TRIAL_TIMEOUT_MARGIN = timedelta(seconds=5)
 
@@ -97,22 +99,57 @@ class Environment(NetworkPolicy):
 class DatasetHeader(BaseModel):
     """The ordered task IDs and metadata in a dataset reference."""
 
-    name: str
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1)
     version: str | None
-    default_eval_suite: str | None
-    task_ids: list[str]
+    default_eval_suite: str | None = Field(min_length=1)
+    task_ids: list[Annotated[str, Field(min_length=1)]]
 
 
 class TaskSource(BaseModel):
     """Raw task data on the worker, before checking the handler and eval suite."""
 
-    id: str
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1)
     instruction: str
-    name: str | None = None
-    eval_suite: str | None = None
+    name: str | None = Field(default=None, min_length=1)
+    eval_suite: str | None = Field(default=None, min_length=1)
     eval_params: dict[str, JsonValue] | None = None
     tables: dict[str, JsonValue] = Field(default_factory=dict)
     environment_dir: Path | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_task_metadata(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or not isinstance(value.get("tables", {}), dict):
+            return value
+        data = dict(value)
+        tables = dict(data.get("tables", {}))
+        for table, key, field in (
+            ("task", "name", "name"),
+            ("eval", "suite", "eval_suite"),
+            ("eval", "params", "eval_params"),
+        ):
+            contents = tables.get(table, {})
+            if not isinstance(contents, dict):
+                continue
+            supplied, declared = data.get(field), contents.get(key)
+            if supplied is None:
+                if declared is not None:
+                    data[field] = declared
+            else:
+                if declared is not None:
+                    try:
+                        same_value = dumps(supplied, sort_keys=True) == dumps(declared, sort_keys=True)
+                    except TypeError as exc:
+                        raise ValueError(f"{field} must contain JSON data") from exc
+                    if not same_value:
+                        raise ValueError(f"{field} disagrees with [{table}].{key}")
+                tables[table] = {**contents, key: supplied}
+        data["tables"] = tables
+        return data
 
 
 class DatasetTaskError(ValueError):
@@ -135,17 +172,10 @@ class DatasetLoader(Protocol):
 class _LoadedDatasetTask(BaseModel):
     """The trial's validated inputs without any worker-local files."""
 
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
     payload: dict[str, JsonValue]
     eval_suite: str
     eval_params: dict[str, JsonValue] | None = None
     task_setup: TaskSetup
     grading_timeout: timedelta
-
-
-@dataclass(frozen=True)
-class _DatasetTaskRequest:
-    """The manifest identity a trial rechecks when it loads its own task."""
-
-    dataset: DatasetInput
-    entry: TaskEntry
-    default_eval_suite: str | None

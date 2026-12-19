@@ -96,11 +96,12 @@ class _DatasetSettings(BaseModel):
 
 
 def _read_toml(path: Path) -> dict[str, Any]:
-    try:
-        with path.open("rb") as file:
-            return tomllib.load(file)
-    except FileNotFoundError:
+    if not path.exists():
         return {}
+    if not path.is_file():
+        raise ValueError(f"{path.name} must be a regular file")
+    with path.open("rb") as file:
+        return tomllib.load(file)
 
 
 def _raise_walk_error(error: OSError) -> None:
@@ -171,12 +172,15 @@ def _download_archive(owner: str, repo: str, commit: str, destination: Path) -> 
         with urlopen(url, timeout=30) as source, archive.open("wb") as file:
             shutil.copyfileobj(source, file)
         extracted = temporary / "tree"
-        with tarfile.open(archive, "r:gz") as bundle:
-            bundle.extractall(extracted, filter="data")
-        [root] = extracted.iterdir()
-        if not root.is_dir() or root.is_symlink():
-            raise ValueError("GitHub archive must contain a repository directory")
-        return root.rename(destination / "repository").resolve()
+        try:
+            with tarfile.open(archive, "r:gz") as bundle:
+                bundle.extractall(extracted, filter="data")
+        except tarfile.TarError as exc:
+            raise ValueError(f"Cannot extract GitHub archive: {exc}") from exc
+        roots = list(extracted.iterdir()) if extracted.exists() else []
+        if len(roots) != 1 or not roots[0].is_dir() or roots[0].is_symlink():
+            raise ValueError("GitHub archive must contain one repository directory")
+        return roots[0].rename(destination / "repository").resolve()
 
 
 class FolderDatasetLoader:
@@ -246,14 +250,9 @@ class FolderDatasetLoader:
                 table = tables.get(key)
                 if isinstance(table, dict):
                     tables[key] = {field: table[field]} if field in table else {}
-            eval_settings = tables.get("eval")
-            task_settings = tables.get("task")
             source = TaskSource(
                 id=task_id,
                 instruction=instruction,
-                name=task_settings.get("name") if isinstance(task_settings, dict) else None,
-                eval_suite=eval_settings.get("suite") if isinstance(eval_settings, dict) else None,
-                eval_params=eval_settings.get("params") if isinstance(eval_settings, dict) else None,
                 tables=tables,
                 environment_dir=environment if environment.is_dir() else None,
             )

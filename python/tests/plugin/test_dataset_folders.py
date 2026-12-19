@@ -1,9 +1,12 @@
+import tarfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from temporal_agent_kit.evals import dataset_folders
-from temporal_agent_kit.evals.datasets import DatasetRef, DatasetTaskError
+from temporal_agent_kit.evals.datasets import DatasetRef, DatasetTaskError, TaskSource
 
 
 _COMMIT = "a" * 40
@@ -63,18 +66,20 @@ async def test_collects_all_folder_errors_for_a_task(tmp_path, github_dataset):
 
 
 async def test_github_datasets_reuse_the_archive_for_a_pinned_commit(monkeypatch):
+    archive = BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
+        for name in ("first", "second"):
+            data = name.encode()
+            file = tarfile.TarInfo(f"evals-{_COMMIT}/{name}/instruction.md")
+            file.size = len(data)
+            bundle.addfile(file, BytesIO(data))
     downloads = []
 
-    def download(owner: str, repo: str, commit: str, destination: Path) -> Path:
-        downloads.append((owner, repo, commit))
-        root = destination / "repository"
-        for name in ("first", "second"):
-            task = root / name
-            task.mkdir(parents=True)
-            (task / "instruction.md").write_text(name)
-        return root.resolve()
+    def download(url: str, *, timeout: int) -> BytesIO:
+        downloads.append(url)
+        return BytesIO(archive.getvalue())
 
-    monkeypatch.setattr(dataset_folders, "_download_archive", download)
+    monkeypatch.setattr(dataset_folders, "urlopen", download)
     loader = dataset_folders.GitHubDatasetLoader()
     uri = f"github://example/evals@{_COMMIT}"
     first = await loader.read_dataset(DatasetRef(f"{uri}/first"))
@@ -82,7 +87,7 @@ async def test_github_datasets_reuse_the_archive_for_a_pinned_commit(monkeypatch
 
     assert (first.task_ids, first.version) == (["first"], _COMMIT)
     assert second.instruction == "second"
-    assert downloads == [("example", "evals", _COMMIT)]
+    assert downloads == [f"https://codeload.github.com/example/evals/tar.gz/{_COMMIT}"]
     with pytest.raises(ValueError, match="full commit SHA"):
         await loader.read_dataset(DatasetRef("github://example/evals@main/first"))
 
@@ -130,3 +135,33 @@ def test_digest_normalizes_declared_values_and_tracks_exact_files(tmp_path):
     (environment / "symlink").symlink_to(script)
     with pytest.raises(ValueError, match="must not be a symlink"):
         dataset_folders._environment_files(environment)
+
+
+def test_task_source_keeps_routing_metadata_and_digest_input_in_agreement():
+    source = TaskSource(
+        id="dispatch",
+        instruction="Write a flight plan.",
+        name="org/dispatch",
+        tables={"eval": {"suite": "FlightPlanEvals", "params": {"max_rows": 1}}},
+    )
+    assert source.eval_suite == "FlightPlanEvals"
+    assert source.eval_params == {"max_rows": 1}
+    assert source.tables["task"] == {"name": "org/dispatch"}
+
+    with pytest.raises(ValidationError, match=r"eval_params disagrees with \[eval\]\.params"):
+        TaskSource(
+            id="dispatch",
+            instruction=source.instruction,
+            eval_params={"max_rows": True},
+            tables=source.tables,
+        )
+
+
+async def test_task_settings_must_be_a_regular_file(tmp_path, github_dataset):
+    task = tmp_path / "dispatch"
+    task.mkdir()
+    (task / "instruction.md").write_text("Write a flight plan.")
+    (task / "task.toml").mkdir()
+    loader, ref = github_dataset
+    with pytest.raises(DatasetTaskError, match="task.toml must be a regular file"):
+        await loader.load_task(ref, "dispatch")

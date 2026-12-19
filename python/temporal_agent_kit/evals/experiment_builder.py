@@ -10,7 +10,7 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from temporalio import workflow
 from typing_extensions import TypeVar
 
-from temporal_agent_kit.agent_protocol import MessageContext, TextMessage
+from temporal_agent_kit.agent_protocol import MessageContext
 from temporal_agent_kit.agent_workflow import agent_handlers
 from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
 from temporal_agent_kit.evals.datasets import DatasetInput, DatasetRef
@@ -64,40 +64,12 @@ class ExperimentBuilder(Generic[_D]):
         self._tasks: list[_Task] = []
 
     @staticmethod
-    @overload
-    def from_dataset(
-        dataset: DatasetRef,
-        *,
-        agent: type[_A],
-        agent_task_queue: str,
-        handler: _Handler[_A, TextMessage],
-        repetitions: int = 1,
-        max_concurrency: int = 4,
-        stream_model_deltas: bool = False,
-    ) -> DatasetExperimentBuilder: ...
-
-    @staticmethod
-    @overload
     def from_dataset(
         dataset: DatasetRef,
         *,
         agent: type[_A],
         agent_task_queue: str,
         handler: _Handler[_A, _M],
-        instruction_field: str | None = None,
-        payload_defaults: Mapping[str, JsonValue] | None = None,
-        repetitions: int = 1,
-        max_concurrency: int = 4,
-        stream_model_deltas: bool = False,
-    ) -> DatasetExperimentBuilder: ...
-
-    @staticmethod
-    def from_dataset(
-        dataset: DatasetRef,
-        *,
-        agent: type[_A],
-        agent_task_queue: str,
-        handler: _Handler[_A, Any],
         instruction_field: str | None = None,
         payload_defaults: Mapping[str, JsonValue] | None = None,
         repetitions: int = 1,
@@ -286,8 +258,14 @@ class DatasetExperimentBuilder:
                     "have exactly one required str field"
                 )
             field = candidates[0]
-        if field not in model.model_fields or model.model_fields[field].annotation is not str:
+        info = model.model_fields.get(field)
+        if info is None or info.annotation is not str:
             raise ValueError(f"instruction_field {field!r} must name a str field on {model.__qualname__}")
+        by_alias = model.model_config.get("validate_by_alias") is not False
+        wire_field = info.validation_alias if by_alias and isinstance(info.validation_alias, str) else field
+        schema = model.model_json_schema(by_alias=by_alias)
+        if wire_field not in schema.get("properties", {}):
+            raise ValueError(f"instruction_field {field!r} needs a top-level JSON property")
 
         return AgentExperimentInput(
             agent=definition.name,
@@ -295,9 +273,9 @@ class DatasetExperimentBuilder:
             dataset=DatasetInput(
                 ref=self._ref,
                 handler=name,
-                instruction_field=field,
+                instruction_field=wire_field,
                 payload_defaults=self._payload_defaults,
-                payload_schema=model.model_json_schema(),
+                payload_schema=schema,
             ),
             variants=list(self._variants),
             repetitions=self._repetitions,

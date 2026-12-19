@@ -97,6 +97,7 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/evals:dataset_folders",
         "//python/temporal_agent_kit/evals:datasets",
         "//python/tests:conftest",
+        "@pypi//pydantic",
         "@pypi//pytest",
     ],
 )
