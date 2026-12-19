@@ -61,10 +61,31 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit import plugin as plugin_module
     from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, ExperimentTask
+    from temporal_agent_kit.evals import dataset_folders
     from temporal_agent_kit.evals.eval_workflow import _resolve_suite_checks, _suite_spec
+    from temporal_agent_kit.evals.experiment_builder import DatasetExperimentBuilder
     from temporal_agent_kit.evals.suite_params import _decode_params, _ParamRef
+    from temporal_agent_kit.evals.datasets import (
+        _LOAD_MANIFEST,
+        _LOAD_TASK,
+        _PREBUILD_IMAGES,
+        ENVIRONMENT_PER_TASK_PLACEHOLDER,
+        IMAGE_PER_TASK_PLACEHOLDER,
+        _LoadedDatasetTask,
+        _PrebuildImagesRequest,
+        ImageBuildContext,
+        _DatasetTaskRequest,
+        DatasetInput,
+        DatasetRef,
+        Manifest,
+        TaskEntry,
+    )
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
     from temporal_agent_kit.plugin import AgentKitPlugin
+
+
+_DATASET_COMMIT = "a" * 40
+_DATASET_URI = f"github://example/evals@{_DATASET_COMMIT}"
 
 
 MODEL = "gpt-4o-mini"
@@ -74,6 +95,8 @@ CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500
 class Settings(BaseModel):
     suffix: str
     reject: str | None = None
+    image: str | None = None
+    environment: dict[str, JsonValue] | None = None
 
 
 class Request(BaseModel):
@@ -850,6 +873,305 @@ async def test_invalid_start_data_is_attributed_to_its_variant(experiment_env):
         "InvalidAgentInput: ExperimentTestAgent was started with an invalid Settings:"
     )
     assert "suffix" in invalid.error
+
+
+def test_dataset_builder_records_handler_schema_without_reading_the_dataset():
+    ref = DatasetRef(_DATASET_URI)
+    request = (
+        ExperimentBuilder.from_dataset(
+            ref,
+            agent=ExperimentTestAgent,
+            agent_task_queue="experiment-agents",
+            handler=ExperimentTestAgent.reply,
+        )
+        .variant(AgentVariant(id="default"))
+        .build()
+    )
+
+    assert request.dataset is not None
+    assert request.dataset.ref == ref
+    assert request.dataset.handler == "reply"
+    assert request.dataset.instruction_field == "text"
+    assert request.dataset.payload_schema == Request.model_json_schema()
+    assert "tasks" not in request.model_dump(mode="json")
+
+
+def test_dataset_builder_rejects_a_method_that_is_not_an_accepted_handler():
+    builder = ExperimentBuilder.from_dataset(
+        DatasetRef(_DATASET_URI),
+        agent=ExperimentTestAgent,
+        agent_task_queue="experiment-agents",
+        handler=ExperimentTestAgent.run,  # type: ignore[attr-defined]
+    ).variant(AgentVariant(id="default"))
+
+    with pytest.raises(TypeError, match="is not an accepted handler"):
+        builder.build()
+
+
+@pytest.mark.parametrize("phase", ["manifest", "task"])
+async def test_dataset_stop_is_accepted_during_either_load(experiment_env, phase):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    ref = DatasetRef(_DATASET_URI)
+    manifest = Manifest(
+        name="support",
+        version="1",
+        default_eval_suite="ExperimentTestEvals",
+        tasks=[TaskEntry(id="alpha", digest="alpha-digest")],
+        digest="manifest-digest",
+    )
+
+    @activity.defn(name=_LOAD_MANIFEST)
+    async def load_manifest(dataset: DatasetInput) -> Manifest:
+        assert dataset.ref == ref
+        if phase == "manifest":
+            entered.set()
+            await release.wait()
+        return manifest
+
+    @activity.defn(name=_PREBUILD_IMAGES)
+    async def prebuild(request: _PrebuildImagesRequest) -> dict[str, str]:
+        assert request.manifest == manifest
+        assert phase == "task"
+        return {}
+
+    @activity.defn(name=_LOAD_TASK)
+    async def load_task(request: _DatasetTaskRequest) -> _LoadedDatasetTask:
+        assert request.entry == manifest.tasks[0]
+        assert phase == "task"
+        entered.set()
+        await release.wait()
+        return _LoadedDatasetTask(payload={"text": "hello"}, eval_suite="ExperimentTestEvals")
+
+    experiment = (
+        ExperimentBuilder.from_dataset(
+            ref,
+            agent=ExperimentTestAgent,
+            agent_task_queue="experiment-agents",
+            handler=ExperimentTestAgent.reply,
+        )
+        .variant(AgentVariant(id="default"))
+        .build()
+    )
+
+    async with Worker(
+        experiment_env,
+        task_queue="dataset-experiments",
+        workflows=[AgentExperiment, ExperimentTestEvals],
+        activities=[load_manifest, prebuild, load_task],
+    ):
+        handle = await experiment_env.start_workflow(
+            AgentExperiment.run,
+            experiment,
+            id=f"stop-dataset-{phase}",
+            task_queue="dataset-experiments",
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=15)
+            ack = await asyncio.wait_for(
+                handle.execute_update(
+                    AgentExperiment.stop_experiment, StopExperimentRequest(reason="stop now")
+                ),
+                timeout=10,
+            )
+            assert ack.in_flight == (1 if phase == "task" else 0)
+            assert not ack.already_stopping
+        finally:
+            release.set()
+        result = await asyncio.wait_for(handle.result(), timeout=15)
+
+    assert result.stop is not None and result.stop.reason == "stop now"
+    assert result.dataset is not None and result.dataset.digest == manifest.digest
+    [trial] = result.trials
+    assert isinstance(trial.outcome, TrialNotRun)
+
+
+class _FakeImages:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.images: dict[str, str] = {}
+        self.builds: list[tuple[ImageBuildContext, str]] = []
+        self.lookups: list[str] = []
+        self.fail = fail
+
+    async def lookup(self, digest: str) -> str | None:
+        self.lookups.append(digest)
+        return self.images.get(digest)
+
+    async def build(self, context: ImageBuildContext, digest: str) -> str:
+        self.builds.append((context, digest))
+        if self.fail:
+            raise ValueError("test build failure")
+        assert (context.root / "Dockerfile").is_file()
+        return self.images.setdefault(digest, f"image:{digest}")
+
+
+def _write_dataset(root, *, broken: bool = False) -> None:
+    (root / "dataset.toml").write_text(
+        '[dataset]\nname = "support-regressions"\nversion = "1"\n'
+        '[eval]\ndefault_suite = "ExperimentTestEvals"\n'
+        '[[tasks]]\nname = "support/beta"\n[[tasks]]\nname = "support/alpha"\n'
+    )
+    for name in ("alpha", "beta"):
+        folder = root / name
+        workspace = folder / "environment"
+        workspace.mkdir(parents=True)
+        (workspace / "Dockerfile").write_text("FROM scratch\n")
+        (workspace / "service").mkdir()
+        (workspace / "service" / "Dockerfile").write_text("FROM scratch\n")
+        (workspace / "docker-compose.yaml").write_text(
+            'services:\n  main:\n    build: "."\n  sidecar:\n    build: "./service"\n'
+        )
+        (folder / "instruction.md").write_text(name)
+        (folder / "task.toml").write_text("[environment]\ncpus = 2\n")
+    if broken:
+        (root / "beta" / "instruction.md").unlink()
+        (root / "beta" / "task.toml").write_text("unrecognized_setting = true\n")
+        (root / "alpha" / "task.toml").write_text('[eval]\nsuite = "MissingEvals"\n')
+    else:
+        with (root / "beta" / "task.toml").open("a") as file:
+            file.write(
+                '[eval]\nsuite = "ParameterizedEvals"\n'
+                '[eval.params]\nmax_replies = 1\nexpected_json = {text = "beta!"}\n'
+            )
+
+
+@pytest.fixture
+def github_dataset_loader(tmp_path, monkeypatch):
+    monkeypatch.setattr(dataset_folders, "_download_archive", lambda *_: tmp_path.resolve())
+    return dataset_folders.GitHubDatasetLoader()
+
+
+def _dataset_experiment(**mapping) -> DatasetExperimentBuilder:
+    return ExperimentBuilder.from_dataset(
+        DatasetRef(_DATASET_URI),
+        agent=ExperimentTestAgent,
+        agent_task_queue="experiment-agents",
+        handler=ExperimentTestAgent.reply,
+        **mapping,
+    )
+
+
+async def test_dataset_runs_two_variants_and_reuses_prebuilt_images(
+    experiment_env, tmp_path, github_dataset_loader
+):
+    _write_dataset(tmp_path)
+    images = _FakeImages()
+    builder = _dataset_experiment()
+    for variant in ("left", "right"):
+        builder.variant(AgentVariant(id=variant, start_data={
+            "suffix": "!",
+            "image": IMAGE_PER_TASK_PLACEHOLDER,
+            "environment": ENVIRONMENT_PER_TASK_PLACEHOLDER,
+        }))
+    request = builder.build()
+    async with Worker(
+        experiment_env,
+        task_queue="dataset-experiments",
+        workflows=[ExperimentTestEvals, ParameterizedEvals],
+        plugins=[AgentKitPlugin(dataset_loader=github_dataset_loader, image_builder=images)],
+    ):
+        for index in range(2):
+            handle = await experiment_env.start_workflow(
+                AgentExperiment.run, request, id=f"dataset-prebuild-{index}",
+                task_queue="dataset-experiments",
+            )
+            result = await handle.result()
+            assert result.dataset is not None
+            assert (result.dataset.name, result.dataset.version) == ("support-regressions", _DATASET_COMMIT)
+            summary = await (await handle.describe()).memo_value(EXPERIMENT_MEMO, type_hint=ExperimentSummary)
+            assert summary.dataset == result.dataset
+            assert [
+                (trial.trial.task_id, trial.trial.variant_id) for trial in result.trials
+            ] == [("beta", "left"), ("beta", "right"), ("alpha", "left"), ("alpha", "right")]
+            for trial in result.trials:
+                assert isinstance(trial.outcome, TrialScored), trial
+                assert trial.outcome.result.verdict == "pass"
+            beta = result.trials[0].outcome
+            assert isinstance(beta, TrialScored)
+            assert beta.result.checks["reply_json"].criterion == Equals({"text": "beta!"})
+            child = experiment_env.get_workflow_handle(beta.agent.workflow_id, run_id=beta.agent.run_id)
+            started = (await child.fetch_history()).events[0].workflow_execution_started_event_attributes
+            _, data = await experiment_env.data_converter.decode(started.input.payloads)
+            assert data["image"] == next(iter(images.images.values()))
+            assert data["environment"] == {"cpus": 2}
+
+    [(context, digest)] = images.builds
+    assert context.root == tmp_path.resolve() / "beta" / "environment"
+    assert context.compose_file == context.root / "docker-compose.yaml"
+    assert context.service_contexts == {"main": context.root, "sidecar": context.root / "service"}
+    assert images.lookups == [digest, digest]
+
+
+async def test_dataset_trial_rejects_an_edit_to_the_cached_task(
+    experiment_env, tmp_path, github_dataset_loader
+):
+    _write_dataset(tmp_path)
+
+    class EditDuringBuild(_FakeImages):
+        async def build(self, context: ImageBuildContext, digest: str) -> str:
+            reference = await super().build(context, digest)
+            (tmp_path / "beta" / "instruction.md").write_text("edited")
+            return reference
+
+    request = _dataset_experiment().variant(AgentVariant(id="default")).build()
+    async with Worker(
+        experiment_env,
+        task_queue="dataset-experiments",
+        workflows=[ExperimentTestEvals, ParameterizedEvals],
+        plugins=[AgentKitPlugin(dataset_loader=github_dataset_loader, image_builder=EditDuringBuild())],
+    ):
+        result = await experiment_env.execute_workflow(
+            AgentExperiment.run, request, id="dataset-edited-task", task_queue="dataset-experiments"
+        )
+    changed, unchanged = result.trials
+    assert changed.trial.task_id == "beta"
+    assert isinstance(changed.outcome, TrialAgentFailed)
+    assert changed.outcome.agent is None
+    assert "task digest changed" in changed.outcome.error
+    assert isinstance(unchanged.outcome, TrialScored)
+
+
+@pytest.mark.parametrize("stage", ["validation", "pin", "prebuild"])
+async def test_dataset_reports_task_errors_before_starting_an_agent(
+    experiment_env, tmp_path, github_dataset_loader, stage
+):
+    _write_dataset(tmp_path, broken=stage == "validation")
+    images = _FakeImages(fail=True)
+    mapping = {"payload_defaults": {"unknown_input": True}} if stage == "validation" else {}
+    request = _dataset_experiment(**mapping).variant(AgentVariant(id="default")).build()
+    if stage == "pin":
+        assert request.dataset is not None
+        request.dataset = request.dataset.model_copy(
+            update={"ref": DatasetRef(_DATASET_URI, digest="a" * 64)}
+        )
+    async with Worker(
+        experiment_env,
+        task_queue="dataset-experiments",
+        workflows=[ExperimentTestEvals, ParameterizedEvals],
+        plugins=[AgentKitPlugin(dataset_loader=github_dataset_loader, image_builder=images)],
+    ):
+        handle = await experiment_env.start_workflow(
+            AgentExperiment.run, request, id=f"dataset-error-{stage}", task_queue="dataset-experiments"
+        )
+        with pytest.raises(WorkflowFailureError) as failure:
+            await handle.result()
+    error = failure.value.cause.cause
+    assert isinstance(error, ApplicationError) and error.non_retryable
+    if stage == "validation":
+        assert "beta: instruction.md:" in error.message
+        assert "beta: task.toml:" in error.message
+        assert "alpha: Invalid handler payload:" in error.message
+        assert "alpha: Eval suite 'MissingEvals' is not registered" in error.message
+        assert not images.builds
+    elif stage == "pin":
+        assert "Manifest digest mismatch" in error.message
+        assert not images.lookups
+    else:
+        assert "beta: image build failed: test build failure" in error.message
+        assert "alpha: image build failed: test build failure" in error.message
+        assert len(images.builds) == 1
+    assert not [event for event in (await handle.fetch_history()).events
+                if event.HasField("start_child_workflow_execution_initiated_event_attributes")]
 
 
 @pytest.mark.parametrize("field_name", ["repetitions", "max_concurrency"])
