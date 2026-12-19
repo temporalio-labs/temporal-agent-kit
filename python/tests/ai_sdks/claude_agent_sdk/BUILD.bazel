@@ -41,8 +41,10 @@ agent_kit_pytest_test(
         ":_helpers",
         "//python/temporal_agent_kit/agent_protocol:__init__",
         "//python/tests:conftest",
+        "@pypi//claude_agent_sdk",
         "@pypi//pytest",
         "@pypi//temporalio",
+        "@pypi//temporalio_claude_agent_sdk",
     ],
 )
 

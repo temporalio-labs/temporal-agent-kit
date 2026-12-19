@@ -157,7 +157,7 @@ class AgentKitClaudeSDKClient(TemporalClaudeSDKClient):
                     self._model_interaction_id = None
                 elif message.event["type"] == "message_stop":
                     self._model_interaction_id = None
-            elif isinstance(message, AssistantMessage):
+            elif isinstance(message, AssistantMessage) and message.parent_tool_use_id is None:
                 for block in message.content:
                     if isinstance(block, ToolUseBlock):
                         assert self._model_interaction_id is not None

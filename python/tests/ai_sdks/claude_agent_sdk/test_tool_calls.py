@@ -5,8 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock, patch
 
 import pytest
+from claude_agent_sdk import AssistantMessage, StreamEvent, ToolUseBlock
+from temporalio.claude_agent_sdk import TemporalClaudeSDKClient
 from temporalio.client import WorkflowFailureError
 
 from temporal_agent_kit.agent_protocol import (
@@ -91,6 +94,22 @@ async def test_each_tool_runs_and_its_result_reaches_the_model(
     assert {tool_id: (r.is_error, r.content.strip()) for tool_id, r in results.items()} == {
         t.tool_id: (False, t.result) if t is not CODE_MODE else (False, f"result: {t.result!r}") for t in tools
     }
+
+
+async def test_subagent_tool_after_parent_message_stop() -> None:
+    messages = [
+        StreamEvent(uuid="start", session_id="session", event={"type": "message_start", "message": {"id": "parent"}}),
+        AssistantMessage(model="test", content=[ToolUseBlock(id="agent", name="Agent", input={})]),
+        StreamEvent(uuid="stop", session_id="session", event={"type": "message_stop"}),
+        AssistantMessage(
+            model="test", parent_tool_use_id="agent", content=[ToolUseBlock(id="child", name="Bash", input={})]
+        ),
+    ]
+    client = ClientSetup().build(Mock())
+
+    with patch.object(TemporalClaudeSDKClient, "receive_messages") as receive:
+        receive.return_value.__aiter__.return_value = messages
+        assert [message async for message in client.receive_messages()] == messages
 
 
 async def test_a_built_in_tools_end_carries_its_response(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
