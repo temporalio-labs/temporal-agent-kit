@@ -1,0 +1,74 @@
+# Terminal-Bench agent experiment
+
+Compare two Claude model variants on Cargo Flight Dispatch from Terminal-Bench v4.1.0.
+The [loader](run.py) reads the task's `instruction.md` into the shared
+`TaskInput` model. When building the experiment, the runner constructs a typed
+`CodingTask` from the instructions and task ID. `ExperimentBuilder` uses its payload
+to create a message for the [coding agent's](workflow.py) `solve` handler and sets
+`TerminalBenchEvals` as the dataset's default suite. The [Claude SDK connector](docker.py)
+starts Claude Code and its built-in
+tools inside the published task container. The runner downloads a pinned Linux
+Claude Code executable once per experiment and bind-mounts it read-only into
+each trial container. Claude Code calls the Anthropic API from the container.
+Agent Kit records model interactions and tool calls on the turn. After the
+agent workflow closes, the [eval suite](evaluators.py) copies the task's
+declared artifacts to the same absolute paths in a fresh, offline verifier container.
+The published verifier supplies the reward. The suite's check passes when the reward equals 1.
+
+## Task files and images
+
+The [Cargo Flight Dispatch directory](tasks/cargo-flight-dispatch/) comes from the
+[Terminal-Bench v4.1.0 release](https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0)
+at commit `4070d6cef56a7d20cb5dc98d5e10ada88a6b9440`. It contains
+the upstream instructions, configuration, environment, tests, and solution.
+See the [upstream license](TERMINAL-BENCH-LICENSE).
+
+- `instruction.md` supplies the prompt for each experiment task.
+- `task.toml` supplies the container resource limits, artifact paths, and verifier timeout.
+- `environment/`, `tests/`, and `solution/` are included for reference. [run.py](run.py)
+  pins the published environment and verifier images by digest. The runner uses
+  the environment image for Claude Code and starts the verifier separately
+  after the agent closes.
+
+## Run from Python
+
+From the Agent Kit repository root, run the example against the included task.
+
+Start Docker, make sure `temporal` is on your PATH, and set `ANTHROPIC_API_KEY`.
+The runner starts a local Temporal dev server and worker. Claude Code and its
+tools can access the key inside the task container. Docker pulls the
+digest-pinned `linux/amd64` images as needed. Use an amd64 host for verifiers
+that measure runtime.
+
+```sh
+uv run --directory python --python 3.13 --locked --no-dev --extra claude-agent-sdk --extra experiments python - <<'PYTHON'
+import asyncio
+from pathlib import Path
+from tempfile import mkdtemp
+
+from examples.terminal_bench.run import (
+    CARGO_FLIGHT_DISPATCH_IMAGES,
+    DATASET_DIR,
+    MODELS,
+    build_experiment,
+    load_tasks,
+    run_experiment,
+)
+
+dataset = DATASET_DIR
+task_id = "cargo-flight-dispatch"
+tasks = load_tasks(dataset, [task_id])
+images = {task_id: CARGO_FLIGHT_DISPATCH_IMAGES}
+experiment = build_experiment(tasks, list(MODELS))
+
+logs = Path(mkdtemp(prefix="terminal-bench-results-"))
+print(f"Trial logs will be saved to {logs}", flush=True)
+result = asyncio.run(run_experiment(experiment, dataset, logs, images))
+output = logs / "experiment.json"
+output.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
+print(f"Experiment result saved to {output}")
+PYTHON
+```
+
+Pass a different list of Claude model IDs to `build_experiment` to compare other
+models.
