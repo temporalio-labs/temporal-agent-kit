@@ -1,8 +1,9 @@
 load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel:binary.bzl", "agent_kit_module_binary")
 
 # gazelle:exclude cargo_flight_dispatch
 
-py_library(
+agent_kit_module_binary(
     name = "run",
     srcs = ["run.py"],
     imports = ["../.."],

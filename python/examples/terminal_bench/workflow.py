@@ -1,6 +1,5 @@
 """Run Pydantic AI locally and execute tools in the trial's Modal sandbox."""
 
-import asyncio
 from datetime import timedelta
 
 from temporalio import activity, workflow
@@ -138,23 +137,17 @@ class CodingAgent:
         """Complete the coding task in the workspace created during setup."""
         setup = self.task_setup
         assert setup is not None
-        timeout = setup.agent.timeout
         try:
-            async with asyncio.timeout(
-                timeout.total_seconds() if timeout is not None else None
-            ):
-                result = await CODING_AGENT.run(
-                    request.instructions,
-                    model=f"anthropic:{self.variant.model}",
-                    deps=CodingDeps(
-                        runner=self.runner,
-                        sandbox_id=self.variant.sandbox_id,
-                        workdir=setup.sandbox.workdir,
-                    ),
-                    usage_limits=UsageLimits(request_limit=60),
-                )
-                return TextReply(text=str(result.output))
+            result = await CODING_AGENT.run(
+                request.instructions,
+                model=f"anthropic:{self.variant.model}",
+                deps=CodingDeps(
+                    runner=self.runner,
+                    sandbox_id=self.variant.sandbox_id,
+                    workdir=setup.sandbox.workdir,
+                ),
+                usage_limits=UsageLimits(request_limit=60),
+            )
         except UsageLimitExceeded:
             return TextReply(text="Reached the 60-request limit.")
-        except TimeoutError:
-            return TextReply(text="Reached the task's solve deadline.")
+        return TextReply(text=result.output)

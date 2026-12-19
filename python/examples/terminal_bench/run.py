@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 
@@ -82,3 +83,7 @@ async def run_experiment(
         return await env.client.execute_workflow(
             AgentExperiment.run, request, id="terminal-bench", task_queue=TASK_QUEUE
         )
+
+
+if __name__ == "__main__":
+    print(asyncio.run(run_experiment(build_experiment())).model_dump_json(indent=2))

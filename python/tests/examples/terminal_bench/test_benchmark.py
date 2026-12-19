@@ -36,17 +36,31 @@ async def test_model_tools_and_the_grader_share_one_sandbox_per_trial(
     task = tmp_path / "cargo-flight-dispatch"
     task.mkdir()
     (task / "instruction.md").write_text("Fix the flight plan.")
+    environment = task / "environment"
+    environment.mkdir()
+    dockerfile = environment / "Dockerfile"
+    dockerfile.write_text("FROM python:3.13-slim\n")
     (task / "task.toml").write_text(
         '[task]\nname = "terminal-bench/cargo-flight-dispatch"\n'
-        '[environment]\ndocker_image = "python:3.13-slim"\ncpus = 2\nmemory_mb = 4096\n'
+        '[environment]\ncpus = 2\nmemory_mb = 4096\nbuild_timeout_sec = 20\n'
+        'workdir = "/app"\n[agent]\ntimeout_sec = 60\n[verifier]\ntimeout_sec = 30\n'
     )
     sandboxes = {}
+    image = object()
+
+    def from_dockerfile(path, *, context_dir):
+        assert path == dockerfile
+        assert context_dir == environment
+        return image
 
     async def create(**kwargs):
         info = activity.info()
         name = kwargs["name"]
         assert UUID(name).version == 4
         assert name not in sandboxes
+        assert kwargs["image"] is image
+        assert kwargs["timeout"] >= 20 + 60 + 30
+        assert kwargs["workdir"] == "/app"
         assert kwargs["cpu"] == 2
         assert kwargs["memory"] == 4096
         sandbox = SimpleNamespace(
@@ -65,6 +79,7 @@ async def test_model_tools_and_the_grader_share_one_sandbox_per_trial(
     async def shell(sandbox, *args, timeout, stdin=None, workdir=None):
         if args[0] == "/bin/sh":
             assert timeout == 120
+            assert workdir == "/app"
             sandbox.commands.append("tool")
             return 0, "submission wrote the file", ""
 
@@ -87,9 +102,10 @@ async def test_model_tools_and_the_grader_share_one_sandbox_per_trial(
         return (
             (0, "checks passed", "")
             if len(sandboxes) == 1
-            else (1, "checks failed", "")
+            else (1, "checks failed", "planner error")
         )
 
+    monkeypatch.setattr(modal_sandbox.modal.Image, "from_dockerfile", from_dockerfile)
     monkeypatch.setattr(
         modal_sandbox.modal.App, "lookup", SimpleNamespace(aio=AsyncMock())
     )
@@ -99,9 +115,8 @@ async def test_model_tools_and_the_grader_share_one_sandbox_per_trial(
     monkeypatch.setattr(modal_sandbox, "get_sandbox", attach)
     monkeypatch.setattr(modal_sandbox, "run_command", shell)
 
-    request = run.build_experiment(
-        ("claude-first", "claude-second"), dataset=DatasetRef(task.as_uri())
-    )
+    models = ("claude-first", "claude-second")
+    request = run.build_experiment(models, dataset=DatasetRef(task.as_uri()))
     respond = call_tools_then_reply(
         tool_use("toolu_cargo", "run_command", {"command": "python /app/dispatch.py"})
     )
@@ -115,15 +130,20 @@ async def test_model_tools_and_the_grader_share_one_sandbox_per_trial(
 
     assert result.dataset is not None
     assert result.dataset.ref == DatasetRef(task.as_uri())
-    assert len(api.requests) >= 4
+    assert {request["model"] for request in api.requests} == set(models)
     assert len(sandboxes) == 2
-    for trial, verdict, (sandbox_id, sandbox) in zip(
-        result.trials, ("pass", "fail"), sandboxes.items(), strict=True
+    for trial, verdict, reward, (sandbox_id, sandbox) in zip(
+        result.trials, ("pass", "fail"), (1.0, 0.0), sandboxes.items(), strict=True
     ):
         assert isinstance(trial.outcome, TrialScored), trial.model_dump()
         assert trial.outcome.result.verdict == verdict, (
             trial.outcome.result.model_dump_json(indent=2)
         )
+        check = trial.outcome.result.checks["grade_cargo_flight_dispatch"]
+        assert check.result.value == reward
+        assert check.criterion.value == 1
+        if verdict == "fail":
+            assert "planner error" in check.result.reasoning
         assert trial.trial.trial_uuid == sandbox_id
         assert sandbox.commands == ["tool", "grade"]
         sandbox.terminate.aio.assert_awaited_once()

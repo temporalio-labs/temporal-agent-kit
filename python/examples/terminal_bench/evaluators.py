@@ -121,15 +121,16 @@ async def grade_cargo_flight_dispatch(
         status, stdout, stderr = await modal_sandbox.run_command(
             sandbox, "python", "-I", "-c", _GRADE, timeout=580, stdin=payload
         )
+        reasoning = f"{stdout}\n{stderr}".strip()[-3000:]
         if status in (0, 1):
             return EvaluatorResult(
                 status="completed",
                 value=float(status == 0),
-                reasoning=stdout[-3000:] or stderr[-3000:],
+                reasoning=reasoning,
             )
         return EvaluatorResult(
             status="error",
-            reasoning=stderr[-3000:] or f"Grader exited with status {status}",
+            reasoning=reasoning or f"Grader exited with status {status}",
         )
     finally:
         await sandbox.terminate.aio()
