@@ -1,37 +1,36 @@
 """Dataset loader protocol and normalized experiment task models."""
 
-from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
-from pathlib import Path
-from typing import Annotated, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from temporal_agent_kit.sandbox import BuildContextRef, DatasetRef, SandboxConfig
+from temporal_agent_kit.sandbox import SandboxConfig
 
 PREPARE_DATASET_ACTIVITY = "agentkit.eval.prepare_dataset"
 
 
-class _DatasetModel(BaseModel):
+class DatasetRef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
+    uri: str = Field(min_length=1)
+    digest: str | None = None
 
-class DatasetManifest(_DatasetModel):
-    """Dataset metadata and ordered, loader-local task IDs."""
+
+class DatasetManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     name: str = Field(min_length=1)
-    task_ids: tuple[Annotated[str, Field(min_length=1)], ...]
     version: str | None = Field(default=None, min_length=1)
     source_revision: str | None = Field(default=None, min_length=1)
     default_eval_suite: str | None = Field(default=None, min_length=1)
 
 
-class DatasetTask(_DatasetModel):
-    """Normalized task data before handler and eval suite selection."""
+class Task(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     id: str = Field(min_length=1)
     instruction: str = Field(min_length=1)
-    name: str | None = Field(default=None, min_length=1)
     eval_suite: str | None = Field(default=None, min_length=1)
     eval_params: dict[str, JsonValue] | None = None
     sandbox: SandboxConfig | None = None
@@ -40,12 +39,4 @@ class DatasetTask(_DatasetModel):
 
 
 class DatasetLoader(Protocol):
-    """Resolve a dataset and read its tasks on the worker."""
-
-    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest: ...
-
-    async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask: ...
-
-    def stage_build_context(self, context: BuildContextRef) -> AbstractAsyncContextManager[Path]:
-        """Stage and verify the build files before creating the sandbox."""
-        ...
+    async def load_dataset(self, ref: DatasetRef) -> tuple[DatasetManifest, list[Task]]: ...

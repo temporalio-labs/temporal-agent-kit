@@ -1555,6 +1555,9 @@ async def test_dataset_reports_agent_setup_and_handler_errors(experiment_env, tm
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_dataset_preparation_is_recorded_once_before_shared_trials(experiment_env, tmp_path):
+    (tmp_path / "dataset.toml").write_text(
+        '[eval]\ndefault_suite = "SandboxEvals"\n', encoding="utf-8"
+    )
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     (tmp_path / "task.toml").write_text(
         '[eval]\nsuite = "ExperimentTestEvals"\n'
@@ -1579,7 +1582,7 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
     async with Worker(
         experiment_env,
         task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals],
+        workflows=[AgentExperiment, ExperimentTestEvals, SandboxEvals],
         workflow_runner=UnsandboxedWorkflowRunner(),
         plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
     ):
@@ -1629,12 +1632,13 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
     [prepared] = await experiment_env.data_converter.decode(
         completed.activity_task_completed_event_attributes.result.payloads
     )
-    assert prepared["manifest"]["task_ids"] == [tmp_path.name]
+    assert prepared["manifest"]["name"] == tmp_path.name
     assert prepared["digest"].startswith("sha256:")
     assert prepared["tasks"][0]["payload"] == {"text": "alpha"}
+    assert prepared["tasks"][0]["eval_suite"] == "ExperimentTestEvals"
     prepared_sandbox = prepared["settings"][tmp_path.name]["sandbox"]
     assert prepared_sandbox["sandbox_id"] is None
-    assert prepared_sandbox["build_context"]["task_id"] == tmp_path.name
+    assert prepared_sandbox["build_context"]["task_uri"] == tmp_path.resolve().as_uri()
     assert completed.event_id < min(
         event.event_id
         for event in history

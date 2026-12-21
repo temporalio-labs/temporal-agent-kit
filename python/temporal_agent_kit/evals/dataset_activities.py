@@ -21,19 +21,9 @@ from temporal_agent_kit.evals.suite_params import _decode_params
 
 
 class DatasetActivities:
-    """Bind dataset preparation to the loader and eval suites on this worker."""
-
     def __init__(self, loader: DatasetLoader, suites: list[type[EvalSuite[Any]]]) -> None:
         self._loader = loader
-        self._suites = {}
-        self._task_suites: dict[str, str] = {}
-        for suite in suites:
-            name, declaration = _suite_spec(suite)
-            self._suites[name] = declaration
-            if declaration.task is not None:
-                if declaration.task in self._task_suites:
-                    raise ValueError(f"Duplicate eval suites for task {declaration.task!r}")
-                self._task_suites[declaration.task] = name
+        self._suites = dict(_suite_spec(suite) for suite in suites)
 
     @activity.defn(name=PREPARE_DATASET_ACTIVITY)
     async def prepare(self, dataset: ExperimentDataset) -> PreparedDataset:
@@ -54,22 +44,15 @@ class DatasetActivities:
             await asyncio.gather(timer, return_exceptions=True)
 
     async def _prepare(self, dataset: ExperimentDataset) -> PreparedDataset:
-        manifest = await self._loader.read_dataset(dataset.ref)
-        if not manifest.task_ids or len(set(manifest.task_ids)) != len(manifest.task_ids):
+        manifest, loaded_tasks = await self._loader.load_dataset(dataset.ref)
+        if not loaded_tasks or len({task.id for task in loaded_tasks}) != len(loaded_tasks):
             raise ValueError("Dataset must contain a nonempty list of unique task IDs")
         tasks = []
         settings = {}
         problems = []
-        for task_id in manifest.task_ids:
+        for task in loaded_tasks:
             try:
-                task = await self._loader.load_task(dataset.ref, task_id)
-                if task.id != task_id:
-                    raise ValueError(f"loader returned task {task.id!r}")
-                suite = (
-                    task.eval_suite
-                    or self._task_suites.get(task.name or task.id)
-                    or manifest.default_eval_suite
-                )
+                suite = task.eval_suite or manifest.default_eval_suite
                 if suite is None:
                     raise ValueError("no eval suite selected")
                 if suite not in self._suites:
@@ -91,7 +74,7 @@ class DatasetActivities:
                     verifier_timeout=task.verifier_timeout,
                 )
             except ValueError as exc:
-                problems.append(f"{task_id}: {exc}")
+                problems.append(f"{task.id}: {exc}")
         if problems:
             raise ValueError("Dataset preparation failed:\n" + "\n".join(problems))
         prepared = PreparedDataset(manifest=manifest, tasks=tasks, settings=settings, digest="")
@@ -104,7 +87,7 @@ class DatasetActivities:
             sandbox.pop("sandbox_id", None)
             if sandbox["build_context"] is not None:
                 # Build-file identities are independent of the source reference.
-                sandbox["build_context"].pop("dataset")
+                sandbox["build_context"].pop("task_uri")
         encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False)
         digest = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         if dataset.ref.digest is not None and dataset.ref.digest != digest:

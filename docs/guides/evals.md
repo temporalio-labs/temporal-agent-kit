@@ -455,9 +455,9 @@ config. Inline experiment variants can use `TRIAL_UUID` for `sandbox.sandbox_id`
 For a dataset task with sandbox settings, the loader returns a `SandboxConfig`
 without an ID. The experiment fills in the trial UUID and supplies the config
 as `sandbox` on the agent's startup model. This config takes precedence
-over a variant's `sandbox` value. The build context identifies the dataset task
-and records each build file's path, content hash, and permissions. Use the
-loader's `stage_build_context` to retrieve and verify the files before
+over a variant's `sandbox` value. The build context carries the task folder's
+URI and each build file's path, content hash, and permissions. The built-in
+loaders expose `stage_build_context` to retrieve and verify those files before
 provisioning.
 
 In `@agent.setup`, validate the settings and build files together before
@@ -521,11 +521,8 @@ suite = "ShortAnswerEvals"
 max_words = 20
 ```
 
-The worker selects `[eval].suite` from `task.toml`, a suite registered with
-`@agent.eval_suite_defn(task=...)`, or `[eval].default_suite` from `dataset.toml`,
-in that order. Suite names are Workflow Types. The decorator matches `[task].name`
-from `task.toml` when present and the task ID otherwise. To select a suite for
-`travel-options` by ID, omit `[eval].suite` and use `task="travel"` on the suite.
+The worker uses `[eval].suite` from `task.toml` when set, and falls back to
+`[eval].default_suite` from `dataset.toml`. Suite names are Workflow Types.
 
 For tasks that need a sandbox or their own timeouts, `task.toml` accepts these fields.
 
@@ -605,40 +602,27 @@ The verifier budget caps the eval child Workflow.
 
 #### Create a loader
 
-`DatasetLoader` is a protocol. Any class with these methods can be registered
-through `AgentKitPlugin(dataset_loader=...)`. Your loader defines which URIs it
-accepts.
-
-| Method | Contract |
-| --- | --- |
-| `async read_dataset(ref)` | Return a `DatasetManifest` with a name and an ordered, nonempty tuple of unique task IDs. Include a default suite or resolved source revision when available. |
-| `async load_task(ref, task_id)` | Return a `DatasetTask` with the requested ID and its instruction. Set optional fields for suite selection, eval params, sandbox requirements, and timeouts. |
-| `stage_build_context(context)` | Return an async context manager that yields a local `Path` with the verified build files for the lifetime of the context. For tasks without build contexts, this method can raise `NotImplementedError`. |
+Implement `async load_dataset(ref)` to use a class as a `DatasetLoader` with
+`AgentKitPlugin(dataset_loader=...)`. Your loader defines which URIs it accepts.
+Return a `DatasetManifest` and the ordered list of tasks in one call. Each `Task`
+has a unique ID and an instruction, with optional suite settings, sandbox
+configuration, and timeouts.
 
 For example, register `SupportDatasetLoader()` and build an experiment with
 `DatasetRef(uri="memory:support")`.
 
 ```python
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
-from temporal_agent_kit.sandbox import BuildContextRef
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task
 
 
 class SupportDatasetLoader:
-    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
+    async def load_dataset(self, ref: DatasetRef) -> tuple[DatasetManifest, list[Task]]:
         if ref.uri != "memory:support":
             raise ValueError(f"Unknown dataset: {ref.uri}")
-        return DatasetManifest(
-            name="support", task_ids=("brief",), default_eval_suite="ShortAnswerEvals"
+        return (
+            DatasetManifest(name="support", default_eval_suite="ShortAnswerEvals"),
+            [Task(id="brief", instruction="Explain Workflows.")],
         )
-
-    async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
-        manifest = await self.read_dataset(ref)
-        if task_id not in manifest.task_ids:
-            raise ValueError(f"Unknown task: {task_id}")
-        return DatasetTask(id=task_id, instruction="Explain Workflows.")
-
-    def stage_build_context(self, context: BuildContextRef):
-        raise NotImplementedError("This dataset has no build contexts")
 ```
 
 ### Experiment results

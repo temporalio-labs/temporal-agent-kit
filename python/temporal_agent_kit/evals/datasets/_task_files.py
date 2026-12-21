@@ -2,100 +2,63 @@
 
 import asyncio
 import hashlib
+import math
 import shutil
 import stat
 import tomllib
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.evals.datasets import DatasetManifest, Task
 from temporal_agent_kit.sandbox import BuildContextRef, BuildFile, SandboxConfig
 
-_Seconds = Annotated[float, Field(ge=0.000001, allow_inf_nan=False)]
 
-
-class _Settings(BaseModel):
+class _TaskEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-
-class _Eval(_Settings):
-    suite: str | None = Field(default=None, min_length=1)
-    params: dict[str, JsonValue] | None = None
-
-
-class _EvalDefaults(_Settings):
-    default_suite: str | None = Field(default=None, min_length=1)
-
-
-class _TaskEntry(_Settings):
     name: str = Field(min_length=1)
     path: str | None = Field(default=None, min_length=1)
     digest: str | None = None
 
 
-class _DatasetMetadata(BaseModel):
-    model_config = ConfigDict(strict=True)
+class _Manifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    name: str | None = Field(default=None, min_length=1)
-    version: str | None = Field(default=None, min_length=1)
-
-
-class _Manifest(_Settings):
-    dataset: _DatasetMetadata = Field(default_factory=_DatasetMetadata)
-    eval: _EvalDefaults = Field(default_factory=_EvalDefaults)
+    dataset: dict[str, Any] = Field(default_factory=dict)
+    eval: dict[str, Any] = Field(default_factory=dict)
     tasks: list[_TaskEntry] | None = None
 
 
-class _Environment(_Settings):
-    model_config = ConfigDict(extra="allow")
-    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
+class _TaskSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    docker_image: str | None = Field(default=None, min_length=1)
-    cpus: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
-    gpus: int | None = Field(default=None, ge=0)
-    memory_mb: int | None = Field(default=None, gt=0)
-    storage_mb: int | None = Field(default=None, gt=0)
-    build_timeout_sec: _Seconds | None = None
+    eval: dict[str, Any] = Field(default_factory=dict)
+    environment: dict[str, Any] = Field(default_factory=dict)
+    agent: dict[str, Any] = Field(default_factory=dict)
+    verifier: dict[str, Any] = Field(default_factory=dict)
 
 
-class _Agent(_Settings):
-    timeout_sec: _Seconds | None = None
-
-
-class _Verifier(_Settings):
-    timeout_sec: _Seconds | None = None
-    # Verification shares the agent's sandbox regardless of the task's declared mode.
-    environment_mode: Literal["shared", "separate"] | None = None
-
-
-class _TaskSettings(_Settings):
-    eval: _Eval = Field(default_factory=_Eval)
-    environment: _Environment = Field(default_factory=_Environment)
-    agent: _Agent = Field(default_factory=_Agent)
-    verifier: _Verifier = Field(default_factory=_Verifier)
-
-
-def read_manifest(path: Path) -> DatasetManifest:
+def read_dataset(
+    path: Path, task_uri: Callable[[Path], str]
+) -> tuple[DatasetManifest, list[Task]]:
     root, settings, folders = _read_layout(path)
-    return DatasetManifest(
-        name=settings.dataset.name or root.name,
-        version=settings.dataset.version,
-        task_ids=tuple(folders),
-        default_eval_suite=settings.eval.default_suite,
+    _check_fields(settings.eval, {"default_suite"}, "eval")
+    manifest = DatasetManifest(
+        name=settings.dataset.get("name", root.name),
+        version=settings.dataset.get("version"),
+        default_eval_suite=settings.eval.get("default_suite"),
     )
+    tasks = [_read_task(folder, task_id, task_uri(folder)) for task_id, folder in folders.items()]
+    return manifest, tasks
 
 
-def read_task(path: Path, ref: DatasetRef, task_id: str) -> DatasetTask:
-    _, _, folders = _read_layout(path)
-    if task_id not in folders:
-        raise ValueError(f"Dataset does not declare task {task_id!r}")
-    folder = folders[task_id]
+def _read_task(folder: Path, task_id: str, task_uri: str) -> Task:
     try:
         if (folder / "steps").exists():
             raise ValueError("multi-step tasks are unsupported")
@@ -111,26 +74,30 @@ def read_task(path: Path, ref: DatasetRef, task_id: str) -> DatasetTask:
                 if key not in {"schema_version", "task", "metadata", "artifacts"}
             }
         )
-        return DatasetTask(
+        _check_fields(settings.eval, {"suite", "params"}, "eval")
+        _check_fields(settings.agent, {"timeout_sec"}, "agent")
+        _check_fields(settings.verifier, {"timeout_sec", "environment_mode"}, "verifier")
+        return Task(
             id=task_id,
             instruction=instruction,
-            name=_DatasetMetadata.model_validate(raw.get("task", {})).name,
-            eval_suite=settings.eval.suite,
-            eval_params=settings.eval.params,
-            sandbox=_sandbox_config(ref, task_id, folder, settings.environment),
-            agent_timeout=_duration(settings.agent.timeout_sec),
-            verifier_timeout=_duration(settings.verifier.timeout_sec),
+            eval_suite=settings.eval.get("suite"),
+            eval_params=settings.eval.get("params"),
+            sandbox=_sandbox_config(task_uri, folder / "environment", settings.environment),
+            agent_timeout=_duration(settings.agent.get("timeout_sec"), "agent.timeout_sec"),
+            verifier_timeout=_duration(settings.verifier.get("timeout_sec"), "verifier.timeout_sec"),
         )
     except (ValueError, OSError, OverflowError) as exc:
         raise ValueError(f"Task {task_id!r}: {exc}") from exc
 
 
 @asynccontextmanager
-async def stage_build_files(path: Path, context: BuildContextRef) -> AsyncIterator[Path]:
+async def stage_build_files(
+    context: BuildContextRef, task_folder: AbstractContextManager[Path]
+) -> AsyncIterator[Path]:
     with TemporaryDirectory(prefix="agent-kit-build-") as temporary:
         # The temporary directory may sit under a symlink such as /tmp on macOS.
         target = Path(temporary).resolve()
-        copy = asyncio.create_task(asyncio.to_thread(_stage, path, context, target))
+        copy = asyncio.create_task(asyncio.to_thread(_stage, context, task_folder, target))
         try:
             await asyncio.shield(copy)
             yield target
@@ -203,32 +170,42 @@ def _read_toml(root: Path, path: Path) -> dict[str, Any]:
         return tomllib.load(source)
 
 
-def _duration(seconds: float | None) -> timedelta | None:
-    return timedelta(seconds=seconds) if seconds is not None else None
+def _check_fields(settings: dict[str, Any], allowed: set[str], table: str) -> None:
+    if unknown := settings.keys() - allowed:
+        raise ValueError(f"Unsupported fields in [{table}]: {', '.join(sorted(unknown))}")
+
+
+def _duration(seconds: Any, field: str) -> timedelta | None:
+    if seconds is None:
+        return None
+    if type(seconds) in (float, int) and math.isfinite(seconds):
+        duration = timedelta(seconds=seconds)
+        if duration > timedelta(0):
+            return duration
+    raise ValueError(f"{field} must be a positive duration in seconds")
 
 
 def _sandbox_config(
-    ref: DatasetRef, task_id: str, folder: Path, settings: _Environment
+    task_uri: str, directory: Path, settings: dict[str, Any]
 ) -> SandboxConfig | None:
-    directory = folder / "environment"
     build_context = None
     if directory.exists() or directory.is_symlink():
         if directory.is_symlink() or not directory.is_dir():
             raise ValueError("environment must be a directory without symlinks")
-        build_context = BuildContextRef(
-            dataset=ref, task_id=task_id, files=_build_files(directory)
-        )
-    if build_context is None and not settings.model_fields_set:
+        build_context = BuildContextRef(task_uri=task_uri, files=_build_files(directory))
+    if build_context is None and not settings:
         return None
+    options = settings.copy()
+    build_timeout = _duration(options.pop("build_timeout_sec", None), "environment.build_timeout_sec")
     return SandboxConfig(
-        image=settings.docker_image,
+        image=options.pop("docker_image", None),
         build_context=build_context,
-        cpus=settings.cpus,
-        gpus=settings.gpus,
-        memory_mb=settings.memory_mb,
-        storage_mb=settings.storage_mb,
-        build_timeout=_duration(settings.build_timeout_sec),
-        options=settings.model_extra or {},
+        cpus=options.pop("cpus", None),
+        gpus=options.pop("gpus", None),
+        memory_mb=options.pop("memory_mb", None),
+        storage_mb=options.pop("storage_mb", None),
+        build_timeout=build_timeout,
+        options=options,
     )
 
 
@@ -248,14 +225,11 @@ def _build_files(directory: Path) -> tuple[BuildFile, ...]:
     return tuple(files)
 
 
-def _stage(path: Path, context: BuildContextRef, target: Path) -> None:
-    _, _, folders = _read_layout(path)
-    folder = folders.get(context.task_id)
-    if folder is None:
-        raise ValueError(f"Build context task {context.task_id!r} is no longer in the dataset")
-    source = folder / "environment"
-    if source.is_symlink() or not source.is_dir() or _build_files(source) != context.files:
-        raise ValueError(f"Build context for task {context.task_id!r} changed after preparation")
-    shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
+def _stage(context: BuildContextRef, task_folder: AbstractContextManager[Path], target: Path) -> None:
+    with task_folder as folder:
+        source = folder / "environment"
+        if source.resolve() != source or not source.is_dir() or _build_files(source) != context.files:
+            raise ValueError(f"Build context for {context.task_uri!r} changed after preparation")
+        shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
     if _build_files(target) != context.files:
-        raise ValueError(f"Build context for task {context.task_id!r} changed while staging")
+        raise ValueError(f"Build context for {context.task_uri!r} changed while staging")

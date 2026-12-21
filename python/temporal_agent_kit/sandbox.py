@@ -6,35 +6,29 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
-class _SandboxModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-
-class DatasetRef(_SandboxModel):
-    """Reference understood by a dataset loader."""
-
-    uri: str = Field(min_length=1)
-    digest: str | None = None
-
-
-class BuildFile(_SandboxModel):
+class BuildFile(BaseModel):
     """A file relative to the build context, with its content hash and permissions."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     path: str
     sha256: str
     mode: int
 
 
-class BuildContextRef(_SandboxModel):
+class BuildContextRef(BaseModel):
     """Reference to the build files observed while loading a task."""
 
-    dataset: DatasetRef
-    task_id: str
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    task_uri: str = Field(min_length=1)
     files: tuple[BuildFile, ...] = Field(strict=False)
 
 
-class SandboxConfig(_SandboxModel):
+class SandboxConfig(BaseModel):
     """Build inputs, resource settings, agent-specific options, and the sandbox ID."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     sandbox_id: str | None = Field(default=None, min_length=1)
     image: str | None = Field(default=None, min_length=1)

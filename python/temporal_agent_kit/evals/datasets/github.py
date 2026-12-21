@@ -4,17 +4,16 @@ import asyncio
 import re
 import shutil
 import tarfile
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import AbstractAsyncContextManager, contextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from threading import Lock
 from urllib.error import HTTPError
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from urllib.request import urlopen
 
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
-from temporal_agent_kit.evals.datasets._task_files import read_manifest, read_task, stage_build_files
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task
+from temporal_agent_kit.evals.datasets._task_files import read_dataset, stage_build_files
 from temporal_agent_kit.sandbox import BuildContextRef
 
 _OWNER = re.compile(r"[A-Za-z0-9-]+")
@@ -23,61 +22,57 @@ _MAX_ARCHIVE_BYTES = 1 << 30
 
 
 class GitHubDatasetLoader:
-    """Cache immutable repository archives for the lifetime of the worker."""
+    async def load_dataset(self, ref: DatasetRef) -> tuple[DatasetManifest, list[Task]]:
+        return await asyncio.to_thread(_load_dataset, ref.uri)
 
-    def __init__(self) -> None:
-        self._cache = TemporaryDirectory(prefix="agent-kit-datasets-")
-        self._lock = Lock()
+    def stage_build_context(self, context: BuildContextRef) -> AbstractAsyncContextManager[Path]:
+        repository, revision, path = _location(context.task_uri)
+        return stage_build_files(context, _checkout(repository, revision, path))
 
-    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
-        local, revision = await asyncio.to_thread(self._local_path, ref)
-        manifest = await asyncio.to_thread(read_manifest, local)
-        return manifest.model_copy(update={"source_revision": revision})
 
-    async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
-        local, _ = await asyncio.to_thread(self._local_path, ref)
-        return await asyncio.to_thread(read_task, local, ref, task_id)
+def _load_dataset(uri: str) -> tuple[DatasetManifest, list[Task]]:
+    repository, revision, path = _location(uri)
+    with _checkout(repository, revision) as root:
+        def task_uri(folder: Path) -> str:
+            relative = quote(folder.relative_to(root).as_posix())
+            return f"github://{repository}@{revision}/{relative}"
 
-    @asynccontextmanager
-    async def stage_build_context(self, context: BuildContextRef) -> AsyncIterator[Path]:
-        local, _ = await asyncio.to_thread(self._local_path, context.dataset)
-        async with stage_build_files(local, context) as path:
-            yield path
+        manifest, tasks = read_dataset(root / path, task_uri)
+    return manifest.model_copy(update={"source_revision": revision}), tasks
 
-    def _local_path(self, ref: DatasetRef) -> tuple[Path, str]:
-        uri = urlsplit(ref.uri)
-        repository, _, dataset_path = unquote(uri.path.removeprefix("/")).partition("/")
-        match = _REPOSITORY.fullmatch(repository)
-        if (
-            uri.scheme != "github"
-            or not _OWNER.fullmatch(uri.netloc)
-            or match is None
-            or match[1] in {".", ".."}
-            or uri.query
-            or uri.fragment
-            or dataset_path.startswith("/")
-            or ".." in PurePosixPath(dataset_path).parts
-        ):
-            raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
-        owner, repo, revision = uri.netloc, match[1], match[2].lower()
-        root = Path(self._cache.name) / owner / repo / revision
-        with self._lock:
-            if not root.exists():
-                root.parent.mkdir(parents=True, exist_ok=True)
-                url = f"https://codeload.github.com/{owner}/{repo}/tar.gz/{revision}"
-                with TemporaryDirectory(dir=root.parent) as temporary:
-                    contents = Path(temporary) / "archive"
-                    contents.mkdir()
-                    try:
-                        with urlopen(url, timeout=30) as response:
-                            with tarfile.open(fileobj=response, mode="r|gz") as archive:
-                                _extract(archive, contents)
-                    except HTTPError as exc:
-                        if exc.code in {404, 410}:
-                            raise ValueError(f"GitHub revision was not found: {owner}/{repo}@{revision}") from exc
-                        raise
-                    contents.rename(root)
-        return root / dataset_path, revision
+
+def _location(uri: str) -> tuple[str, str, Path]:
+    location = urlsplit(uri)
+    repository, _, path = unquote(location.path.removeprefix("/")).partition("/")
+    match = _REPOSITORY.fullmatch(repository)
+    if (
+        location.scheme != "github"
+        or not _OWNER.fullmatch(location.netloc)
+        or match is None
+        or match[1] in {".", ".."}
+        or location.query
+        or location.fragment
+        or path.startswith("/")
+        or ".." in PurePosixPath(path).parts
+    ):
+        raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
+    return f"{location.netloc}/{match[1]}", match[2].lower(), Path(path)
+
+
+@contextmanager
+def _checkout(repository: str, revision: str, path: Path = Path()) -> Iterator[Path]:
+    url = f"https://codeload.github.com/{repository}/tar.gz/{revision}"
+    with TemporaryDirectory(prefix="agent-kit-dataset-") as temporary:
+        root = Path(temporary).resolve()
+        try:
+            with urlopen(url, timeout=30) as response:
+                with tarfile.open(fileobj=response, mode="r|gz") as archive:
+                    _extract(archive, root)
+        except HTTPError as exc:
+            if exc.code in {404, 410}:
+                raise ValueError(f"GitHub revision was not found: {repository}@{revision}") from exc
+            raise
+        yield root / path
 
 
 def _extract(archive: tarfile.TarFile, target: Path) -> None:

@@ -104,8 +104,6 @@ class ExperimentTask(BaseModel):
 
 
 class ExperimentDataset(BaseModel):
-    """Load tasks from a dataset and map their instructions to one agent handler."""
-
     model_config = ConfigDict(extra="forbid")
 
     ref: DatasetRef

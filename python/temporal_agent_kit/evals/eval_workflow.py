@@ -233,16 +233,16 @@ def eval_suite_defn(cls: _Suite, /) -> _Suite: ...
 
 
 @overload
-def eval_suite_defn(*, name: str | None = None, task: str | None = None) -> Callable[[_Suite], _Suite]: ...
+def eval_suite_defn(*, name: str | None = None) -> Callable[[_Suite], _Suite]: ...
 
 
 def eval_suite_defn(
-    cls: _Suite | None = None, /, *, name: str | None = None, task: str | None = None
+    cls: _Suite | None = None, /, *, name: str | None = None
 ) -> _Suite | Callable[[_Suite], _Suite]:
     """Declare a suite Workflow from its checks and observations.
 
     Register the class in the worker's workflows and pass its combined ``evaluators``
-    list to ``AgentKitPlugin``. Use ``task`` to select this suite for a named dataset task. Start the Workflow with an ``EvalSuiteInput`` to capture once
+    list to ``AgentKitPlugin``. Start the Workflow with an ``EvalSuiteInput`` to capture once
     and run the evaluators concurrently. The result also reports the turn's token usage by model,
     totaled from the same capture. The Workflow type defaults to the class name.
     """
@@ -302,7 +302,6 @@ def eval_suite_defn(
 
         declaration = _SuiteDeclaration(
             params=params_type,
-            task=task,
             checks=named_checks,
             observations=tuple(name for name in named_evaluators if name not in named_checks),
         )
@@ -323,7 +322,6 @@ class _DeclaredCriterion:
 @dataclass(frozen=True)
 class _SuiteDeclaration:
     params: type[EvalSuiteParams]
-    task: str | None
     checks: dict[str, _DeclaredCriterion]
     observations: tuple[str, ...]
 
