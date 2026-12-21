@@ -24,6 +24,9 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.ai_sdks.pydantic_ai import KitDeps, TemporalAgentKitDurability
 
 
+TASK_QUEUE = "pydantic-ai-modal-sandbox"
+
+
 class SandboxSettings(BaseModel):
     """A caller-supplied Modal sandbox name."""
 

@@ -13,6 +13,7 @@ EXAMPLES = [
     "auto_mode",
     "code_mode_memory",
     "tictactoe",
+    "pydantic_ai_modal_sandbox",
     "agent_dag",
 ]
 

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from pydantic_ai.durable_exec.temporal import AgentPlugin, PydanticAIPlugin
 from temporalio.client import Client
+from temporalio.envconfig import ClientConfig
 from temporalio.worker import Worker
 
 from examples.pydantic_ai_modal_sandbox import sandbox
@@ -17,7 +18,7 @@ from temporal_agent_kit.plugin import AgentKitPlugin
 async def main() -> None:
     workflow_id = f"modal-sandbox-eval-{uuid4()}"
     client = await Client.connect(
-        "localhost:7233",
+        **ClientConfig.load_client_connect_config(),
         plugins=[PydanticAIPlugin(), AgentKitPlugin(evaluators=ModalSandboxEvals.evaluators)],
     )
     async with Worker(

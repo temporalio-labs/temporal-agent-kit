@@ -1,0 +1,25 @@
+import '../../../scripts/untagged-notice.just'
+
+set dotenv-path := "../../../.env.local"
+set dotenv-load := true
+
+root := justfile_directory() / ".." / ".." / ".."
+
+default:
+    @just --list
+
+temporal:
+    just --justfile "{{root}}/justfile" temporal
+
+server:
+    just --justfile "{{root}}/justfile" server pydantic_ai_modal_sandbox
+
+worker:
+    bazel run //python/examples/pydantic_ai_modal_sandbox:worker
+
+dev:
+    just --justfile "{{root}}/justfile" dev pydantic_ai_modal_sandbox
+
+# Run the live evals using the configured OpenAI and Modal credentials.
+evals:
+    bazel run //python/examples/pydantic_ai_modal_sandbox:run

@@ -89,6 +89,7 @@ A few agents need extra setup or a client:
 | Agent | Needs |
 |---|---|
 | OpenAI Hello · Pydantic AI Hello · Strands Hello | `OPENAI_API_KEY`; chat directly in the UI |
+| Pydantic AI Modal Sandbox | `OPENAI_API_KEY` and Modal credentials; chat directly in the UI or run the live evals on demand. [Modal example setup](../../python/examples/pydantic_ai_modal_sandbox/README.md) |
 | Gemini Hello | `GEMINI_API_KEY`; chat directly in the UI |
 | Claude Agent SDK Hello | `ANTHROPIC_API_KEY`, or Claude Code authenticated on the worker host ([readme](../../python/examples/claude_agent_sdk_hello/README.md)); chat directly in the UI |
 | Monty (both) | `GEMINI_API_KEY`; chat directly in the UI |

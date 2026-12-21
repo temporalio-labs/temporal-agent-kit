@@ -140,6 +140,7 @@ examples = [
     "openai>=3.8.0",  # direct Responses API calls in the OpenAI Hello evaluators
     "openai-agents>=0.22.0",  # the OpenAI Agents SDK example (examples/openai_hello, examples/react_agent)
     "pydantic-ai-slim[temporal]>=2.53",  # the Pydantic AI example (examples/pydantic_ai_hello)
+    "modal>=1.7.1",  # the Modal sandbox example
     "strands-agents>=1.64.0",  # the Strands Agents example (examples/strands_hello)
     "botocore>=1.40.61,<2",
     "mcp-types>=2.2.0,<3",

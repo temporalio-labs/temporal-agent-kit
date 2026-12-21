@@ -1,0 +1,67 @@
+{
+  "agent": "PydanticAIModalSandboxAgent",
+  "source": "examples.pydantic_ai_modal_sandbox.workflow:PydanticAIModalSandboxAgent",
+  "init_data": {
+    "data": {
+      "$ref": "#/$defs/SandboxSettings"
+    },
+    "required": false
+  },
+  "handlers": {
+    "ask": {
+      "description": "Answer the request using the sandbox file tools.",
+      "mid_turn": "reject",
+      "input": {
+        "$ref": "#/$defs/TextMessage"
+      },
+      "output": {
+        "$ref": "#/$defs/TextReply"
+      }
+    }
+  },
+  "states": {},
+  "$defs": {
+    "SandboxSettings": {
+      "description": "A caller-supplied Modal sandbox name.",
+      "properties": {
+        "sandbox_id": {
+          "title": "Sandbox Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sandbox_id"
+      ],
+      "title": "SandboxSettings",
+      "type": "object"
+    },
+    "TextMessage": {
+      "description": "Free-form natural-language text from the user (the input to a plain chat handler).",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextMessage",
+      "type": "object"
+    },
+    "TextReply": {
+      "description": "A free-form natural-language reply (the output of a plain chat handler).",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextReply",
+      "type": "object"
+    }
+  }
+}
