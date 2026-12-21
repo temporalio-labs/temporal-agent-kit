@@ -432,29 +432,6 @@ Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can f
 
 `TRIAL_UUID` is the string `"{{AGENT_KIT_TRIAL_UUID}}"`, so it can be typed into JSON as well. Only a whole string value is replaced, at any depth in objects and arrays: `"sandbox-{{AGENT_KIT_TRIAL_UUID}}"` stays as it is. A field that takes it must accept a string, not a `UUID`. The experiment's recorded input keeps the placeholder; each trial's agent and suite inputs hold its UUID, and the suite's `result.params` show it. A suite run outside an experiment generates its own trial ID, or takes one as `EvalSuiteInput.trial_uuid`, and uses it the same way.
 
-### Release a trial workspace
-
-When a suite needs the agent's workspace after its Workflow closes, register a
-cleanup Activity on the experiment worker and name it with
-`ExperimentBuilder(workspace_cleanup_activity="release_trial_workspace", ...)`.
-The Activity receives one argument, the trial UUID. Make the release
-idempotent, since it can be retried or run after agent setup failed.
-
-Configure the agent to retain its workspace through its own startup data so
-the evaluator can use the workspace after the agent closes. For example, the
-Modal agent accepts `start_data={"sandbox_id": TRIAL_UUID, "workspace_cleanup": "caller"}`
-on its experiment variant. Its teardown reads that setting and leaves the
-sandbox available for grading.
-
-The trial calls the cleanup Activity after the agent and suite finish,
-including on failure or Stop. Cleanup errors are recorded in Workflow history
-and logged. The original trial outcome remains available in the experiment result.
-
-The [Modal sandbox example](../../python/examples/pydantic_ai_modal_sandbox/README.md)
-uses the coding-agent trial from [PR #389](https://github.com/temporalio-labs/temporal-agent-kit/pull/389).
-The agent creates the sandbox and writes a file using its filesystem tool.
-The evaluator reads the file in that sandbox, then the cleanup Activity terminates it.
-
 ### Experiment results
 
 The workflow returns `AgentExperimentResult` with four fields.
