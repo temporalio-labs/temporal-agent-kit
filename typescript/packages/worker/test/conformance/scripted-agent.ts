@@ -14,7 +14,7 @@ import {
   defineAgent,
   handler,
   injected,
-  reactLoop,
+  reasonActLoop,
   state,
   tool,
   AgentWorkflowRunner,
@@ -93,7 +93,7 @@ const { publishModelCall } = proxyActivities<{
   publishModelCall(context: TurnStreamContext, call: ModelCall): Promise<void>;
 }>({ startToCloseTimeout: "30 seconds" });
 
-const simulateModelCall = reactLoop(async (runner: AgentWorkflowRunner, call: ModelCall) => {
+const simulateModelCall = reasonActLoop(async (runner: AgentWorkflowRunner, call: ModelCall) => {
   prepareModelInteraction(call.id);
   await publishModelCall(runner.currentStreamContext!, call);
 

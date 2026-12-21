@@ -10,6 +10,9 @@ Follow a dotted `parent_id` line to find the caller’s context ID. On the
 event, this is a `parent` reference to a tool or model interaction, or
 `null` for a standalone call.
 
+A dotted `same tool_id` line joins a **Tool Requested** event to the tool
+scope it starts. They carry the same ID.
+
 ## Tool call base cases
 
 ### Standalone tool
@@ -90,6 +93,7 @@ block-beta
     M1Request -. "parent_id" .- M1Context
     T1Start -. "Set" .-> T1Context
     T1Start -. "parent_id" .- M1Context
+    M1Request -. "same tool_id" .- T1Context
     M1End --> T1Start
     T1Start --> T1Return
     T1Return --> M1Next
@@ -299,6 +303,7 @@ block-beta
     M1Request -. "parent_id" .- M1Context
     T2Start -. "Set" .-> T2Context
     T2Start -. "parent_id" .- M1Context
+    M1Request -. "same tool_id" .- T2Context
     M1End --> T2Start
     T2Start --> T2Return
     T2Return --> M1Next
@@ -389,6 +394,7 @@ block-beta
     M2Start -. "Set" .-> M2Context
     M2Start -. "parent_id" .- T1Context
     T1Start --> M2Start
+    M1Request -. "same tool_id" .- T1Context
     M1End --> T1Start
     M2Start --> M2End
     M2End --> T1Return
@@ -513,6 +519,7 @@ block-beta
     M1Request -. "parent_id" .- M1Context
     T2Start -. "Set" .-> T2Context
     T2Start -. "parent_id" .- M1Context
+    M1Request -. "same tool_id" .- T2Context
     M1End --> T2Start
     T2Start --> T2Return
     T2Return --> M1Next
@@ -525,6 +532,7 @@ block-beta
     M2Request -. "parent_id" .- M2Context
     T3Start -. "Set" .-> T3Context
     T3Start -. "parent_id" .- M2Context
+    M2Request -. "same tool_id" .- T3Context
     M2End --> T3Start
     T3Start --> T3Return
     T3Return --> M2Next
@@ -558,8 +566,9 @@ block-beta
 
 ### Model → ((Tool → Model) × 2)
 
-The single Tool Requested step stands for both requests. Both tools point
-back to the same model interaction. Each tool calls a model in its own
+The model requests both tools in one interaction, so there is one Tool
+Requested event per tool. Each request carries the same `tool_id` as the
+tool it starts, and both point back to the same model interaction. Each tool calls a model in its own
 scope, so the two inner interactions have different parents.
 
 ```mermaid
@@ -584,8 +593,9 @@ block-beta
             end
             block:M1RequestColumn
                 columns 1
-                space:8
-                M1Request("Tool Requested")
+                space:7
+                M1Request1("Tool Requested 1")
+                M1Request2("Tool Requested 2")
                 space:4
             end
             block:M1EndColumn
@@ -642,9 +652,13 @@ block-beta
         end
     end
     M1Start -. "Set" .-> M1Context
-    M1Start --> M1Request
-    M1Request --> M1End
-    M1Request -. "parent_id" .- M1Context
+    M1Start --> M1Request1
+    M1Request1 --> M1Request2
+    M1Request2 --> M1End
+    M1Request1 -. "parent_id" .- M1Context
+    M1Request2 -. "parent_id" .- M1Context
+    M1Request1 -. "same tool_id" .- T1Context
+    M1Request2 -. "same tool_id" .- T2Context
     T1Start -. "Set" .-> T1Context
     T1Start -. "parent_id" .- M1Context
     M2Start -. "Set" .-> M2Context
@@ -682,7 +696,7 @@ block-beta
     classDef heading fill:none,stroke:none,color:#343a40
     class M1Title,T1Title,M2Title,T2Title,M3Title heading
     classDef event fill:#e9ecef,stroke:#343a40,color:#212529
-    class M1Start,M1Request,M1End,T1Start,M2Start,T2Start,M3Start event
+    class M1Start,M1Request1,M1Request2,M1End,T1Start,M2Start,T2Start,M3Start event
     classDef loop fill:#fff,stroke:#adb5bd,color:#495057
     class M1Next,Join loop
 ```

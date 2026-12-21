@@ -32,7 +32,7 @@ with workflow.unsafe.imports_passed_through():
         is_durable_mcp_server,
         is_kit_mcp_server,
     )
-    from temporal_agent_kit.scopes import react_loop
+    from temporal_agent_kit.scopes import reason_act_loop
 
 
 # Recursively replace models in all agents
@@ -260,7 +260,7 @@ class TemporalOpenAIRunner(AgentRunner):
             )
         raise RuntimeError("Temporal workflows do not support synchronous model calls.")
 
-    @react_loop()
+    @reason_act_loop()
     def run_streamed(
         self,
         starting_agent: Agent[TContext],

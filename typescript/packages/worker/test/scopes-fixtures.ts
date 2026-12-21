@@ -6,7 +6,7 @@ import {
   defineAgent,
   handler,
   modelInteraction,
-  reactLoop,
+  reasonActLoop,
   tool,
 } from "@temporalio/agent-kit";
 import { proxyActivities } from "@temporalio/workflow";
@@ -51,7 +51,7 @@ export const ScopeAgent = defineAgent({
       execute: () => runner.runTool("inner", probeTool, { failFirst: false }),
     });
 
-    const loop = reactLoop(async () => {
+    const loop = reasonActLoop(async () => {
       for (const toolId of ["tool-1", "tool-2"]) {
         await callModel();
         await runner.runTool(toolId, probeTool, { failFirst: false });
@@ -60,7 +60,7 @@ export const ScopeAgent = defineAgent({
 
     const standaloneTool = tool({
       name: "standalone_tool",
-      description: "Run a ReAct loop.",
+      description: "Run a reason-act loop.",
       inputSchema: z.object({}),
       outputSchema: z.string(),
       execute: async () => {
@@ -71,11 +71,11 @@ export const ScopeAgent = defineAgent({
 
     return {
       async probe({ text }) {
-        if (text === "model_retry") await reactLoop(callModel)(true);
+        if (text === "model_retry") await reasonActLoop(callModel)(true);
         else if (text === "tool_retry")
           await runner.runTool("tool-1", probeTool, { failFirst: true });
         else if (text === "nested_tools") await runner.runTool("outer", outerTool, {});
-        else if (text === "react_loop") await loop();
+        else if (text === "reason_act_loop") await loop();
         else if (text === "standalone_tool") await runner.runTool("outer", standaloneTool, {});
 
         return { text: "ok" };

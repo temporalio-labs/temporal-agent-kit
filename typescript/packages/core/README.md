@@ -542,7 +542,7 @@ workflow module, add a matching registry entry, and generate its schema using th
 ## Concurrent model loops
 
 When a handler runs two manual model loops concurrently, wrap each whole loop with
-`reactLoop` from `@temporalio/agent-kit`. For example, `const play = reactLoop(takeTurn)`
+`reasonActLoop` from `@temporalio/agent-kit`. For example, `const play = reasonActLoop(takeTurn)`
 lets `Promise.all([play("Red"), play("Blue")])` keep each player's tool calls linked to
 the model interaction that requested them. A single loop can use the handler's own scope.
 

@@ -125,7 +125,7 @@ from temporal_agent_kit.scopes import (
     ModelInteractionScopeOptions,
     ToolScopeOptions,
     model_interaction,
-    react_loop,
+    reason_act_loop,
 )
 from temporal_agent_kit.subagent_toolset import (
     SubagentToolPolicy,
@@ -167,7 +167,7 @@ __all__ = [
     "eval_suite_defn",
     "init",
     "model_interaction",
-    "react_loop",
+    "reason_act_loop",
     "StateDecl",
     "SubagentToolPolicy",
     "state",

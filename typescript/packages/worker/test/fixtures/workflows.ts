@@ -32,7 +32,7 @@ import {
   injected,
   jevEvaluator,
   modelInteraction,
-  reactLoop,
+  reasonActLoop,
   state,
   subagentToolset,
   type AgentWorkflowRunner,
@@ -683,7 +683,7 @@ export const SteeringProbeAgent = defineAgent({
       description: "Try to claim steering after the inner tool returns.",
       inputSchema: z.object({}),
       outputSchema: z.string(),
-      execute: reactLoop(async () => {
+      execute: reasonActLoop(async () => {
         await runner.runTool("wait_for_steering", waitForSteering, {});
         const claimed = runner.claimSteering({ toolId: "wait_for_steering" });
         return claimed ? "inner claimed" : "inner skipped";
@@ -702,7 +702,7 @@ export const SteeringProbeAgent = defineAgent({
         if (text !== "claim") return { text: "held" };
         return { text: runner.claimSteering()?.appendTo("model input") ?? "nothing" };
       },
-      outer_loop: reactLoop(async () => {
+      outer_loop: reasonActLoop(async () => {
         await runner.runTool("inner_loop", innerLoop, {});
         const claimed = runner.claimSteering({ toolId: "inner_loop" });
         return { text: claimed ? "outer claimed" : "outer skipped" };

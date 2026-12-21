@@ -63,7 +63,7 @@ from temporal_agent_kit.ai_sdks.strands_agents._temporal_sandbox import Temporal
 from temporal_agent_kit.agent_protocol import TokenUsage, ToolEndEvent, ToolErrorEvent
 from temporal_agent_kit.publishers import ModelInteractionPublisher
 from temporal_agent_kit.agent_workflow import AgentWorkflowRunner, tool_defn
-from temporal_agent_kit.scopes import model_interaction, react_loop
+from temporal_agent_kit.scopes import model_interaction, reason_act_loop
 from temporal_agent_kit.stream_context import TurnStreamContext
 
 __all__ = [
@@ -458,15 +458,15 @@ class _KitStrandsAgent(TemporalAgent):
     ``invoke_async`` drains ``stream_async``, so this covers both.
 
     ``invoke_async`` and ``structured_output_async`` each run in their own scope
-    (:func:`react_loop`), so the model calls they make never become the
+    (:func:`reason_act_loop`), so the model calls they make never become the
     caller's call in progress.
     """
 
-    @react_loop()
+    @reason_act_loop()
     async def invoke_async(self, prompt: AgentInput = None, **kwargs: Any) -> AgentResult:
         return await super().invoke_async(prompt, **kwargs)
 
-    @react_loop()
+    @reason_act_loop()
     async def structured_output_async(
         self, output_model: type[_T], prompt: AgentInput = None
     ) -> _T:

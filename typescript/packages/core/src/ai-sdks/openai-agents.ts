@@ -32,7 +32,7 @@ import { z } from "zod";
 import { TURN_EVENTS_TOPIC, validate, type TurnStreamContext } from "../agent-protocol/index.ts";
 import { ToolApprovalDenied, errorMessage } from "../agent-workflow/errors.ts";
 import { AgentWorkflowRunner } from "../agent-workflow.ts";
-import { prepareModelInteraction, reactLoop } from "../scopes.ts";
+import { prepareModelInteraction, reasonActLoop } from "../scopes.ts";
 import { tool } from "../agent.ts";
 import type { AnyKitTool } from "../agent-workflow/types.ts";
 
@@ -263,7 +263,7 @@ type AnyAgent = Agent<any, any>;
  * harness MCP factory (`statelessMcpServer`) or wrapped with `asKitMcpServer` and marked
  * durable.
  */
-export const runStreamed = reactLoop(async function runStreamed<TAgent extends AnyAgent>(
+export const runStreamed = reasonActLoop(async function runStreamed<TAgent extends AnyAgent>(
   runner: AgentWorkflowRunner,
   agent: TAgent,
   input: string | AgentInputItem[] | RunState<AgentWorkflowRunner, TAgent>,

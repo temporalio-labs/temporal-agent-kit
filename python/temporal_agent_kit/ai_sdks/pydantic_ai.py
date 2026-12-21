@@ -106,7 +106,7 @@ except ImportError as exc:  # pragma: no cover - exercised only without the extr
 from temporal_agent_kit.agent_protocol import TokenUsage
 from temporal_agent_kit.publishers import ModelInteractionPublisher
 from temporal_agent_kit.agent_workflow import AgentWorkflowRunner
-from temporal_agent_kit.scopes import model_interaction, react_loop
+from temporal_agent_kit.scopes import model_interaction, reason_act_loop
 from temporal_agent_kit.stream_context import TurnStreamContext
 
 if TYPE_CHECKING:
@@ -438,7 +438,7 @@ class TemporalAgentKitDurability(TemporalDurability[AgentDepsT]):
         super().__init__(event_stream_handler=kit_event_stream_handler, **kwargs)
         self._model_resolver = model_resolver
 
-    @react_loop()
+    @reason_act_loop()
     async def wrap_run(
         self, ctx: RunContext[AgentDepsT], *, handler: WrapRunHandler
     ) -> AgentRunResult[Any]:

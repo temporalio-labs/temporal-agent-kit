@@ -28,7 +28,7 @@ import {
   TextReply,
   ToolApprovalPolicy,
   defineAgent,
-  reactLoop,
+  reasonActLoop,
   handler,
   subagentToolset,
 } from "@temporalio/agent-kit";
@@ -138,7 +138,7 @@ tool result.`,
      * results back, and loop until the model replies with no further calls. The generated
      * `monty_run_script` returns a TextReply, which goes back to the model as JSON.
      */
-    const handleChatTurn = reactLoop(async (userText: string): Promise<string> => {
+    const handleChatTurn = reasonActLoop(async (userText: string): Promise<string> => {
       const tools = modelTools
         .filter((t) => t.name !== `stop_${SUBAGENT_KEY}`)
         .map(functionParam);

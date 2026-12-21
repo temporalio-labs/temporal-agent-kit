@@ -73,7 +73,7 @@ async def publish_model_call(context: TurnStreamContext, call: ModelStep | Model
             publisher.set_usage(call.usage)
 
 
-@agent.react_loop()
+@agent.reason_act_loop()
 async def _simulate_model_call(runner: AgentWorkflowRunner, call: ModelCall) -> list[str]:
     _prepare_model_interaction(model_interaction_id=call.id)
     await workflow.execute_activity(

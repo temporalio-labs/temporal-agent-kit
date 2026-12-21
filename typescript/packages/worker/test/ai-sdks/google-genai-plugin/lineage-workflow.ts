@@ -1,4 +1,4 @@
-import { reactLoop } from "@temporalio/agent-kit";
+import { reasonActLoop } from "@temporalio/agent-kit";
 import {
   InteractionConversation,
   functionParam,
@@ -9,7 +9,7 @@ import {
 import { diceGames, type DicePlayerInput } from "../../dice-workflow.ts";
 
 export const { DiceGame1, DiceGame2 } = diceGames(
-  reactLoop(async ({ runner, prompt, instructions, tools, live }: DicePlayerInput) => {
+  reasonActLoop(async ({ runner, prompt, instructions, tools, live }: DicePlayerInput) => {
     const gemini = googleGenaiClient({
       runner,
       activityConfig: { startToCloseTimeout: "1 minute" },

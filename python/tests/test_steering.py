@@ -131,14 +131,14 @@ class SteeringProbeAgent:
         return TextReply(text=claimed.append_to("model input") if claimed else "nothing")
 
     @agent.tool_defn(inherently_safe=True)
-    @agent.react_loop()
+    @agent.reason_act_loop()
     async def inner_loop(self) -> str:
         await self.runner.run_tool("wait_for_steering", wait_for_steering)
         claimed = self.runner.claim_steering(tool_id="wait_for_steering")
         return "inner claimed" if claimed else "inner skipped"
 
     @agent.accepts(mid_turn=MidTurn.ENQUEUE)
-    @agent.react_loop()
+    @agent.reason_act_loop()
     async def outer_loop(self, message: TextMessage) -> TextReply:
         """Claim steering after the nested loop returns."""
         await self.runner.run_tool("inner_loop", self.inner_loop)

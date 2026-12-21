@@ -31,7 +31,7 @@ import { tool as harnessTool } from "../../agent.ts";
 import { validate, type TurnStreamContext } from "../../agent-protocol/index.ts";
 import { errorMessage } from "../../agent-workflow/errors.ts";
 import type { AgentWorkflowRunner } from "../../agent-workflow.ts";
-import { modelInteraction, reactLoop } from "../../scopes.ts";
+import { modelInteraction, reasonActLoop } from "../../scopes.ts";
 import type { AnyKitTool } from "../../agent-workflow/types.ts";
 import { TemporalAgent, type TemporalAgentOptions } from "./temporal-agent.ts";
 import { TemporalMCPClient } from "./temporal-mcp-client.ts";
@@ -289,7 +289,7 @@ function resultText(result: ToolResultBlock): string {
  * `ApplicationFailure`. `invoke` drains `stream`, so this covers both.
  */
 class KitStrandsAgent extends TemporalAgent {
-  override invoke = reactLoop(super.invoke.bind(this));
+  override invoke = reasonActLoop(super.invoke.bind(this));
 
   override async *stream(
     args: InvokeArgs,

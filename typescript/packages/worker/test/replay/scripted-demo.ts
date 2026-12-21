@@ -15,7 +15,7 @@ import {
   defineAgent,
   handler,
   modelInteraction,
-  reactLoop,
+  reasonActLoop,
   state,
   subagentToolset,
   tool,
@@ -132,7 +132,7 @@ export const ScriptedDemoAgent = defineAgent({
     );
 
     return {
-      ask: reactLoop(async ({ text }: z.output<typeof TextMessage>) => {
+      ask: reasonActLoop(async ({ text }: z.output<typeof TextMessage>) => {
         let results: { call: ToolCall; output: string }[] = [];
         for (let round = 0; round < MAX_ROUNDS; round++) {
           const step = await callModel({ prompt: text, round, results });

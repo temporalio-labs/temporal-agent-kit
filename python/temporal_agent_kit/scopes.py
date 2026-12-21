@@ -46,7 +46,9 @@ class ModelInteractionScope(BaseModel):
         """The scope of the in-flight model calls, or raise if a tool call is in flight."""
         scope = _SCOPE.get()
         if isinstance(scope, ToolScope):
-            raise RuntimeError("no current model interaction scope — use @react_loop() inside a tool")
+            raise RuntimeError(
+                "no current model interaction scope — use @reason_act_loop() inside a tool"
+            )
 
         return scope
 
@@ -137,7 +139,7 @@ def _prepare_tool(tool_id: str) -> None:
 def _prepare_model_interaction(model_interaction_id: str | None = None) -> None:
     scope = ModelInteractionScope.get()
     if scope is None:
-        raise RuntimeError("no current model interaction scope — use @react_loop()")
+        raise RuntimeError("no current model interaction scope — use @reason_act_loop()")
 
     current = ModelInteractionRef(
         model_interaction_id=model_interaction_id or _new_model_interaction_id()
@@ -145,7 +147,7 @@ def _prepare_model_interaction(model_interaction_id: str | None = None) -> None:
     _SCOPE.set(scope.model_copy(update={"current": current}))
 
 
-def react_loop() -> Callable[[_F], _F]:
+def reason_act_loop() -> Callable[[_F], _F]:
     def decorate(fn: _F) -> _F:
         if inspect.iscoroutinefunction(fn):
 

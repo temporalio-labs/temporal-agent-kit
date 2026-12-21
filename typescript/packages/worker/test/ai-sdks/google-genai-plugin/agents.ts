@@ -11,7 +11,7 @@ import {
   activityTool,
   defineAgent,
   handler,
-  reactLoop,
+  reasonActLoop,
   tool,
   type AgentWorkflowRunner,
 } from "@temporalio/agent-kit";
@@ -75,7 +75,7 @@ function toolLoopAgent(name: string, tools: readonly LoopTool[]) {
       const gemini = googleGenaiClient({ runner });
       const conversation = new InteractionConversation();
       return {
-        ask: reactLoop(async ({ text }: z.output<typeof TextMessage>) => {
+        ask: reasonActLoop(async ({ text }: z.output<typeof TextMessage>) => {
           conversation.addUserText(text);
           while (true) {
             const stream = await gemini.interactions.create({

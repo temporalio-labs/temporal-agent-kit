@@ -80,8 +80,8 @@ it("a standalone tool parents the tool it calls directly", async () => {
   assert.deepEqual(inner.parent, { tool_id: outer.tool_id });
 });
 
-it("a ReAct loop parents each tool to its model interaction", async () => {
-  const events = await probe("react_loop");
+it("a reason-act loop parents each tool to its model interaction", async () => {
+  const events = await probe("reason_act_loop");
   const models = events.filter((event) => event.type === "model_interaction_started");
   const tools = events.filter((event) => event.type === "tool_start");
 
@@ -92,7 +92,7 @@ it("a ReAct loop parents each tool to its model interaction", async () => {
   );
 });
 
-it("a standalone tool parents the model interactions in its ReAct loop", async () => {
+it("a standalone tool parents the model interactions in its reason-act loop", async () => {
   const events = await probe("standalone_tool");
   const standalone = events.find((event) => event.type === "tool_start");
   const models = events.filter((event) => event.type === "model_interaction_started");

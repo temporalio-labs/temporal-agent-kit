@@ -35,14 +35,17 @@ class GeminiHelloAgentWorkflow:
         self._conversation = InteractionConversation()
 
     @agent.accepts(mid_turn=MidTurn.ENQUEUE)
-    @agent.react_loop()
     async def ask(self, message: TextMessage) -> TextReply:
         """Say hello or ask Gemini a question."""
-        self._conversation.add_user_text(message.text)
+        return TextReply(text=await self._handle_chat_turn(message.text))
+
+    @agent.reason_act_loop()
+    async def _handle_chat_turn(self, user_text: str) -> str:
+        self._conversation.add_user_text(user_text)
         stream = await self._gemini.interactions.create(
             model=MODEL,
             input=self._conversation.steps,
             stream=True,
         )
         reply = await self._conversation.read_reply(stream)
-        return TextReply(text=reply.text)
+        return reply.text

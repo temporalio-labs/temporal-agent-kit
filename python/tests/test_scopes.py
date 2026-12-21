@@ -72,27 +72,27 @@ class ScopeAgent:
     async def outer_tool(self) -> str:
         return await self.runner.run_tool("inner", tool)
 
-    @agent.react_loop()
-    async def react_loop(self) -> None:
+    @agent.reason_act_loop()
+    async def reason_act_loop(self) -> None:
         for tool_id in ("tool-1", "tool-2"):
             await self.call_model()
             await self.runner.run_tool(tool_id, tool)
 
     @agent.tool_defn()
     async def standalone_tool(self) -> None:
-        await self.react_loop()
+        await self.reason_act_loop()
 
     @agent.accepts
     async def probe(self, message: TextMessage) -> TextReply:
-        """Run a model retry, a tool retry, a ReAct loop, or a standalone tool."""
+        """Run a model retry, a tool retry, a reason-act loop, or a standalone tool."""
         if message.text == "model_retry":
             await self.call_standalone_model()
         elif message.text == "tool_retry":
             await self.runner.run_tool("tool-1", tool, fail_first=True)
         elif message.text == "nested_tools":
             await self.runner.run_tool("outer", self.outer_tool)
-        elif message.text == "react_loop":
-            await self.react_loop()
+        elif message.text == "reason_act_loop":
+            await self.reason_act_loop()
         elif message.text == "standalone_tool":
             await self.runner.run_tool("outer", self.standalone_tool)
 
@@ -153,8 +153,8 @@ async def test_standalone_tool_parents_the_tool_it_calls_directly():
     assert inner.parent == Tool(tool_id=outer.tool_id)
 
 
-async def test_react_loop_parents_each_tool_to_its_model_interaction():
-    events = await probe("react_loop")
+async def test_reason_act_loop_parents_each_tool_to_its_model_interaction():
+    events = await probe("reason_act_loop")
 
     models = [event for event in events if isinstance(event, ModelInteractionStarted)]
     tools = [event for event in events if isinstance(event, ToolStartEvent)]
@@ -163,7 +163,7 @@ async def test_react_loop_parents_each_tool_to_its_model_interaction():
     assert tools[1].parent == ModelInteraction(model_interaction_id=models[1].model_interaction_id)
 
 
-async def test_standalone_tool_parents_the_model_interactions_in_its_react_loop():
+async def test_standalone_tool_parents_the_model_interactions_in_its_reason_act_loop():
     events = await probe("standalone_tool")
 
     standalone_tool = next(event for event in events if isinstance(event, ToolStartEvent))

@@ -64,7 +64,7 @@ function activeToolScope(): ToolScope {
 function activeModelInteractionScope(): ModelInteractionScope {
   const state = scopeStore.getStore();
   if (!(state instanceof ModelInteractionScope))
-    throw new Error("no current model interaction scope — use reactLoop()");
+    throw new Error("no current model interaction scope — use reasonActLoop()");
 
   return state;
 }
@@ -89,7 +89,7 @@ export function prepareModelInteraction(modelInteractionId?: string): void {
   };
 }
 
-export function reactLoop<This, Args extends unknown[], Result>(
+export function reasonActLoop<This, Args extends unknown[], Result>(
   work: (this: This, ...args: Args) => Result,
 ): (this: This, ...args: Args) => Result {
   return function (this: This, ...args: Args) {
