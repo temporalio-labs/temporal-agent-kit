@@ -156,10 +156,9 @@ class ExperimentIdTaken(ValueError):
         super().__init__(f"{experiment_id!r} names a running workflow.")
 
 
-def experiments_query(registry: AgentRegistry) -> str:
-    """The visibility query matching every experiment on ``registry``'s eval suite queues."""
-    queues = sorted({suite.task_queue for suite in registry.eval_suites})
-    on_queues = " OR ".join(f"TaskQueue = {quoted(queue)}" for queue in queues)
+def experiments_query(task_queues: set[str]) -> str:
+    """The visibility query matching experiments on the console's task queues."""
+    on_queues = " OR ".join(f"TaskQueue = {quoted(queue)}" for queue in sorted(task_queues))
     return f"WorkflowType = {quoted(AGENT_EXPERIMENT_WORKFLOW)} AND ({on_queues})"
 
 
@@ -258,17 +257,16 @@ async def start_experiment(
 
 async def list_experiments(
     temporal: Client,
-    registry: AgentRegistry,
+    task_queues: set[str],
     *,
     page_size: int,
     page_token: str | None = None,
 ) -> ExperimentRunPage:
-    """One page of experiments on ``registry``'s suite queues, newest first, from a single
-    visibility call."""
-    if not registry.eval_suites:
+    """One page of experiments on the console's task queues, newest first."""
+    if not task_queues:
         return ExperimentRunPage(experiments=[], next_page_token=None)
     executions = temporal.list_workflows(
-        experiments_query(registry),
+        experiments_query(task_queues),
         page_size=min(max(page_size, 1), MAX_PAGE_SIZE),
         next_page_token=decoded_page_token(page_token),
     )
@@ -289,12 +287,11 @@ async def list_experiments(
 
 
 async def get_experiment(
-    temporal: Client, registry: AgentRegistry, workflow_id: str, run_id: str | None = None
+    temporal: Client, task_queues: set[str], workflow_id: str, run_id: str | None = None
 ) -> ExperimentRunDetail | None:
     """The experiment run ``run_id`` under ``workflow_id``, or its latest run, with its input and
-    its result or failure; ``None`` when it is not an experiment on one of ``registry``'s eval
-    suite queues."""
-    execution = await _experiment_execution(temporal, registry, workflow_id, run_id)
+    its result or failure. Only experiments on ``task_queues`` are visible."""
+    execution = await _experiment_execution(temporal, task_queues, workflow_id, run_id)
     if execution is None:
         return None
     experiment = _experiment_run(execution, await _summary(execution), await _stop(execution))
@@ -324,15 +321,14 @@ async def get_experiment(
 
 
 async def experiment_events(
-    temporal: Client, registry: AgentRegistry, workflow_id: str, from_offset: int = 0
+    temporal: Client, task_queues: set[str], workflow_id: str, from_offset: int = 0
 ) -> AsyncIterator[tuple[ExperimentEvent, int]] | None:
     """The latest run's events from ``from_offset`` on, each with the offset to pass back as
-    ``from_offset`` to resume after it; ``None`` when ``workflow_id`` is not an experiment on one
-    of ``registry``'s eval suite queues.
+    ``from_offset`` to resume after it. Only experiments on ``task_queues`` are visible.
 
     A running experiment's events follow live until it publishes ``experiment_ended``. A closed
     one's are read as they were retained, then the iterator ends."""
-    execution = await _experiment_execution(temporal, registry, workflow_id)
+    execution = await _experiment_execution(temporal, task_queues, workflow_id)
     if execution is None:
         return None
     return _events(temporal, workflow_id, from_offset)
@@ -352,15 +348,14 @@ async def _events(
 
 async def stop_experiment(
     temporal: Client,
-    registry: AgentRegistry,
+    task_queues: set[str],
     workflow_id: str,
     request: StopExperimentRequest,
 ) -> StopExperimentAck | None:
-    """Stop the experiment's latest run with its ``stop_experiment`` Update; ``None`` when
-    ``workflow_id`` is not an experiment on one of ``registry``'s eval suite queues.
+    """Stop the experiment's latest run on the console's task queues.
 
     Raises ``ExperimentNotRunning`` when the run has closed, before or during the request."""
-    execution = await _experiment_execution(temporal, registry, workflow_id)
+    execution = await _experiment_execution(temporal, task_queues, workflow_id)
     if execution is None:
         return None
     if execution.status is not WorkflowExecutionStatus.RUNNING:
@@ -378,17 +373,16 @@ async def stop_experiment(
 
 
 async def _experiment_execution(
-    temporal: Client, registry: AgentRegistry, workflow_id: str, run_id: str | None = None
+    temporal: Client, task_queues: set[str], workflow_id: str, run_id: str | None = None
 ) -> WorkflowExecution | None:
-    """The run, when it is an experiment on one of ``registry``'s eval suite queues."""
+    """The run, when it is an experiment on one of the console's task queues."""
     try:
         execution = await temporal.get_workflow_handle(workflow_id, run_id=run_id).describe()
     except RPCError as exc:
         if exc.status == RPCStatusCode.NOT_FOUND:
             return None
         raise
-    queues = {suite.task_queue for suite in registry.eval_suites}
-    if execution.workflow_type != AGENT_EXPERIMENT_WORKFLOW or execution.task_queue not in queues:
+    if execution.workflow_type != AGENT_EXPERIMENT_WORKFLOW or execution.task_queue not in task_queues:
         return None
     return execution
 

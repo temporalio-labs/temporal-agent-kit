@@ -169,6 +169,7 @@ def _http(
     agent_retired: bool = False,
     suite_retired: bool = False,
     other_suites: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
+    experiment_task_queues: tuple[str, ...] = (),
 ) -> httpx.AsyncClient:
     agent = registered_agent(
         AgentRegistration(
@@ -189,7 +190,9 @@ def _http(
     store = InMemoryRegistryStore(
         RegistrySnapshot(agents={agent.key: agent}, eval_suites={s.key: s for s in suites})
     )
-    app = create_agent_kit_app(registry_store=in_memory_registry_store(store))
+    app = create_agent_kit_app(
+        registry_store=in_memory_registry_store(store), experiment_task_queues=experiment_task_queues
+    )
     app.state.temporal = env.client
     app.state.registry_store = store
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -274,7 +277,7 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run(env, task_queue):
+async def test_dataset_experiment_on_a_separate_coordinator_queue_is_visible(env, task_queue):
     handle = await env.client.start_workflow(
         StandInExperiment.run,
         AgentExperimentInput.model_validate(
@@ -289,8 +292,11 @@ async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run
         id=f"dataset-{uuid.uuid4()}",
         task_queue=task_queue,
     )
-    async with _http(env, task_queue) as http:
+    async with _http(env, "separate-eval-queue", experiment_task_queues=(task_queue,)) as http:
         detail = await _closed(http, handle.id)
+        listed = (await http.get("/api/experiments")).json()["experiments"]
+
+    assert any(run["workflow_id"] == handle.id for run in listed)
 
     assert detail["input"]["dataset"] == {"uri": "file:///srv/evals/support"}
     assert detail["input"]["task_input"] == {

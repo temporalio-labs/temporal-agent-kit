@@ -1,0 +1,4 @@
+[eval]
+default_suite = "CargoFlightDispatchEvals"
+[[tasks]]
+name = "cargo-flight-dispatch"

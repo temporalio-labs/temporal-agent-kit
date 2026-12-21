@@ -1,0 +1,15 @@
+{
+  "eval_suite": "CargoFlightDispatchEvals",
+  "source": "examples.terminal_bench.evaluators:CargoFlightDispatchEvals",
+  "checks": [
+    "grade_cargo_flight_dispatch"
+  ],
+  "observations": [],
+  "params": {
+    "additionalProperties": false,
+    "description": "The parameter model for a suite with no tunable values.",
+    "properties": {},
+    "title": "NoParams",
+    "type": "object"
+  }
+}

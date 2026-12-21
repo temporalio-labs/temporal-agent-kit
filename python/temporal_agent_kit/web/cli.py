@@ -90,6 +90,7 @@ def _serve(args: argparse.Namespace) -> None:
     run_server(
         *(Path(path) for path in args.registry_paths),
         registry_store_endpoint=args.registry_store_endpoint,
+        experiment_task_queues=args.experiment_task_queue,
         host=args.host,
         port=args.port,
     )
@@ -327,6 +328,13 @@ def main(argv: list[str] | None = None) -> None:
         help="Keep the agent registry in the AgentKitRegistryStore Nexus service behind the "
         "Nexus endpoint NAME, instead of the registry workflow. `temporal-agent-kit schema "
         "--registry-store` prints its operations' schema.",
+    )
+    serve.add_argument(
+        "--experiment-task-queue",
+        action="append",
+        default=[],
+        metavar="QUEUE",
+        help="Show experiments on an additional task queue. Repeat for multiple queues.",
     )
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=8000)
