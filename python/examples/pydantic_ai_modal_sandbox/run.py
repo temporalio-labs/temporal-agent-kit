@@ -37,7 +37,7 @@ async def main() -> None:
     print(result.model_dump_json(indent=2))
     [trial] = result.trials
     if trial.outcome.status != "scored" or trial.outcome.result.verdict != "pass":
-        raise SystemExit("Expected the evaluator to read the trial ID from the agent's sandbox")
+        raise SystemExit("Expected slugify.py to pass its behavior checks")
     try:
         await sandbox.open_workspace(trial.trial.trial_uuid)
     except NotFoundError:

@@ -50,7 +50,7 @@ async def read_file(ctx: RunContext[SandboxDeps], path: str) -> str:
 async def write_file(ctx: RunContext[SandboxDeps], path: str, text: str) -> None:
     """Write UTF-8 text to an absolute path in the sandbox."""
     workspace = await sandbox.open_workspace(ctx.deps.sandbox_id)
-    await workspace.filesystem.write_text.aio(path, text)
+    await workspace.filesystem.write_text.aio(data=text, remote_path=path)
 
 
 modal_agent = Agent(
@@ -93,7 +93,7 @@ class PydanticAIModalSandboxAgent:
     async def ask(self, message: TextMessage) -> TextReply:
         """Answer the request using the sandbox file tools."""
         result = await modal_agent.run(
-            f"Your sandbox ID is {self._sandbox_id}.\n\n{message.text}",
+            message.text,
             deps=SandboxDeps(runner=self._runner, sandbox_id=self._sandbox_id),
             message_history=self._history,
         )

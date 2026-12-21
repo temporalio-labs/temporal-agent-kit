@@ -1,4 +1,4 @@
-"""Grade the file the agent left in its Modal sandbox."""
+"""Run behavior checks against the Python module the agent wrote in Modal."""
 
 from temporal_agent_kit import agent
 from temporal_agent_kit.evals import (
@@ -7,7 +7,6 @@ from temporal_agent_kit.evals import (
     Check,
     Equals,
     EvalSuite,
-    EvalSuiteParams,
     EvaluatorInput,
     EvaluatorResult,
     ExperimentBuilder,
@@ -17,21 +16,42 @@ from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput
 from examples.pydantic_ai_modal_sandbox import sandbox
 
 
-class TrialSandboxParams(EvalSuiteParams):
-    sandbox_id: str = TRIAL_UUID
+_MODULE_PATH = "/root/slugify.py"
+
+_SLUG_TESTS = """\
+import runpy
+import sys
+
+cases = (
+    ("Nightly Build #42", "nightly-build-42"),
+    ("  Hello,   WORLD!  ", "hello-world"),
+    ("release---notes_v2", "release-notes-v2"),
+    ("?!", ""),
+    ("", ""),
+)
+
+try:
+    slugify = runpy.run_path(sys.argv[1])["slugify"]
+    for title, expected in cases:
+        actual = slugify(title)
+        if actual != expected:
+            raise AssertionError(f"slugify({title!r}) returned {actual!r}, expected {expected!r}")
+except SystemExit as exc:
+    raise RuntimeError("slugify.py exited before the tests finished") from exc
+"""
 
 
 @agent.activity_evaluator_defn
-async def trial_id_file(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
-    """Read the trial ID written by the agent into its existing workspace."""
+async def slugify_tests(evaluation: EvaluatorInput) -> EvaluatorResult[int]:
+    """Run the tests in the agent's existing workspace and grade their exit code."""
     workspace = await sandbox.open_workspace(evaluation.trial_uuid)
-    text = await workspace.filesystem.read_text.aio("/root/trial_id.txt")
-    return EvaluatorResult(status="completed", value=text.strip())
+    process = await workspace.exec.aio("python", "-I", "-c", _SLUG_TESTS, _MODULE_PATH, timeout=10)
+    return EvaluatorResult(status="completed", value=await process.wait.aio())
 
 
 @agent.eval_suite_defn
-class ModalSandboxEvals(EvalSuite[TrialSandboxParams]):
-    checks = (Check(trial_id_file, criterion=Equals(TrialSandboxParams.sandbox_id)),)
+class ModalSandboxEvals(EvalSuite):
+    checks = (Check(slugify_tests, criterion=Equals(0)),)
 
 
 def build_modal_experiment(agent_task_queue: str) -> AgentExperimentInput:
@@ -49,9 +69,17 @@ def build_modal_experiment(agent_task_queue: str) -> AgentExperimentInput:
             )
         )
         .task(
-            "write-trial-id",
+            "implement-slugify",
             handler="ask",
-            payload={"text": "Write your sandbox's ID, and nothing else, to /root/trial_id.txt."},
+            payload={
+                "text": (
+                    f"Create {_MODULE_PATH} with a Python function slugify(title: str) -> str "
+                    "that converts a page title to a URL slug. Keep ASCII letters and digits, "
+                    "lowercase the letters, replace each run of other characters with one "
+                    "hyphen, and remove leading and trailing hyphens. Use only the Python "
+                    "standard library."
+                )
+            },
         )
         .build()
     )

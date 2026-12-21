@@ -17,7 +17,7 @@ async def create_workspace(sandbox_id: str) -> None:
     """Create the agent workspace, reusing its name when setup is retried."""
     app = await modal.App.lookup.aio(MODAL_APP, create_if_missing=True)
     try:
-        await modal.Sandbox.create.aio(app=app, name=sandbox_id, timeout=600)
+        await modal.Sandbox.create.aio(app=app, name=sandbox_id, timeout=600, block_network=True)
     except AlreadyExistsError:
         return
 
