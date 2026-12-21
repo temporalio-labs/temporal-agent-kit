@@ -454,11 +454,7 @@ variants can use `TRIAL_UUID` for `sandbox.sandbox_id`.
 
 For a dataset task with sandbox settings, the loader returns a `SandboxConfig`
 without an ID. The experiment fills in the trial UUID and supplies the config
-as `sandbox` on the agent's startup model. This config takes precedence
-over a variant's `sandbox` value. `sandbox_files_uri` points directly to the
-task's `environment/` directory when it exists. The agent's provisioning code
-uses it to retrieve the build files and determine their paths, hashes, and
-permissions.
+as `sandbox` on the agent's startup model. 
 
 In `@agent.setup`, validate the settings and build files together before
 provisioning. For example, if the agent cannot start a Compose sandbox with
@@ -469,12 +465,9 @@ agent's sandbox integration handles teardown after verification.
 
 ### Datasets
 
-Pass a `DatasetRef` to `ExperimentBuilder.from_dataset()` to run an experiment
-from a dataset.
-
 #### Define a dataset
 
-The built-in loaders read the same layout. Put each task's prompt in
+Put each task's prompt in
 `instruction.md`. Use `task.toml` for per-task settings. Add an optional
 `dataset.toml` at the dataset root for metadata, a default suite, or an explicit
 task list.
@@ -489,9 +482,7 @@ support/
     └── task.toml
 ```
 
-In `dataset.toml`, list `[[tasks]]` in experiment order. If you omit the file or
-the task list, the loader discovers immediate child task folders in directory-name
-order. You can also use a single task folder as the dataset root.
+In `dataset.toml`, list `[[tasks]]`.
 
 ```toml
 [dataset]
@@ -509,9 +500,6 @@ name = "org/travel"
 path = "travel-options"
 ```
 
-Task IDs use the last segment of each manifest entry's name. A task's directory
-defaults to that ID. Set `path` to use another location within the dataset.
-
 Set a task's suite or parameters in `task.toml`.
 
 ```toml
@@ -522,9 +510,9 @@ suite = "ShortAnswerEvals"
 max_words = 20
 ```
 
-Set `[eval].suite` in each `task.toml` unless `dataset.toml` supplies
-`[eval].default_suite`. The task's suite takes precedence. Use the suite's
-Workflow Type as its name.
+Each task can choose its own suite with `[eval].suite` in `task.toml`. Tasks
+that omit it use `[eval].default_suite` from `dataset.toml`, when configured.
+Use the suite's Workflow Type as its name.
 
 For tasks that need a sandbox or their own timeouts, `task.toml` accepts these fields.
 
@@ -615,10 +603,6 @@ class SupportDatasetLoader:
         return Task(id=ref.id, instruction="Explain Workflows.")
 ```
 
-To pass data from `read_dataset` to `load_task`, set `TaskRef.loader_data`
-and use the same type in both signatures. For example, return
-`DatasetManifest[TicketRow]` from `read_dataset` and accept `TaskRef[TicketRow]`
-in `load_task`, where `TicketRow` is your Pydantic model.
 
 ### Experiment results
 
