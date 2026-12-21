@@ -21,8 +21,6 @@ from temporal_agent_kit.evals.datasets import (
     DatasetManifest,
     DatasetRef,
     DatasetTask,
-    NonEmptyText,
-    PositiveSize,
     WorkspaceRequirements,
 )
 
@@ -34,25 +32,25 @@ class _Settings(BaseModel):
 
 
 class _Eval(_Settings):
-    suite: NonEmptyText | None = None
+    suite: str | None = Field(default=None, min_length=1)
     params: dict[str, JsonValue] | None = None
 
 
 class _EvalDefaults(_Settings):
-    default_suite: NonEmptyText | None = None
+    default_suite: str | None = Field(default=None, min_length=1)
 
 
 class _TaskEntry(_Settings):
-    name: NonEmptyText
-    path: NonEmptyText | None = None
+    name: str = Field(min_length=1)
+    path: str | None = Field(default=None, min_length=1)
     digest: str | None = None
 
 
 class _DatasetMetadata(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    name: NonEmptyText | None = None
-    version: NonEmptyText | None = None
+    name: str | None = Field(default=None, min_length=1)
+    version: str | None = Field(default=None, min_length=1)
 
 
 class _Manifest(_Settings):
@@ -62,10 +60,10 @@ class _Manifest(_Settings):
 
 
 class _Environment(_Settings):
-    docker_image: NonEmptyText | None = None
+    docker_image: str | None = Field(default=None, min_length=1)
     cpus: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
-    memory_mb: PositiveSize | None = None
-    storage_mb: PositiveSize | None = None
+    memory_mb: int | None = Field(default=None, gt=0)
+    storage_mb: int | None = Field(default=None, gt=0)
     build_timeout_sec: _Seconds | None = None
     gpus: Annotated[int, Field(ge=0, le=0)] = 0
 
@@ -76,6 +74,7 @@ class _Agent(_Settings):
 
 class _Verifier(_Settings):
     timeout_sec: _Seconds | None = None
+    # Verification shares the agent's workspace regardless of the task's declared mode.
     environment_mode: Literal["shared", "separate"] | None = None
 
 
@@ -145,7 +144,6 @@ class FolderDatasetLoader:
                 workspace=_workspace(ref, task_id, folder, settings.environment),
                 agent_timeout=_duration(settings.agent.timeout_sec),
                 verifier_timeout=_duration(settings.verifier.timeout_sec),
-                verifier_environment=settings.verifier.environment_mode,
             )
         except (ValueError, OSError, OverflowError) as exc:
             raise ValueError(f"Task {task_id!r}: {exc}") from exc

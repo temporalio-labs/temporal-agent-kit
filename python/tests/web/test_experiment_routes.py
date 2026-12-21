@@ -78,7 +78,7 @@ class StandInExperiment:
             {EXPERIMENT_MEMO: ExperimentSummary.of(request).model_dump(mode="json")}
         )
         self._publish(ExperimentStarted(trials=0, max_concurrency=request.max_concurrency))
-        handler = request.task_source.tasks[0].handler
+        handler = request.tasks[0].handler if request.tasks else None
         if handler == _FAIL:
             raise ApplicationError("no agent answered", type="AgentUnavailable", non_retryable=True)
         if handler == _WAIT:
@@ -272,6 +272,33 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_dataset_experiment_detail_uses_the_console_missing_input_state(env, task_queue):
+    handle = await env.client.start_workflow(
+        StandInExperiment.run,
+        AgentExperimentInput.model_validate(
+            {
+                "agent": _AGENT_TYPE,
+                "agent_task_queue": _AGENT_QUEUE,
+                "dataset": {
+                    "ref": {"uri": "file:///srv/evals/support"},
+                    "handler": "solve",
+                    "instruction_field": "text",
+                    "payload_schema": {"type": "object"},
+                },
+                "variants": [{"id": "baseline"}],
+            }
+        ),
+        id=f"dataset-{uuid.uuid4()}",
+        task_queue=task_queue,
+    )
+    async with _http(env, task_queue) as http:
+        detail = await _closed(http, handle.id)
+
+    assert detail["input"] is None
+    assert detail["result"]["experiment_id"] == handle.id
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_an_experiment_the_server_did_not_start_is_listed_with_its_memo_summary(
     env, task_queue
 ) -> None:
@@ -301,7 +328,8 @@ async def test_a_failed_experiment_reports_its_error(env, task_queue) -> None:
     assert detail["experiment"]["execution_status"] == "FAILED"
     assert detail["result"] is None
     assert detail["failure"] == {"type": "AgentUnavailable", "message": "no agent answered"}
-    assert detail["input"]["task_source"]["tasks"][0]["handler"] == _FAIL
+    assert detail["input"]["tasks"][0]["handler"] == _FAIL
+    assert "dataset" not in detail["input"]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -322,7 +350,7 @@ async def test_a_running_experiment_id_cannot_start_another(env, task_queue) -> 
     assert second.json()["error"] == "experiment_id_taken"
     assert running["experiment"]["closed"] is False
     assert running["result"] is None and running["failure"] is None
-    assert running["input"]["task_source"]["tasks"][0]["handler"] == _WAIT
+    assert running["input"]["tasks"][0]["handler"] == _WAIT
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -406,12 +434,12 @@ async def test_tasks_name_their_own_suites_by_key_and_each_runs_on_its_queue(
 
     request = detail["input"]
     assert request["default_eval_suite"] == (_SUITE_TYPE if with_default else None)
-    assert [task.get("eval_suite") for task in request["task_source"]["tasks"]] == [
+    assert [task.get("eval_suite") for task in request["tasks"]] == [
         "SameQueueEvals",
         "BillingEvals",
         *([None] if with_default else []),
     ]
-    assert request["task_source"]["tasks"][1]["eval_params"] == {"limit": 2}
+    assert request["tasks"][1]["eval_params"] == {"limit": 2}
     # The experiment runs on the first suite's queue, so only the billing suite is listed.
     assert request["eval_task_queues"] == {"BillingEvals": "billing-evals"}
     assert detail["experiment"]["summary"]["eval_suite"] is None
@@ -472,7 +500,7 @@ async def test_task_params_the_suite_schema_accepts_reach_the_experiment(env, ta
         assert started.status_code == 200, started.text
         detail = await _closed(http, started.json()["workflow_id"])
 
-    assert detail["input"]["task_source"]["tasks"][0]["eval_params"] == {"limit": 3}
+    assert detail["input"]["tasks"][0]["eval_params"] == {"limit": 3}
 
 
 @pytest.mark.asyncio(loop_scope="module")

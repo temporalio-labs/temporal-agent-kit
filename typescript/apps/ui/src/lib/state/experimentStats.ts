@@ -90,7 +90,7 @@ export interface Matrix {
 }
 
 export function matrixOf(result: AgentExperimentResult, input: AgentExperimentInput | null): Matrix {
-  if (input?.task_source.kind === "inline") return inputMatrix(input);
+  if (input) return inputMatrix(input);
   const uniq = (ids: string[]) => [...new Set(ids)];
   return {
     tasks: uniq(result.trials.map((t) => t.trial.task_id)),
@@ -101,7 +101,7 @@ export function matrixOf(result: AgentExperimentResult, input: AgentExperimentIn
 
 /** The matrix an experiment's input asks for. */
 export const inputMatrix = (input: AgentExperimentInput): Matrix => ({
-  tasks: input.task_source.kind === "inline" ? input.task_source.tasks.map((t) => t.id) : [],
+  tasks: input.tasks.map((t) => t.id),
   variants: input.variants.map((v) => v.id),
   repetitions: input.repetitions
 });

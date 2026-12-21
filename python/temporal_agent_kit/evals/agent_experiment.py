@@ -8,7 +8,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import product
-from typing import Annotated, Any, Literal, Self, cast
+from typing import Any, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from temporalio import workflow
@@ -40,7 +40,6 @@ from temporal_agent_kit.evals.agent_experiment_events import (
 )
 from temporal_agent_kit.evals.datasets import (
     PREPARE_DATASET_ACTIVITY,
-    DatasetAgentInput,
     DatasetManifest,
     DatasetRef,
     WorkspaceRequirements,
@@ -62,10 +61,12 @@ __all__ = [
     "AgentExperimentInput",
     "AgentExperimentResult",
     "AgentVariant",
+    "ExperimentDataset",
     "ExperimentSummary",
     "ExperimentTask",
     "StopExperimentAck",
     "StopExperimentRequest",
+    "TrialAgentInput",
 ]
 
 EXPERIMENT_MEMO = f"{AGENT_KIT_MEMO_PREFIX}experiment"
@@ -91,6 +92,16 @@ class AgentVariant(BaseModel):
     start_data: dict[str, JsonValue] | None = None
 
 
+class TrialAgentInput(BaseModel):
+    """Workspace inputs supplied to the agent for one trial."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    sandbox_id: str
+    workspace: WorkspaceRequirements | None = None
+    agent_timeout: timedelta | None = Field(default=None, strict=False)
+
+
 class ExperimentTask(BaseModel):
     """One input to a named agent handler."""
 
@@ -103,30 +114,22 @@ class ExperimentTask(BaseModel):
     eval_params: dict[str, JsonValue] | None = None
 
 
-class InlineTaskSource(BaseModel):
+class ExperimentDataset(BaseModel):
+    """Load tasks from a dataset and map their instructions to one agent handler."""
+
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["inline"] = "inline"
-    tasks: list[ExperimentTask] = Field(min_length=1)
-
-
-class DatasetTaskSource(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["dataset"] = "dataset"
     ref: DatasetRef
     handler: str = Field(min_length=1)
     instruction_field: str = Field(min_length=1)
     payload_schema: dict[str, JsonValue]
     load_timeout_seconds: int = Field(default=300, ge=1)
-    workspace_startup_field: str | None = Field(default=None, min_length=1)
 
 
 class TrialSettings(BaseModel):
     workspace: WorkspaceRequirements | None = None
     agent_timeout: timedelta | None = None
     verifier_timeout: timedelta | None = None
-    verifier_environment: Literal["shared", "separate"] | None = None
 
 
 class PreparedDataset(BaseModel):
@@ -157,8 +160,14 @@ class AgentExperimentInput(BaseModel):
         description="Task queues of other suites' workers, by suite workflow type. A suite not "
         "listed runs on the experiment's own task queue.",
     )
-    task_source: Annotated[InlineTaskSource | DatasetTaskSource, Field(discriminator="kind")]
+    tasks: list[ExperimentTask] | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
+    dataset: ExperimentDataset | None = Field(default=None, exclude_if=lambda value: value is None)
     variants: list[AgentVariant] = Field(min_length=1)
+    workspace_startup_field: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
     repetitions: int = Field(default=1, ge=1)
     max_concurrency: int = Field(default=4, ge=1)
     trial_timeout_seconds: int = Field(default=300, ge=1)
@@ -173,14 +182,21 @@ class AgentExperimentInput(BaseModel):
     def validate_matrix(self) -> Self:
         if len({variant.id for variant in self.variants}) != len(self.variants):
             raise ValueError("experiment variant IDs must be unique")
-        if isinstance(self.task_source, DatasetTaskSource):
+        field = self.workspace_startup_field
+        if field is not None and any(
+            field in (variant.start_data or {}) for variant in self.variants
+        ):
+            raise ValueError(f"Workspace startup field {field!r} is already supplied")
+        tasks = self.tasks
+        dataset = self.dataset
+        if dataset is not None:
+            if tasks is not None:
+                raise ValueError("Specify exactly one of tasks or dataset")
             if self.default_eval_suite or self.default_eval_task_queue or self.eval_task_queues:
                 raise ValueError("Dataset tasks resolve eval suites on the experiment worker")
-            field = self.task_source.workspace_startup_field
-            if field is not None and any(field in (variant.start_data or {}) for variant in self.variants):
-                raise ValueError(f"Dataset workspace startup field {field!r} is already supplied")
             return self
-        tasks = self.task_source.tasks
+        if tasks is None:
+            raise ValueError("Specify exactly one of tasks or dataset")
         if len({task.id for task in tasks}) != len(tasks):
             raise ValueError("experiment task IDs must be unique")
         if self.default_eval_suite is None:
@@ -220,8 +236,7 @@ class ExperimentSummary(BaseModel):
         cls, request: AgentExperimentInput, tasks: list[ExperimentTask] | None = None
     ) -> ExperimentSummary:
         if tasks is None:
-            source = request.task_source
-            tasks = source.tasks if isinstance(source, InlineTaskSource) else []
+            tasks = request.tasks or []
         suites = {task.eval_suite or request.default_eval_suite for task in tasks}
         return cls(
             agent=request.agent,
@@ -290,11 +305,10 @@ class AgentExperiment:
         )
         self._stop: ExperimentStop | None = None
         self._preparation: asyncio.Future[PreparedDataset] | None = None
-        source = request.task_source
-        self._preparing = isinstance(source, DatasetTaskSource)
+        self._preparing = request.dataset is not None
         self._trials: list[_Trial] = []
-        if isinstance(source, InlineTaskSource):
-            self._build_matrix(request, source.tasks, {})
+        if request.tasks is not None:
+            self._build_matrix(request, request.tasks, {})
 
     def _build_matrix(
         self,
@@ -321,14 +335,13 @@ class AgentExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        source = request.task_source
-        if isinstance(source, DatasetTaskSource):
-            prepared = await self._prepare_dataset(source)
+        if request.dataset is not None:
+            prepared = await self._prepare_dataset(request.dataset, request.workspace_startup_field)
             tasks = prepared.tasks if prepared is not None else []
             if prepared is not None:
                 self._build_matrix(request, tasks, prepared.settings)
         else:
-            tasks = source.tasks
+            tasks = request.tasks
         summary = ExperimentSummary.of(request, tasks)
         workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         self._publish(
@@ -358,14 +371,16 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _prepare_dataset(self, source: DatasetTaskSource) -> PreparedDataset | None:
+    async def _prepare_dataset(
+        self, dataset: ExperimentDataset, workspace_startup_field: str | None
+    ) -> PreparedDataset | None:
         try:
             if self._stop is not None:
                 return None
-            timeout = timedelta(seconds=source.load_timeout_seconds)
+            timeout = timedelta(seconds=dataset.load_timeout_seconds)
             self._preparation = workflow.start_activity(
                 PREPARE_DATASET_ACTIVITY,
-                source,
+                args=[dataset, workspace_startup_field],
                 result_type=PreparedDataset,
                 schedule_to_close_timeout=timeout,
                 start_to_close_timeout=timeout,
@@ -448,7 +463,7 @@ class AgentExperiment:
     ) -> None:
         trial.started = True
         timeout = timedelta(seconds=request.trial_timeout_seconds)
-        source = request.task_source
+        workspace_startup_field = request.workspace_startup_field
         agent_timeout = trial.settings.agent_timeout
         verifier_timeout = trial.settings.verifier_timeout
         workspace = trial.settings.workspace
@@ -477,13 +492,13 @@ class AgentExperiment:
                     )
                 ]
                 start_data = trial.variant.start_data
-                if isinstance(source, DatasetTaskSource) and source.workspace_startup_field:
-                    setup = DatasetAgentInput(
+                if workspace_startup_field is not None:
+                    setup = TrialAgentInput(
                         sandbox_id=trial.ref.trial_uuid, workspace=workspace, agent_timeout=agent_timeout
                     )
                     start_data = {
                         **(start_data or {}),
-                        source.workspace_startup_field: setup.model_dump(mode="json"),
+                        workspace_startup_field: setup.model_dump(mode="json"),
                     }
                 if start_data is not None:
                     args.append(_fill_trial_uuid(start_data, trial.ref.trial_uuid))

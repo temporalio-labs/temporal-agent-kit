@@ -55,6 +55,7 @@ with workflow.unsafe.imports_passed_through():
         StopExperimentAck,
         StopExperimentRequest,
         TrialAgentFailed,
+        TrialAgentInput,
         TrialEvalFailed,
         TrialNotRun,
         TrialScored,
@@ -78,6 +79,7 @@ CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500
 class Settings(BaseModel):
     suffix: str
     reject: str | None = None
+    trial_workspace: TrialAgentInput | None = None
 
 
 class Request(BaseModel):
@@ -91,6 +93,12 @@ class Request(BaseModel):
 
 class Reply(BaseModel):
     """The transformed text."""
+
+    text: str
+
+
+class Prompt(BaseModel):
+    """The text of a dataset task."""
 
     text: str
 
@@ -118,7 +126,15 @@ class ExperimentTestAgent:
             await workflow.sleep(60)
         if request.text == self._settings.reject:
             raise ValueError("test handler failure")
-        return Reply(text=request.text + self._settings.suffix)
+        text = request.text + self._settings.suffix
+        if self._settings.trial_workspace is not None:
+            text += self._settings.trial_workspace.sandbox_id
+        return Reply(text=text)
+
+    @agent.accepts
+    async def reply_to_prompt(self, request: Prompt) -> Reply:
+        """Reply to a text-only prompt."""
+        return await self.reply(Request(text=request.text))
 
 
 @agent.evaluator_defn
@@ -246,13 +262,12 @@ class SandboxEvals(EvalSuite[SandboxParams]):
 
 
 def _input(**overrides) -> AgentExperimentInput:
-    tasks = overrides.pop("tasks", [{"id": "alpha", "handler": "reply", "payload": {"text": "alpha"}}])
     return AgentExperimentInput.model_validate(
         {
             "agent": "ExperimentTestAgent",
             "agent_task_queue": "experiment-agents",
             "default_eval_suite": "ExperimentTestEvals",
-            "task_source": {"kind": "inline", "tasks": tasks},
+            "tasks": [{"id": "alpha", "handler": "reply", "payload": {"text": "alpha"}}],
             "variants": [{"id": "default"}],
             **overrides,
         }
@@ -471,6 +486,27 @@ async def test_each_trial_shares_its_own_id_with_its_agent_suite_params_and_eval
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_inline_trial_supplies_workspace_startup_data(experiment_env):
+    request = (
+        ExperimentBuilder(
+            agent="ExperimentTestAgent",
+            agent_task_queue="experiment-agents",
+            default_eval_suite=ExperimentTestEvals,
+            workspace_startup_field="trial_workspace",
+        )
+        .variant(AgentVariant(id="baseline", start_data={"suffix": "?"}))
+        .task("alpha", handler="reply", payload={"text": "alpha"})
+        .build()
+    )
+    result = await experiment_env.execute_workflow(
+        AgentExperiment.run, request, id="inline-workspace", task_queue="experiments"
+    )
+    [trial] = result.trials
+    assert isinstance(trial.outcome, TrialScored)
+    assert trial.outcome.result.observations["reply_text"].value == f"alpha?{trial.trial.trial_uuid}"
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_a_suite_outside_an_experiment_generates_one_trial_uuid_for_params_and_evaluators(
     experiment_env,
 ):
@@ -621,7 +657,8 @@ def test_each_suite_runs_on_its_listed_queue_or_the_experiments(task_suite, expe
         ],
     )
 
-    assert request.eval_task_queue(request.task_source.tasks[0]) == expected
+    assert request.tasks is not None
+    assert request.eval_task_queue(request.tasks[0]) == expected
 
 
 @pytest.mark.parametrize(
@@ -1096,7 +1133,8 @@ def test_equals_references_resolve_to_json_values():
         .build()
     )
 
-    [task] = request.task_source.tasks
+    assert request.tasks is not None
+    [task] = request.tasks
     assert task.eval_params == {"as_of": "2026-05-01"}
     _, declaration = _suite_spec(DatedEvals)
     [(_, criterion)] = _resolve_suite_checks(declaration, DatedParams(as_of=date(2026, 5, 1))).values()
@@ -1210,6 +1248,25 @@ def test_builder_summary_names_effective_shared_suite():
     ("invalid_fields", "message"),
     [
         ({"tasks": []}, "tasks"),
+        (
+            {
+                "workspace_startup_field": "trial_workspace",
+                "variants": [{"id": "baseline", "start_data": {"trial_workspace": None}}],
+            },
+            "Workspace startup field 'trial_workspace' is already supplied",
+        ),
+        ({"tasks": None}, "Specify exactly one of tasks or dataset"),
+        (
+            {
+                "dataset": {
+                    "ref": {"uri": "file:///srv/evals/support"},
+                    "handler": "reply_to_prompt",
+                    "instruction_field": "text",
+                    "payload_schema": {},
+                },
+            },
+            "Specify exactly one of tasks or dataset",
+        ),
         ({"trial_timeout_seconds": 0}, "trial_timeout_seconds"),
         (
             {"tasks": [{"id": "same", "handler": "reply", "payload": {}}] * 2},
@@ -1243,6 +1300,9 @@ def test_builder_summary_names_effective_shared_suite():
     ],
     ids=[
         "empty-tasks",
+        "workspace-startup-field-collision",
+        "neither-tasks-nor-dataset",
+        "both-tasks-and-dataset",
         "zero-timeout",
         "duplicate-task-ids",
         "duplicate-variant-ids",
@@ -1253,9 +1313,6 @@ def test_builder_summary_names_effective_shared_suite():
 async def test_invalid_wire_input_fails_experiment(experiment_env, invalid_fields, message):
     client = experiment_env
     wire = _input().model_dump(mode="json")
-    invalid_fields = dict(invalid_fields)
-    if "tasks" in invalid_fields:
-        wire["task_source"]["tasks"] = invalid_fields.pop("tasks")
     handle = await client.start_workflow(
         "AgentExperiment",
         wire | invalid_fields,
@@ -1448,17 +1505,25 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
 @pytest.mark.asyncio(loop_scope="module")
 async def test_dataset_preparation_is_recorded_once_before_shared_trials(experiment_env, tmp_path):
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
-    (tmp_path / "task.toml").write_text('[eval]\nsuite = "ExperimentTestEvals"\n', encoding="utf-8")
+    (tmp_path / "task.toml").write_text(
+        '[eval]\nsuite = "ExperimentTestEvals"\n'
+        "[environment]\nbuild_timeout_sec = 20\n"
+        "[agent]\ntimeout_sec = 30\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment" / "Dockerfile").write_text("FROM alpine\n", encoding="utf-8")
     queue = "dataset-experiment"
     request = (
         ExperimentBuilder.from_dataset(
             DatasetRef(uri=tmp_path.as_uri()),
             agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply,
+            handler=ExperimentTestAgent.reply_to_prompt,
             agent_task_queue="experiment-agents",
             repetitions=2,
+            workspace_startup_field="trial_workspace",
         )
-        .variant(AgentVariant(id="baseline"))
+        .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
         .build()
     )
     async with Worker(
@@ -1474,8 +1539,31 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
         async with asyncio.timeout(20):
             result = await handle.result()
     assert len(result.trials) == 2
-    assert all(isinstance(trial.outcome, TrialScored) for trial in result.trials)
+    for trial in result.trials:
+        assert isinstance(trial.outcome, TrialScored)
+        reply = trial.outcome.result.observations["reply_text"].value
+        assert reply == f"alpha!{trial.trial.trial_uuid}"
+        agent_handle = experiment_env.get_workflow_handle(
+            trial.outcome.agent.workflow_id, run_id=trial.outcome.agent.run_id
+        )
+        agent_history = await agent_handle.fetch_history()
+        _, settings = await experiment_env.data_converter.decode(
+            agent_history.events[0].workflow_execution_started_event_attributes.input.payloads,
+            [AgentConfig, Settings],
+        )
+        startup = settings.trial_workspace
+        assert startup is not None and startup.workspace is not None
+        assert startup.agent_timeout == timedelta(seconds=30)
+        assert startup.workspace.build_timeout == timedelta(seconds=20)
+        assert startup.workspace.build_context is not None
+        assert [file.path for file in startup.workspace.build_context.files] == ["Dockerfile"]
     history = (await handle.fetch_history()).events
+    [input_payload] = await experiment_env.data_converter.decode(
+        history[0].workflow_execution_started_event_attributes.input.payloads
+    )
+    assert "tasks" not in input_payload
+    assert input_payload["dataset"]["ref"]["uri"] == tmp_path.as_uri()
+    assert input_payload["workspace_startup_field"] == "trial_workspace"
     [preparation] = [
         event.event_id
         for event in history

@@ -89,8 +89,6 @@
 <ExperimentFrame {api} head {onNewExperiment} actions={canStop ? actions : undefined}>
   {#snippet setup(input: AgentExperimentInput, run: ExperimentRun)}
     {@const suite = run.summary ? run.summary.eval_suite : input.default_eval_suite}
-    {@const source = input.task_source}
-    {@const taskCount = source.kind === "inline" ? source.tasks.length : run.summary?.tasks}
     {@const differences = variantDifferences(input.variants)}
     {#if onReport}
       <nav class="reports" aria-labelledby="experiment-reports">
@@ -109,7 +107,7 @@
     {:else if ended}
       <ExperimentProgress run={ended.run} figures={ended.figures} phase={ended.phase} index={1} />
     {/if}
-    <ExperimentSection index={firstSection} label="Run" title={`${taskCount === undefined ? "Dataset trials" : count(taskCount * input.variants.length * input.repetitions, "trial")} of ${input.agent}${suite ? ` scored by ${suite}` : ""}`}>
+    <ExperimentSection index={firstSection} label="Run" title={`${count(input.tasks.length * input.variants.length * input.repetitions, "trial")} of ${input.agent}${suite ? ` scored by ${suite}` : ""}`}>
       <dl class="facts">
         <dt>Agent</dt>
         <dd><span class="mono">{input.agent}</span> <span class="muted">on <span class="mono">{input.agent_task_queue}</span></span></dd>
@@ -117,12 +115,8 @@
         <dd class="mono">{suite ?? "—"}</dd>
         <dt>Trials</dt>
         <dd>
-          {#if taskCount !== undefined}
-            {count(taskCount * input.variants.length * input.repetitions, "trial")}
-            <span class="muted">: {count(taskCount, "task")} × {count(input.variants.length, "agent variant")} × {count(input.repetitions, "repetition")}</span>
-          {:else}
-            Preparing dataset
-          {/if}
+          {count(input.tasks.length * input.variants.length * input.repetitions, "trial")}
+          <span class="muted">: {count(input.tasks.length, "task")} × {count(input.variants.length, "agent variant")} × {count(input.repetitions, "repetition")}</span>
         </dd>
         <dt>Concurrency</dt>
         <dd>{count(input.max_concurrency, "trial")} at a time</dd>
@@ -174,20 +168,14 @@
       {/each}
     </ExperimentSection>
 
-    {#if source.kind === "inline"}
-      <ExperimentSection index={firstSection + 2} label="Tasks" title={`The ${count(source.tasks.length, "message")} each trial sends the agent`} flush>
-        {#each source.tasks as task, i (task.id)}
-          <div class="item">
-            <h4><span class="mono">{task.id}</span> <span class="muted">sent to <span class="mono">{task.handler}</span></span></h4>
-            <JsonReply id={`task-${i}`} json={task.payload} />
-          </div>
-        {/each}
-      </ExperimentSection>
-    {:else}
-      <ExperimentSection index={firstSection + 2} label="Dataset" title={source.ref.uri}>
-        <p class="note">Instructions are sent to <span class="mono">{source.handler}</span>.</p>
-      </ExperimentSection>
-    {/if}
+    <ExperimentSection index={firstSection + 2} label="Tasks" title={`The ${count(input.tasks.length, "message")} each trial sends the agent`} flush>
+      {#each input.tasks as task, i (task.id)}
+        <div class="item">
+          <h4><span class="mono">{task.id}</span> <span class="muted">sent to <span class="mono">{task.handler}</span></span></h4>
+          <JsonReply id={`task-${i}`} json={task.payload} />
+        </div>
+      {/each}
+    </ExperimentSection>
   {/snippet}
 </ExperimentFrame>
 

@@ -40,7 +40,9 @@ from temporal_agent_kit.evals import (
     StopExperimentRequest,
 )
 from temporal_agent_kit.evals.agent_experiment import (
-    AgentExperimentInput, AgentVariant, ExperimentTask, InlineTaskSource,
+    AgentExperimentInput,
+    AgentVariant,
+    ExperimentTask,
 )
 from temporal_agent_kit.web.evals import (
     UNREADABLE_RESULT,
@@ -89,11 +91,9 @@ class ExperimentRunPage(BaseModel):
 
 
 class ExperimentRunDetail(BaseModel):
-    """One experiment with what it was asked to run and its outcome, both ``None`` while it
-    runs."""
+    """An experiment's inline input and, once closed, its outcome."""
 
     experiment: ExperimentRun
-    # ``None`` when the start event's input cannot be read as an ``AgentExperimentInput``.
     input: AgentExperimentInput | None = None
     result: AgentExperimentResult | None = None
     failure: EvalRunFailure | None = None
@@ -225,7 +225,7 @@ async def start_experiment(
             for workflow_type, queue in eval_task_queues.items()
             if queue != experiment_queue
         },
-        task_source=InlineTaskSource(tasks=[
+        tasks=[
             ExperimentTask(
                 id=task.id,
                 handler=task.handler,
@@ -236,7 +236,7 @@ async def start_experiment(
                 eval_params=task.eval_params,
             )
             for task, suite in zip(start.tasks, suites, strict=True)
-        ]),
+        ],
         variants=start.variants,
         repetitions=start.repetitions,
         max_concurrency=start.max_concurrency,
@@ -300,7 +300,7 @@ async def get_experiment(
     if execution is None:
         return None
     experiment = _experiment_run(execution, await _summary(execution), await _stop(execution))
-    request = await _input(temporal, workflow_id, execution.run_id)
+    request = await _inline_input(temporal, workflow_id, execution.run_id)
     if execution.status is WorkflowExecutionStatus.RUNNING:
         return ExperimentRunDetail(experiment=experiment, input=request)
     closed = temporal.get_workflow_handle(
@@ -395,8 +395,10 @@ async def _experiment_execution(
     return execution
 
 
-async def _input(temporal: Client, workflow_id: str, run_id: str) -> AgentExperimentInput | None:
-    """The experiment's input, decoded from its start event with the client's data converter."""
+async def _inline_input(
+    temporal: Client, workflow_id: str, run_id: str
+) -> AgentExperimentInput | None:
+    """Decode the inline task input the console can display."""
     history = temporal.get_workflow_handle(workflow_id, run_id=run_id).fetch_history_events(
         page_size=1
     )
@@ -410,7 +412,7 @@ async def _input(temporal: Client, workflow_id: str, run_id: str) -> AgentExperi
             (request,) = await temporal.data_converter.decode(payloads, [AgentExperimentInput])
         except (TypeError, ValueError):
             return None
-        return request if isinstance(request, AgentExperimentInput) else None
+        return request if isinstance(request, AgentExperimentInput) and request.tasks is not None else None
     return None
 
 

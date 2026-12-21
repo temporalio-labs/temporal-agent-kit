@@ -432,15 +432,42 @@ Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can f
 
 `TRIAL_UUID` is the string `"{{AGENT_KIT_TRIAL_UUID}}"`, so it can be typed into JSON as well. Only a whole string value is replaced, at any depth in objects and arrays: `"sandbox-{{AGENT_KIT_TRIAL_UUID}}"` stays as it is. A field that takes it must accept a string, not a `UUID`. The experiment's recorded input keeps the placeholder; each trial's agent and suite inputs hold its UUID, and the suite's `result.params` show it. A suite run outside an experiment generates its own trial ID, or takes one as `EvalSuiteInput.trial_uuid`, and uses it the same way.
 
-### Define task folders for a dataset
+### Provision a trial workspace
 
-Use one directory per task and put the prompt in `instruction.md`. Add
-`task.toml` when the task needs settings. A worker-side `FolderDatasetLoader`
-takes a `DatasetRef` with an absolute `file:///...` URI. Give it a single task
-directory, a directory containing task folders, or a `dataset.toml` file.
+Declare a field typed as `TrialAgentInput` in the agent's startup model. Set
+`workspace_startup_field` to that field's name on `ExperimentBuilder(...)`,
+`ExperimentBuilder.from_dataset(...)`, or `AgentExperimentInput`. The experiment
+fills the field for each trial. Keep the field out of each variant's `start_data`.
 
-Without a manifest, the loader discovers immediate child task folders in
-directory-name order. A manifest can select and order the tasks explicitly.
+`TrialAgentInput.sandbox_id` is the trial's UUID. Dataset tasks also supply their
+workspace requirements and agent timeout when configured. Provision the workspace
+in the agent's normal setup. Evaluators can use `evaluation.trial_uuid` to open
+the same workspace. The workspace integration handles teardown after verification.
+
+### Datasets
+
+Pass a `DatasetRef` to `ExperimentBuilder.from_dataset()` to load an experiment's
+tasks on the worker. For inline tasks, use `ExperimentBuilder.task()`.
+
+#### Define a dataset
+
+The built-in loaders read the same layout. Put each task's prompt in
+`instruction.md`. Add `task.toml` for per-task settings and `dataset.toml` at
+the dataset root for dataset metadata, a default suite, or an explicit task list.
+
+```text
+support/
+├── dataset.toml
+├── food-options/
+│   └── instruction.md
+└── travel-options/
+    ├── instruction.md
+    └── task.toml
+```
+
+In `dataset.toml`, list `[[tasks]]` in experiment order. If you
+omit the list, the loader discovers immediate child task folders in directory-name order.
+You can also use a single task folder as the dataset root.
 
 ```toml
 [dataset]
@@ -448,7 +475,7 @@ name = "support-regressions"
 version = "1"
 
 [eval]
-default_suite = "SupportEvals"
+default_suite = "ShortAnswerEvals"
 
 [[tasks]]
 name = "food-options"
@@ -460,28 +487,68 @@ path = "travel-options"
 
 Task IDs use the last segment of each manifest entry's name. A task's directory
 defaults to that ID. Set `path` to use another location within the dataset.
-A task can override the default suite and supply its check parameters with
-`[eval]` fields `suite` and `params` in its own `task.toml`.
 
-The loader also reads `[environment]` fields `docker_image`, `cpus`, `memory_mb`,
-`storage_mb`, `build_timeout_sec`, and `gpus = 0`. When an `environment/`
-directory is present, it requires a `Dockerfile` and records each build file's
-hash and permissions. It reads `timeout_sec` from `[agent]` and `[verifier]` and
-records the verifier's `environment_mode`. Seconds become durations in the
-loader output. Descriptive metadata, upstream task digests, and artifact
-collection declarations are outside this loader's execution settings.
-Unsupported settings, such as GPU allocation or Compose, fail with the task ID.
+Set a task's suite or parameters in `task.toml`.
 
-### Run an experiment from a dataset
+```toml
+[eval]
+suite = "ShortAnswerEvals"
 
-Configure the experiment worker with `AgentKitPlugin(dataset_loader=FolderDatasetLoader())`
-and register the eval suites on that worker. Install the `experiments` extra.
-For a public GitHub repository, configure `GitHubDatasetLoader()` and use a
-`github://owner/repo@<full-commit-sha>/path` reference. The GitHub loader caches
-the repository revision on the worker.
+[eval.params]
+max_words = 20
+```
+
+The worker selects `[eval].suite` from `task.toml`, a suite registered with
+`@agent.eval_suite_defn(task=...)`, or `[eval].default_suite` from `dataset.toml`,
+in that order. Suite names are Workflow Types. The decorator matches `[task].name`
+from `task.toml` when present and the task ID otherwise. To select a suite for
+`travel-options` by ID, omit `[eval].suite` and use `task="travel"` on the suite.
+
+For tasks that need a workspace or their own timeouts, `task.toml` accepts these fields.
+
+| Table | Fields |
+| --- | --- |
+| `[environment]` | `docker_image`, `cpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `gpus` (only `0`) |
+| `[agent]` | `timeout_sec` |
+| `[verifier]` | `timeout_sec` |
+
+Place a `Dockerfile` and its build context in the task's `environment/` directory
+to build an image. The loader records the hash and permissions of each build file.
+Verification uses the agent's workspace. The built-in loaders treat
+`[verifier].environment_mode` as source metadata. They reject a dedicated
+`[verifier.environment]` configuration, multi-step tasks, Compose workspaces,
+and GPU allocation.
+
+#### Supported loaders
+
+| Loader | `DatasetRef.uri` |
+| --- | --- |
+| `FolderDatasetLoader()` | An absolute `file:///...` URI pointing to a task folder, dataset directory, or `dataset.toml`. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
+| `GitHubDatasetLoader()` | `github://owner/repo@<full-commit-sha>/path` with a public repository, a 40-character commit SHA, and an optional path to a task folder, dataset directory, or `dataset.toml`. |
+
+#### Register and use a loader
+
+Install `temporal-agent-kit[experiments]` on the experiment worker. Pass one
+loader instance to that worker's `AgentKitPlugin` and add the dataset's eval
+suites to the worker's `workflows` list. The experiment runs those suites on its
+own task queue. The agent can run on a separate queue.
 
 ```python
-from temporal_agent_kit.evals import AgentVariant, DatasetRef, ExperimentBuilder
+from temporal_agent_kit.evals import FolderDatasetLoader
+from temporal_agent_kit.plugin import AgentKitPlugin
+
+loader = FolderDatasetLoader()
+plugin = AgentKitPlugin(dataset_loader=loader, evaluators=ShortAnswerEvals.evaluators)
+```
+
+Use the same plugin registration for any loader. Pass a matching URI when building
+the request. The agent must accept the selected handler, and the handler's input
+model must have one string field for the task instruction.
+
+```python
+from uuid import uuid4
+
+from temporal_agent_kit.evals import AgentExperiment, AgentVariant, DatasetRef, ExperimentBuilder
 
 request = (
     ExperimentBuilder.from_dataset(
@@ -493,30 +560,58 @@ request = (
     .variant(AgentVariant(id="baseline"))
     .build()
 )
+result = await client.execute_workflow(
+    AgentExperiment.run, request, id=f"support-dataset-{uuid4()}", task_queue=task_queue
+)
 ```
 
-The handler must declare a single string input. The worker uses that field
-for the contents of `instruction.md`. It selects the task's explicit
-`[eval].suite`, a registered `@agent.eval_suite_defn(task="org/task-name")`
-matching the task name, or the manifest's default suite, in that order.
-The worker validates inputs and suite parameters before starting any trial.
-
-The experiment prepares each dataset in one Activity. The Activity result in
-Workflow history records the manifest, resolved source revision, and digest
-of the effective inputs. Supply `DatasetRef.digest` to pin that digest.
+The experiment worker validates handler inputs and suite parameters in a preparation
+Activity before starting trials. The Activity result records the manifest, source
+revision when available, and digest of the effective inputs in Workflow history.
+Supply the recorded `sha256:...` value as `DatasetRef.digest` to require the same inputs.
 `load_timeout_seconds` bounds preparation separately from the per-trial budget.
-Inline experiments still use `ExperimentBuilder.task(...)`. Direct Workflow
-callers use the tagged `task_source` object, with `kind="inline"` and `tasks`,
-or `kind="dataset"` and the dataset mapping.
+Direct Workflow callers set exactly one field on `AgentExperimentInput`. Pass a
+list of `ExperimentTask` values in `tasks` or an `ExperimentDataset` in `dataset`.
 
-For a workspace task, set `workspace_startup_field` to the agent's startup
-property typed as `DatasetAgentInput`. It carries the trial's sandbox name,
-workspace requirements, and agent turn budget. Provision the workspace in the
-agent's normal setup, and use the configured loader's `stage_build_context`
-to verify the build files before provisioning. The verifier budget caps the
-eval child Workflow. The evaluator can use `evaluation.trial_uuid` to find
-the agent's workspace. Workspace teardown remains the integration's
-responsibility.
+For tasks with workspace requirements, [set the workspace startup field](#provision-a-trial-workspace).
+Use the configured loader's `stage_build_context` to verify build files before
+provisioning. The verifier budget caps the eval child Workflow.
+
+#### Create a loader
+
+Implement the methods on `DatasetLoader` and register an instance through
+`AgentKitPlugin(dataset_loader=...)`. Your loader defines which URIs it accepts.
+
+| Method | Contract |
+| --- | --- |
+| `async read_dataset(ref)` | Return a `DatasetManifest` with a name and an ordered, nonempty tuple of unique task IDs. Include a default suite or resolved source revision when available. |
+| `async load_task(ref, task_id)` | Return a `DatasetTask` with the requested ID and its instruction. Set optional fields for suite selection, eval params, workspace requirements, and timeouts. |
+| `stage_build_context(context)` | Return an async context manager that yields a local `Path` with the verified build files for the lifetime of the context. For tasks without build contexts, this method can raise `NotImplementedError`. |
+
+For example, register `SupportDatasetLoader()` and build an experiment with
+`DatasetRef(uri="memory:support")`.
+
+```python
+from temporal_agent_kit.evals.datasets import BuildContextRef, DatasetManifest, DatasetRef, DatasetTask
+
+
+class SupportDatasetLoader:
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
+        if ref.uri != "memory:support":
+            raise ValueError(f"Unknown dataset: {ref.uri}")
+        return DatasetManifest(
+            name="support", task_ids=("brief",), default_eval_suite="ShortAnswerEvals"
+        )
+
+    async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
+        manifest = await self.read_dataset(ref)
+        if task_id not in manifest.task_ids:
+            raise ValueError(f"Unknown task: {task_id}")
+        return DatasetTask(id=task_id, instruction="Explain Workflows.")
+
+    def stage_build_context(self, context: BuildContextRef):
+        raise NotImplementedError("This dataset has no build contexts")
+```
 
 ### Experiment results
 

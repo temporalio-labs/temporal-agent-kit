@@ -14,9 +14,8 @@ from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data
 from temporal_agent_kit.evals.agent_experiment import (
     AgentExperimentInput,
     AgentVariant,
-    DatasetTaskSource,
+    ExperimentDataset,
     ExperimentTask,
-    InlineTaskSource,
 )
 from temporal_agent_kit.evals.datasets import DatasetRef
 from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
@@ -52,6 +51,7 @@ class ExperimentBuilder(Generic[_D]):
         max_concurrency: int = 4,
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
+        workspace_startup_field: str | None = None,
     ) -> None:
         self._agent = agent
         self._agent_task_queue = agent_task_queue
@@ -62,6 +62,7 @@ class ExperimentBuilder(Generic[_D]):
         self._max_concurrency = max_concurrency
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
+        self._workspace_startup_field = workspace_startup_field
         self._variants: list[AgentVariant] = []
         self._tasks: list[_Task] = []
 
@@ -101,18 +102,18 @@ class ExperimentBuilder(Generic[_D]):
         return DatasetExperimentBuilder(
             agent_schema(agent)["agent"],
             agent_task_queue,
-            DatasetTaskSource(
+            ExperimentDataset(
                 ref=ref,
                 handler=name,
                 instruction_field=next(iter(schema["properties"])),
                 payload_schema=schema,
                 load_timeout_seconds=load_timeout_seconds,
-                workspace_startup_field=workspace_startup_field,
             ),
             repetitions=repetitions,
             max_concurrency=max_concurrency,
             trial_timeout_seconds=trial_timeout_seconds,
             stream_model_deltas=stream_model_deltas,
+            workspace_startup_field=workspace_startup_field,
         )
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
@@ -221,8 +222,9 @@ class ExperimentBuilder(Generic[_D]):
             default_eval_suite=default_spec[0] if default_spec is not None else None,
             default_eval_task_queue=self._default_task_queue,
             eval_task_queues=eval_task_queues,
-            task_source=InlineTaskSource(tasks=tasks),
+            tasks=tasks,
             variants=list(self._variants),
+            workspace_startup_field=self._workspace_startup_field,
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
             trial_timeout_seconds=self._trial_timeout_seconds,
@@ -237,20 +239,22 @@ class DatasetExperimentBuilder:
         self,
         agent: str,
         agent_task_queue: str,
-        source: DatasetTaskSource,
+        dataset: ExperimentDataset,
         *,
         repetitions: int,
         max_concurrency: int,
         trial_timeout_seconds: int,
         stream_model_deltas: bool,
+        workspace_startup_field: str | None = None,
     ) -> None:
         self._agent = agent
         self._agent_task_queue = agent_task_queue
-        self._source = source
+        self._dataset = dataset
         self._repetitions = repetitions
         self._max_concurrency = max_concurrency
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
+        self._workspace_startup_field = workspace_startup_field
         self._variants: list[AgentVariant] = []
 
     def variant(self, variant: AgentVariant) -> Self:
@@ -261,8 +265,9 @@ class DatasetExperimentBuilder:
         return AgentExperimentInput(
             agent=self._agent,
             agent_task_queue=self._agent_task_queue,
-            task_source=self._source,
+            dataset=self._dataset,
             variants=list(self._variants),
+            workspace_startup_field=self._workspace_startup_field,
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
             trial_timeout_seconds=self._trial_timeout_seconds,

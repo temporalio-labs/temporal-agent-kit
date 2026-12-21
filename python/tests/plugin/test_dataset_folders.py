@@ -82,7 +82,7 @@ build_timeout_sec = 1200
 timeout_sec = 60.5
 [verifier]
 timeout_sec = 30
-environment_mode = "separate"
+environment_mode = "shared"
 ''',
             encoding="utf-8",
         )
@@ -93,7 +93,6 @@ environment_mode = "separate"
         self.assertEqual(task.eval_params, {"expected": "paris"})
         self.assertEqual(task.agent_timeout, timedelta(seconds=60.5))
         self.assertEqual(task.verifier_timeout, timedelta(seconds=30))
-        self.assertEqual(task.verifier_environment, "separate")
         workspace = task.workspace
         self.assertEqual((workspace.cpus, workspace.memory_mb, workspace.storage_mb), (2, 4096, 10240))
         self.assertEqual(workspace.build_timeout, timedelta(seconds=1200))
@@ -106,6 +105,17 @@ environment_mode = "separate"
         (folder / "task.toml").write_text("[environment]\ngpus = 1\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"(?s)Task 'gpu'.*environment.gpus"):
             await self.loader.load_task(self.ref, "gpu")
+
+    async def test_verifier_environment_mode_does_not_change_the_normalized_task(self):
+        folder = self.task("workspace")
+        settings = folder / "task.toml"
+        verifier_settings = "[verifier]\ntimeout_sec = 30\n"
+        settings.write_text(verifier_settings, encoding="utf-8")
+        task = await self.loader.load_task(self.ref, "workspace")
+
+        settings.write_text(verifier_settings + 'environment_mode = "separate"\n', encoding="utf-8")
+
+        self.assertEqual(await self.loader.load_task(self.ref, "workspace"), task)
 
     async def test_rejects_escaping_manifest_and_symlinked_instruction(self):
         folder = self.task("task")

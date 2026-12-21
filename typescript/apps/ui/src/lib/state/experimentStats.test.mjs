@@ -142,7 +142,7 @@ describe("variant scores", () => {
 
   it("the_matrix_keeps_the_inputs_order", () => {
     const result = experiment([trial("b", "y", 1, { a: "pass" }), trial("a", "x", 1, { a: "pass" })]);
-    const input = { agent: "A", agent_task_queue: "q", eval_suite: "S", task_source: { kind: "inline", tasks: [{ id: "a" }, { id: "b" }] }, variants: [{ id: "x" }, { id: "y" }], repetitions: 1, max_concurrency: 1, trial_timeout_seconds: 1 };
+    const input = { agent: "A", agent_task_queue: "q", eval_suite: "S", tasks: [{ id: "a" }, { id: "b" }], variants: [{ id: "x" }, { id: "y" }], repetitions: 1, max_concurrency: 1, trial_timeout_seconds: 1 };
     assert.deepEqual(matrixOf(result, input), { tasks: ["a", "b"], variants: ["x", "y"], repetitions: 1 });
     assert.deepEqual(matrixOf(result, null).tasks, ["b", "a"]);
   });
