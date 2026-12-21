@@ -84,7 +84,7 @@ with workflow.unsafe.imports_passed_through():
         Task,
         TaskRef,
     )
-    from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
+    from temporal_agent_kit.evals.datasets.local_loader import FolderDatasetLoader
     from temporal_agent_kit.evals.eval_workflow import (
         VALIDATE_EVAL_SUITE_ACTIVITY,
         _resolve_suite_checks,

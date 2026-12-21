@@ -10,8 +10,8 @@ from urllib.parse import unquote
 import pytest
 
 from temporal_agent_kit.evals.datasets import DatasetRef, Task, TaskRef
-from temporal_agent_kit.evals.datasets import github
-from temporal_agent_kit.evals.datasets.github import GitHubDatasetLoader, GitHubTaskFiles
+from temporal_agent_kit.evals.datasets import github_loader
+from temporal_agent_kit.evals.datasets.github_loader import GitHubDatasetLoader, GitHubTaskFiles
 
 REVISION = "a" * 40
 REPOSITORY = f"github://example/datasets@{REVISION}"
@@ -72,7 +72,7 @@ class GitHub:
 @pytest.fixture
 def repository(monkeypatch):
     fake = GitHub()
-    monkeypatch.setattr(github, "urlopen", fake.urlopen)
+    monkeypatch.setattr(github_loader, "urlopen", fake.urlopen)
     return fake
 
 

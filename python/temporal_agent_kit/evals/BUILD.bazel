@@ -16,8 +16,8 @@ py_library(
         ":trajectory_activities",
         ":trial_usage",
         "//python/temporal_agent_kit/evals/datasets:__init__",
-        "//python/temporal_agent_kit/evals/datasets:github",
-        "//python/temporal_agent_kit/evals/datasets:local",
+        "//python/temporal_agent_kit/evals/datasets:github_loader",
+        "//python/temporal_agent_kit/evals/datasets:local_loader",
     ],
 )
 

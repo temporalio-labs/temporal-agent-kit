@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 from temporal_agent_kit.evals.datasets import DatasetRef
-from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
+from temporal_agent_kit.evals.datasets.local_loader import FolderDatasetLoader
 
 
 def _task(root, relative_path, instruction="Give me food options.\n", settings=None):

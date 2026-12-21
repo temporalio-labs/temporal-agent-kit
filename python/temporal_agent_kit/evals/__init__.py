@@ -53,8 +53,8 @@ from temporal_agent_kit.evals.datasets import (
     DatasetLoader,
     DatasetRef,
 )
-from temporal_agent_kit.evals.datasets.github import GitHubDatasetLoader
-from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
+from temporal_agent_kit.evals.datasets.github_loader import GitHubDatasetLoader
+from temporal_agent_kit.evals.datasets.local_loader import FolderDatasetLoader
 from temporal_agent_kit.evals.experiment_builder import DatasetExperimentBuilder, ExperimentBuilder
 from temporal_agent_kit.evals.evaluators import EvaluatorInput, EvaluatorResult
 from temporal_agent_kit.evals.suite_params import TRIAL_UUID, EvalSuiteParams, NoParams
