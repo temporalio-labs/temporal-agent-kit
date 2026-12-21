@@ -97,6 +97,7 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "//python/temporal_agent_kit/evals/datasets:local",
         "//python/tests:conftest",
+        "@pypi//pytest",
     ],
 )
 
@@ -108,5 +109,6 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "//python/temporal_agent_kit/evals/datasets:github",
         "//python/tests:conftest",
+        "@pypi//pytest",
     ],
 )

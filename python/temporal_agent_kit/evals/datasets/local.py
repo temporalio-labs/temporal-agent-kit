@@ -31,9 +31,9 @@ def _read_dataset(address: str) -> DatasetManifest:
 
     manifest_path = root / "dataset.toml"
     manifest_bytes = b""
-    if manifest_path.exists() or manifest_path.is_symlink():
-        if manifest_path.resolve() != manifest_path or not manifest_path.is_file():
-            raise ValueError(f"{manifest_path} must be a regular file without symlinks")
+    if manifest_path.exists():
+        if not manifest_path.is_file():
+            raise ValueError(f"{manifest_path} must be a regular file")
         manifest_bytes = manifest_path.read_bytes()
     manifest, paths = parse_manifest(manifest_bytes, str(manifest_path), root.name)
     if paths is None:
@@ -44,7 +44,6 @@ def _read_dataset(address: str) -> DatasetManifest:
                 folder.name: PurePosixPath(folder.name)
                 for folder in sorted(root.iterdir())
                 if folder.is_dir()
-                and not folder.is_symlink()
                 and ((folder / "instruction.md").exists() or (folder / "task.toml").exists())
             }
     tasks = tuple(TaskRef(id=task_id, uri=(root / folder).as_uri()) for task_id, folder in paths.items())
@@ -56,23 +55,23 @@ def _load_task(ref: TaskRef) -> Task:
     folder = Path(unquote(uri.path))
     if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment or not folder.is_absolute():
         raise ValueError("Task reference must be an absolute file URI")
-    if folder.resolve() != folder or not folder.is_dir():
-        raise ValueError(f"{folder} must be a task directory without symlinks")
+    if not folder.is_dir():
+        raise ValueError(f"{folder} must be a task directory")
     if (folder / "steps").exists():
         raise ValueError("multi-step tasks are unsupported")
     instruction = folder / "instruction.md"
-    if instruction.resolve() != instruction or not instruction.is_file():
-        raise ValueError("instruction.md must be a regular file without symlinks")
+    if not instruction.is_file():
+        raise ValueError("instruction.md is missing")
     environment = folder / "environment"
     sandbox_files_uri = None
-    if environment.exists() or environment.is_symlink():
-        if environment.resolve() != environment or not environment.is_dir():
-            raise ValueError("environment must be a directory without symlinks")
+    if environment.exists():
+        if not environment.is_dir():
+            raise ValueError("environment must be a directory")
         sandbox_files_uri = environment.as_uri()
     settings_path = folder / "task.toml"
     settings = b""
-    if settings_path.exists() or settings_path.is_symlink():
-        if settings_path.resolve() != settings_path or not settings_path.is_file():
-            raise ValueError(f"{settings_path} must be a regular file without symlinks")
+    if settings_path.exists():
+        if not settings_path.is_file():
+            raise ValueError(f"{settings_path} must be a regular file")
         settings = settings_path.read_bytes()
     return parse_task(ref.id, instruction.read_bytes(), settings, sandbox_files_uri=sandbox_files_uri)

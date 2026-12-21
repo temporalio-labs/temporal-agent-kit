@@ -1,45 +1,54 @@
-import unittest
+"""Tests for loading experiment datasets from local folders."""
+
 from datetime import timedelta
-from pathlib import Path
-from tempfile import TemporaryDirectory
+
+import pytest
 
 from temporal_agent_kit.evals.datasets import DatasetRef
 from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
 
 
-class TestFolderDatasetLoader(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        self.ref = DatasetRef(uri=self.root.as_uri())
-        self.loader = FolderDatasetLoader()
+def _task(root, relative_path, instruction="Give me food options.\n", settings=None):
+    folder = root / relative_path
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "instruction.md").write_text(instruction, encoding="utf-8")
+    if settings is not None:
+        (folder / "task.toml").write_text(settings, encoding="utf-8")
+    return folder
 
-    def task(self, relative_path, instruction="Give me food options.\n"):
-        folder = self.root / relative_path
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "instruction.md").write_text(instruction, encoding="utf-8")
-        return folder
 
-    async def test_discovers_sorted_folders_and_accepts_single_task(self):
-        self.task("z-last")
-        folder = self.task("a-first")
-        manifest = await self.loader.read_dataset(self.ref)
-        self.assertEqual([task.id for task in manifest.tasks], ["a-first", "z-last"])
-        ref = DatasetRef(uri=folder.as_uri())
-        manifest = await self.loader.read_dataset(ref)
-        task = await self.loader.load_task(manifest.tasks[0])
-        self.assertEqual(task.id, "a-first")
-        self.assertEqual(task.instruction, "Give me food options.\n")
-        self.assertIsNone(task.sandbox)
+async def _load_only_task(root):
+    loader = FolderDatasetLoader()
+    manifest = await loader.read_dataset(DatasetRef(uri=root.as_uri()))
+    [task_ref] = manifest.tasks
+    return await loader.load_task(task_ref)
 
-    async def test_manifest_controls_order_and_membership(self):
-        self.task("first")
-        self.task("group/second")
-        self.task("excluded")
-        path = self.root / "dataset.toml"
-        path.write_text(
-            '''
+
+async def test_task_folders_are_discovered_in_name_order(tmp_path):
+    _task(tmp_path, "z-last")
+    _task(tmp_path, "a-first")
+    (tmp_path / "not-a-task").mkdir()
+
+    manifest = await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
+
+    assert [task.id for task in manifest.tasks] == ["a-first", "z-last"]
+
+
+async def test_a_task_folder_is_a_dataset_of_one_task(tmp_path):
+    task = await _load_only_task(_task(tmp_path, "food"))
+
+    assert task.id == "food"
+    assert task.instruction == "Give me food options.\n"
+    assert task.sandbox is None
+
+
+async def test_manifest_controls_order_and_membership(tmp_path):
+    _task(tmp_path, "first")
+    _task(tmp_path, "group/second")
+    _task(tmp_path, "excluded")
+    path = tmp_path / "dataset.toml"
+    path.write_text(
+        """
 [dataset]
 name = "org/evals"
 version = "1"
@@ -53,19 +62,23 @@ name = "org/first"
 digest = "upstream-digest"
 [metadata.harbor.lint]
 rules = ["../scripts/lint/rules"]
-''',
-            encoding="utf-8",
-        )
-        manifest = await self.loader.read_dataset(DatasetRef(uri=path.as_uri()))
-        self.assertEqual([task.id for task in manifest.tasks], ["second", "first"])
-        self.assertEqual(manifest.name, "org/evals")
-        self.assertEqual(manifest.version, "1")
-        self.assertEqual(manifest.default_eval_suite, "DefaultEvals")
+""",
+        encoding="utf-8",
+    )
 
-    async def test_normalizes_sandbox_and_eval_settings(self):
-        folder = self.task("sandbox")
-        (folder / "task.toml").write_text(
-            '''
+    manifest = await FolderDatasetLoader().read_dataset(DatasetRef(uri=path.as_uri()))
+
+    assert [task.id for task in manifest.tasks] == ["second", "first"]
+    assert manifest.name == "org/evals"
+    assert manifest.version == "1"
+    assert manifest.default_eval_suite == "DefaultEvals"
+
+
+async def test_sandbox_eval_and_timeout_settings_are_normalized(tmp_path):
+    _task(
+        tmp_path,
+        "sandbox",
+        settings="""
 [task]
 description = "Descriptive source metadata."
 [eval]
@@ -84,58 +97,79 @@ timeout_sec = 60.5
 [verifier]
 timeout_sec = 30
 environment_mode = "shared"
-''',
-            encoding="utf-8",
-        )
-        manifest = await self.loader.read_dataset(self.ref)
-        [task_ref] = manifest.tasks
-        task = await self.loader.load_task(task_ref)
-        self.assertEqual(task.eval_suite, "SandboxEvals")
-        self.assertEqual(task.eval_params, {"expected": "paris"})
-        self.assertEqual(task.agent_timeout, timedelta(seconds=60.5))
-        self.assertEqual(task.verifier_timeout, timedelta(seconds=30))
-        sandbox = task.sandbox
-        assert sandbox is not None
-        self.assertEqual((sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb), (2, 4096, 10240))
-        self.assertEqual(sandbox.gpus, 2)
-        self.assertEqual(sandbox.docker_image, "python:3.13-slim")
-        self.assertEqual(sandbox.build_timeout_sec, 1200)
-        self.assertEqual(sandbox.options, {"network": {"mode": "none"}})
-        self.assertIsNone(sandbox.sandbox_files_uri)
+""",
+    )
 
-    async def test_invalid_sandbox_settings_fail_when_loading_the_task(self):
-        folder = self.task("gpu")
-        (folder / "task.toml").write_text("[environment]\ngpus = -1\n", encoding="utf-8")
-        manifest = await self.loader.read_dataset(self.ref)
-        [task_ref] = manifest.tasks
-        with self.assertRaisesRegex(ValueError, "gpus"):
-            await self.loader.load_task(task_ref)
+    task = await _load_only_task(tmp_path)
 
-    async def test_verifier_environment_mode_does_not_change_the_normalized_task(self):
-        folder = self.task("sandbox")
-        settings = folder / "task.toml"
-        verifier_settings = "[verifier]\ntimeout_sec = 30\n"
-        settings.write_text(verifier_settings, encoding="utf-8")
-        manifest = await self.loader.read_dataset(self.ref)
-        [task_ref] = manifest.tasks
-        task = await self.loader.load_task(task_ref)
+    assert task.eval_suite == "SandboxEvals"
+    assert task.eval_params == {"expected": "paris"}
+    assert task.agent_timeout == timedelta(seconds=60.5)
+    assert task.verifier_timeout == timedelta(seconds=30)
+    sandbox = task.sandbox
+    assert sandbox is not None
+    assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
+    assert sandbox.gpus == 2
+    assert sandbox.docker_image == "python:3.13-slim"
+    assert sandbox.build_timeout_sec == 1200
+    assert sandbox.options == {"network": {"mode": "none"}}
+    assert sandbox.sandbox_files_uri is None
 
-        settings.write_text(verifier_settings + 'environment_mode = "separate"\n', encoding="utf-8")
 
-        separate_verifier_task = await self.loader.load_task(task_ref)
-        self.assertEqual(separate_verifier_task, task)
+async def test_invalid_sandbox_settings_fail_when_loading_the_task(tmp_path):
+    _task(tmp_path, "gpu", settings="[environment]\ngpus = -1\n")
+    loader = FolderDatasetLoader()
+    manifest = await loader.read_dataset(DatasetRef(uri=tmp_path.as_uri()))
+    [task_ref] = manifest.tasks
 
-    async def test_rejects_escaping_manifest_and_symlinked_instruction(self):
-        folder = self.task("task")
-        manifest = self.root / "dataset.toml"
-        manifest.write_text('[[tasks]]\nname = "task"\npath = "../outside"\n', encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "path inside the dataset"):
-            await self.loader.read_dataset(self.ref)
-        manifest.unlink()
-        instruction = folder / "instruction.md"
-        instruction.unlink()
-        instruction.symlink_to(self.task("source") / "instruction.md")
-        dataset = await self.loader.read_dataset(self.ref)
-        task_ref = next(task for task in dataset.tasks if task.id == "task")
-        with self.assertRaisesRegex(ValueError, "regular file without symlinks"):
-            await self.loader.load_task(task_ref)
+    with pytest.raises(ValueError, match="gpus"):
+        await loader.load_task(task_ref)
+
+
+async def test_verifier_environment_mode_does_not_change_the_task(tmp_path):
+    verifier = "[verifier]\ntimeout_sec = 30\n"
+    _task(tmp_path, "sandbox", settings=verifier)
+    task = await _load_only_task(tmp_path)
+
+    _task(tmp_path, "sandbox", settings=verifier + 'environment_mode = "separate"\n')
+
+    assert await _load_only_task(tmp_path) == task
+
+
+async def test_a_manifest_path_outside_the_dataset_is_rejected(tmp_path):
+    (tmp_path / "dataset.toml").write_text(
+        '[[tasks]]\nname = "task"\npath = "../outside"\n', encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="path inside the dataset"):
+        await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
+
+
+async def test_linked_task_files_and_folders_load_like_any_other(tmp_path):
+    shared = _task(tmp_path, "shared/source", settings="[agent]\ntimeout_sec = 30\n")
+    (shared / "environment").mkdir()
+    dataset = tmp_path / "dataset"
+    linked_files = dataset / "linked-files"
+    linked_files.mkdir(parents=True)
+    for name in ("instruction.md", "task.toml", "environment"):
+        (linked_files / name).symlink_to(shared / name)
+    (dataset / "linked-folder").symlink_to(shared, target_is_directory=True)
+    loader = FolderDatasetLoader()
+
+    manifest = await loader.read_dataset(DatasetRef(uri=dataset.as_uri()))
+    tasks = [await loader.load_task(ref) for ref in manifest.tasks]
+
+    assert [task.id for task in tasks] == ["linked-files", "linked-folder"]
+    for task in tasks:
+        assert task.instruction == "Give me food options.\n"
+        assert task.agent_timeout == timedelta(seconds=30)
+        assert task.sandbox is not None
+        assert task.sandbox.sandbox_files_uri == (dataset / task.id / "environment").as_uri()
+
+
+async def test_task_settings_must_be_a_regular_file(tmp_path):
+    folder = _task(tmp_path, "food")
+    (folder / "task.toml").mkdir()
+
+    with pytest.raises(ValueError, match="task.toml must be a regular file"):
+        await _load_only_task(tmp_path)

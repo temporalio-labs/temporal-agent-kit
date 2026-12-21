@@ -170,7 +170,8 @@ types and the number of tasks, variants and repetitions) from its memo, and its 
 `reason` and `requested_at`, when it was stopped.
 `GET /api/experiments/{workflow_id}` returns one with its `input`, and its
 `AgentExperimentResult` once it completes, including each trial's outcome, token usage and cost,
-or its error's type and message when it fails.
+or its error's type and message when it fails. `input` is `null` for an experiment that loads its
+tasks from a dataset.
 
 `GET /api/experiments/{workflow_id}/events` streams the experiment's progress as server-sent
 events, the `ExperimentEvent`s it publishes (see

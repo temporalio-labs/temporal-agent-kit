@@ -547,6 +547,8 @@ Verification uses the agent's sandbox. The built-in loaders treat
 | `FolderDatasetLoader()` | An absolute `file:///...` URI pointing to a task folder, dataset directory, or `dataset.toml`. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
 | `GitHubDatasetLoader()` | `github://owner/repo@<full-commit-sha>/path` with a public repository, a 40-character commit SHA, and an optional path to a task folder, dataset directory, or `dataset.toml`. |
 
+Trusted local datasets can use symlinks to share task folders, files, and sandbox build directories.
+
 #### Register and use a loader
 
 Install `temporal-agent-kit[experiments]` on the experiment worker to include cost
@@ -602,10 +604,12 @@ manifest or discover the tasks, the experiment fails with
 `DatasetPreparationFailed` before creating trials. The agent validates the
 resulting payload against its handler's Pydantic model.
 
-For GitHub datasets, the loader reads `dataset.toml` and lists the dataset
-directory first. With no explicit task list, it checks immediate child folders
-for task definitions. It lists each task's own directory and fetches its
-instruction and settings when that task starts.
+For GitHub datasets, the loader reads `dataset.toml` first and tries to get the
+directory metadata in one recursive listing. If GitHub truncates that listing,
+the loader reads the immediate entries in the directories it needs. Each worker
+process can reuse its own listings for the pinned revision. Task instructions and
+settings are fetched from GitHub's raw file host when the task starts.
+GitHub allows [60 unauthenticated API requests per hour per IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
 The sandbox's `sandbox_files_uri` points to the task's `environment/` directory
 at that same commit.
 `load_timeout_seconds` applies separately to manifest loading, each task load,

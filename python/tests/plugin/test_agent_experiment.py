@@ -194,8 +194,8 @@ class ExperimentTestAgent:
 
     @agent.accepts
     async def reply_to_prompt(self, request: Prompt) -> Reply:
-        """Reply to a text-only prompt."""
-        return await self.reply(Request(text=request.text))
+        """Reply to a text-only prompt, a minute late when it is "stall"."""
+        return await self.reply(Request(text=request.text, wait=request.text == "stall"))
 
     @agent.accepts
     async def reply_to_nested_prompt(self, request: NestedPrompt) -> Reply:
@@ -1660,7 +1660,7 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
     )
     missing_instruction = outcomes["missing-instruction"]
     assert isinstance(missing_instruction, TrialTaskLoadFailed)
-    assert "instruction.md must be a regular file" in missing_instruction.error
+    assert "instruction.md is missing" in missing_instruction.error
     load_failures = {"invalid": invalid, "missing-instruction": missing_instruction}
     for task_id in ("combined-timeout", "shutdown-grace-timeout"):
         overflow = outcomes[task_id]
@@ -1687,6 +1687,64 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
     assert {
         event.trial.task_id for event in trial_events if event.type == "trial_agent_started"
     }.isdisjoint(load_failures)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_env, tmp_path):
+    (tmp_path / "dataset.toml").write_text(
+        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
+    )
+    for task_id, instruction, settings in (
+        ("agent", "stall", "[agent]\ntimeout_sec = 2.5\n"),
+        (
+            "agent-and-build",
+            "stall",
+            "[agent]\ntimeout_sec = 2\n[environment]\nbuild_timeout_sec = 3\n",
+        ),
+        (
+            "suite",
+            "alpha",
+            '[eval]\nsuite = "SlowExperimentEvals"\n[verifier]\ntimeout_sec = 4\n',
+        ),
+    ):
+        folder = tmp_path / task_id
+        folder.mkdir()
+        (folder / "instruction.md").write_text(instruction, encoding="utf-8")
+        (folder / "task.toml").write_text(settings, encoding="utf-8")
+    queue = "dataset-timeouts"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
+        .build()
+    )
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment, ExperimentTestEvals, SlowExperimentEvals],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+    ):
+        async with asyncio.timeout(20):
+            result = await experiment_env.execute_workflow(
+                AgentExperiment.run, request, id=queue, task_queue=queue
+            )
+
+    outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
+    assert isinstance(outcomes["agent"], TrialAgentFailed)
+    assert outcomes["agent"].error == (
+        "Agent exceeded its 7.5s execution timeout (2.5s to run and 5s shutdown grace)"
+    )
+    assert isinstance(outcomes["agent-and-build"], TrialAgentFailed)
+    assert outcomes["agent-and-build"].error == (
+        "Agent exceeded its 10s execution timeout (3s to build its sandbox, 2s to run and 5s shutdown grace)"
+    )
+    assert isinstance(outcomes["suite"], TrialEvalFailed)
+    assert outcomes["suite"].error == "Eval suite exceeded its 4s timeout"
 
 
 @pytest.mark.asyncio(loop_scope="module")

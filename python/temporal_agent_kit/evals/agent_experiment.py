@@ -14,7 +14,14 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, m
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowTopicHandle
-from temporalio.exceptions import ActivityError, ApplicationError, FailureError, is_cancelled_exception
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    ChildWorkflowError,
+    FailureError,
+    is_cancelled_exception,
+)
+from temporalio.exceptions import TimeoutError as TemporalTimeoutError
 
 from temporal_agent_kit.agent_protocol import AGENT_KIT_MEMO_PREFIX, AgentConfig, AgentMessage
 from temporal_agent_kit.evals.agent_experiment_events import (
@@ -625,7 +632,20 @@ class AgentExperiment:
             if trial.stopped and agent is not None and is_cancelled_exception(exc):
                 trial.outcome = TrialStopped(agent=agent, eval=evaluation)
             else:
-                error = _failure_message(trial_budget, exc, deadline_expired=deadline.expired())
+                if deadline.expired() or isinstance(exc, TimeoutError):
+                    error = f"Trial exceeded its {_seconds(trial_budget)} timeout"
+                elif not _ran_out_of_time(exc):
+                    error = _failure_message(exc)
+                elif completed_agent is not None:
+                    error = f"Eval suite exceeded its {_seconds(eval_timeout)} timeout"
+                else:
+                    budget = f"{_seconds(agent_budget - setup_timeout)} to run"
+                    if setup_timeout:
+                        budget = f"{_seconds(setup_timeout)} to build its sandbox, {budget}"
+                    error = (
+                        f"Agent exceeded its {_seconds(agent_execution_timeout)} execution timeout "
+                        f"({budget} and {_CLOSE_GRACE_SECONDS}s shutdown grace)"
+                    )
                 if scored is not None:
                     scored_agent, scored_eval, result = scored
                     trial.outcome = TrialScored(
@@ -654,14 +674,17 @@ class AgentExperiment:
         self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
 
 
-def _failure_message(
-    trial_budget: timedelta,
-    exc: FailureError | TimeoutError,
-    *,
-    deadline_expired: bool,
-) -> str:
-    if deadline_expired or isinstance(exc, TimeoutError):
-        return f"Trial exceeded its {trial_budget.total_seconds():g}s timeout"
+def _seconds(duration: timedelta) -> str:
+    return f"{duration.total_seconds():.15g}s"
+
+
+def _ran_out_of_time(exc: FailureError) -> bool:
+    """Whether a child ran past its own execution timeout, rather than failing on a timeout of
+    something it called."""
+    return isinstance(exc, ChildWorkflowError) and isinstance(exc.cause, TemporalTimeoutError)
+
+
+def _failure_message(exc: FailureError) -> str:
     cause = exc.cause
     if isinstance(cause, ActivityError):
         cause = cause.cause or cause

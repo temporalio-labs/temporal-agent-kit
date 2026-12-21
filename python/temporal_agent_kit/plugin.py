@@ -194,6 +194,10 @@ class AgentKitPlugin(SimplePlugin):
       Activity bodies of Activity-backed evaluators declared in ``evaluators``.
     * **Experiment workflow** — ``AgentExperiment``, on every worker that registers an
       ``@agent.eval_suite_defn`` suite, unless the worker registers it already.
+    * **Experiment activities** — the Activity that validates a dataset task's eval suite, on
+      every worker that registers a suite or ``AgentExperiment``, and the ones that read a
+      dataset and load its tasks through ``dataset_loader``, on every worker that runs
+      ``AgentExperiment``.
 
     Args:
         tools: The agent's tools. The activity-backed ones get their durable bodies
@@ -205,6 +209,11 @@ class AgentKitPlugin(SimplePlugin):
         evaluators: The evaluators used by the worker's eval suites. Pass each suite's full
             evaluator list. Inline evaluators run in the Workflow. Activity evaluators must
             have names unique across the worker's Activities.
+        dataset_loader: Reads the datasets of the experiments this worker runs, such as
+            :class:`~temporal_agent_kit.evals.FolderDatasetLoader` or
+            :class:`~temporal_agent_kit.evals.GitHubDatasetLoader`. It defines which dataset
+            URIs an experiment can use. ``None`` leaves the worker able to run only experiments
+            with inline tasks.
         large_payload_offload: Where the data converter offloads oversized payloads —
             large tool results routinely exceed Temporal's ~2 MB
             limit. Defaults to :func:`~temporal_agent_kit.utils.large_payload.local_payload_storage`,
