@@ -72,6 +72,7 @@ from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
 
 if TYPE_CHECKING:
     from temporal_agent_kit.code_mode.activity_fs import AnyFileSystem
+    from temporal_agent_kit.evals.datasets import DatasetLoader
     from temporal_agent_kit.evals.evaluators import Evaluator
 
 
@@ -220,11 +221,13 @@ class AgentKitPlugin(SimplePlugin):
         tools: Sequence[Callable[..., Any]] = (),
         filesystems: Sequence[type[AnyFileSystem]] = (),
         evaluators: Sequence[Evaluator[Any]] = (),
+        dataset_loader: DatasetLoader | None = None,
         # Defaulting to the shared local storage rather than to ``None`` keeps ``None`` free
         # to mean the one other thing a caller might want: no offloading at all.
         large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,
     ) -> None:
         # Validate registrations at plugin construction so errors point to the caller.
+        self._dataset_loader = dataset_loader
         self._has_evaluators = bool(evaluators)
         self._eval_activities = _evaluator_activities(evaluators)
         self._worker_activities: list[Callable[..., Any]] = [
@@ -261,7 +264,8 @@ class AgentKitPlugin(SimplePlugin):
             config.get("activities"), [SubagentActivities(client).run_subagent_turn]
         )
         workflows = list(config.get("workflows") or [])
-        runs_suites = any(isinstance(cls, type) and is_eval_suite(cls) for cls in workflows)
+        suites = [cls for cls in workflows if isinstance(cls, type) and is_eval_suite(cls)]
+        runs_suites = bool(suites)
         names = {_workflow_name(cls) for cls in workflows}
         if runs_suites and _workflow_name(AgentExperiment) not in names:
             workflows.append(AgentExperiment)
@@ -282,6 +286,13 @@ class AgentKitPlugin(SimplePlugin):
                     raise ValueError(f"duplicate Activity name {name!r} in AgentKitPlugin")
                 registered[name] = fn
                 activities.append(fn)
+        if self._dataset_loader is not None and AgentExperiment in workflows:
+            # Only dataset workers need the optional JSON Schema dependency.
+            from temporal_agent_kit.evals.dataset_activities import DatasetActivities
+
+            activities = _merge_activities(
+                activities, [DatasetActivities(self._dataset_loader, suites).prepare]
+            )
         config["activities"] = activities
         return config
 

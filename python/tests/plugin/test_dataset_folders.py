@@ -119,3 +119,21 @@ environment_mode = "separate"
         instruction.symlink_to(self.task("source") / "instruction.md")
         with self.assertRaisesRegex(ValueError, "regular file without symlinks"):
             await self.loader.load_task(self.ref, "task")
+
+    async def test_stage_verifies_prepared_build_context(self):
+        folder = self.task("workspace")
+        environment = folder / "environment"
+        environment.mkdir()
+        dockerfile = environment / "Dockerfile"
+        dockerfile.write_text("FROM alpine\n", encoding="utf-8")
+        task = await self.loader.load_task(self.ref, "workspace")
+        assert task.workspace is not None
+        context = task.workspace.build_context
+        assert context is not None
+        async with self.loader.stage_build_context(context) as staged:
+            self.assertEqual((staged / "Dockerfile").read_bytes(), dockerfile.read_bytes())
+        self.assertFalse(staged.exists())
+        dockerfile.write_text("FROM busybox\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "changed after preparation"):
+            async with self.loader.stage_build_context(context):
+                self.fail("Changed build context was staged")

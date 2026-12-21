@@ -176,3 +176,19 @@ py_library(
         ":datasets",
     ],
 )
+
+py_library(
+    name = "dataset_activities",
+    srcs = ["dataset_activities.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":agent_experiment",
+        ":datasets",
+        ":eval_workflow",
+        ":suite_params",
+        "@pypi//jsonschema",
+        "@pypi//referencing",
+        "@pypi//temporalio",
+    ],
+)

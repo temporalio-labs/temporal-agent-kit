@@ -2,7 +2,10 @@
 
 import asyncio
 import re
+import shutil
 import tarfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -11,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 
 from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.evals.datasets import BuildContextRef, DatasetManifest, DatasetRef, DatasetTask
 
 _OWNER = re.compile(r"[A-Za-z0-9-]+")
 _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
@@ -40,6 +43,14 @@ class GitHubDatasetLoader:
         return task.model_copy(
             update={"workspace": task.workspace.model_copy(update={"build_context": context})}
         )
+
+    @asynccontextmanager
+    async def stage_build_context(self, context: BuildContextRef) -> AsyncIterator[Path]:
+        local, _ = await asyncio.to_thread(self._local_ref, context.dataset)
+        async with self._folders.stage_build_context(
+            context.model_copy(update={"dataset": local})
+        ) as path:
+            yield path
 
     def _local_ref(self, ref: DatasetRef) -> tuple[DatasetRef, str]:
         uri = urlsplit(ref.uri)
@@ -93,6 +104,15 @@ def _extract(archive: tarfile.TarFile, target: Path) -> None:
         size += entry.size
         if size > _MAX_ARCHIVE_BYTES:
             raise ValueError("GitHub repository archive exceeds the extraction limit")
-        archive.extract(entry.replace(name="/".join(parts[1:]) or "."), target, filter="data")
+        destination = target.joinpath(*parts[1:])
+        if entry.isdir():
+            destination.mkdir(parents=True, exist_ok=True)
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source = archive.extractfile(entry)
+        assert source is not None
+        with source, destination.open("xb") as output:
+            shutil.copyfileobj(source, output)
+        destination.chmod(entry.mode & 0o777)
     if wrapper is None:
         raise ValueError("GitHub repository archive is empty")

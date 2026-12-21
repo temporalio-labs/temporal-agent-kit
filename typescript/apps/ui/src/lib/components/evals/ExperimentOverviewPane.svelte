@@ -175,16 +175,18 @@
     </ExperimentSection>
 
     {#if source.kind === "inline"}
-    <ExperimentSection index={firstSection + 2} label="Tasks" title={`The ${count(source.tasks.length, "message")} each trial sends the agent`} flush>
-      {#each source.tasks as task, i (task.id)}
-        <div class="item">
-          <h4><span class="mono">{task.id}</span> <span class="muted">sent to <span class="mono">{task.handler}</span></span></h4>
-          <JsonReply id={`task-${i}`} json={task.payload} />
-        </div>
-      {/each}
-    </ExperimentSection>
+      <ExperimentSection index={firstSection + 2} label="Tasks" title={`The ${count(source.tasks.length, "message")} each trial sends the agent`} flush>
+        {#each source.tasks as task, i (task.id)}
+          <div class="item">
+            <h4><span class="mono">{task.id}</span> <span class="muted">sent to <span class="mono">{task.handler}</span></span></h4>
+            <JsonReply id={`task-${i}`} json={task.payload} />
+          </div>
+        {/each}
+      </ExperimentSection>
     {:else}
-      <ExperimentSection index={firstSection + 2} label="Dataset" title={source.ref.uri} />
+      <ExperimentSection index={firstSection + 2} label="Dataset" title={source.ref.uri}>
+        <p class="note">Instructions are sent to <span class="mono">{source.handler}</span>.</p>
+      </ExperimentSection>
     {/if}
   {/snippet}
 </ExperimentFrame>

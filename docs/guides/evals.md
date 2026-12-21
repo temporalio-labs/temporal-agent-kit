@@ -472,8 +472,51 @@ loader output. Descriptive metadata, upstream task digests, and artifact
 collection declarations are outside this loader's execution settings.
 Unsupported settings, such as GPU allocation or Compose, fail with the task ID.
 
-This section describes the worker-side format. The experiment builder and
-Workflow still accept inline tasks.
+### Run an experiment from a dataset
+
+Configure the experiment worker with `AgentKitPlugin(dataset_loader=FolderDatasetLoader())`
+and register the eval suites on that worker. Install the `experiments` extra.
+For a public GitHub repository, configure `GitHubDatasetLoader()` and use a
+`github://owner/repo@<full-commit-sha>/path` reference. The GitHub loader caches
+the repository revision on the worker.
+
+```python
+from temporal_agent_kit.evals import AgentVariant, DatasetRef, ExperimentBuilder
+
+request = (
+    ExperimentBuilder.from_dataset(
+        DatasetRef(uri="file:///srv/evals/support"),
+        agent=SupportAgent,
+        handler=SupportAgent.ask,
+        agent_task_queue="support",
+    )
+    .variant(AgentVariant(id="baseline"))
+    .build()
+)
+```
+
+The handler must declare a single string input. The worker uses that field
+for the contents of `instruction.md`. It selects the task's explicit
+`[eval].suite`, a registered `@agent.eval_suite_defn(task="org/task-name")`
+matching the task name, or the manifest's default suite, in that order.
+The worker validates inputs and suite parameters before starting any trial.
+
+The experiment prepares each dataset in one Activity. The Activity result in
+Workflow history records the manifest, resolved source revision, and digest
+of the effective inputs. Supply `DatasetRef.digest` to pin that digest.
+`load_timeout_seconds` bounds preparation separately from the per-trial budget.
+Inline experiments still use `ExperimentBuilder.task(...)`. Direct Workflow
+callers use the tagged `task_source` object, with `kind="inline"` and `tasks`,
+or `kind="dataset"` and the dataset mapping.
+
+For a workspace task, set `workspace_startup_field` to the agent's startup
+property typed as `DatasetAgentInput`. It carries the trial's sandbox name,
+workspace requirements, and agent turn budget. Provision the workspace in the
+agent's normal setup, and use the configured loader's `stage_build_context`
+to verify the build files before provisioning. The verifier budget caps the
+eval child Workflow. The evaluator can use `evaluation.trial_uuid` to find
+the agent's workspace. Workspace teardown remains the integration's
+responsibility.
 
 ### Experiment results
 

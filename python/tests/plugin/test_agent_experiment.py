@@ -63,6 +63,8 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit import plugin as plugin_module
     from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, ExperimentTask
+    from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
+    from temporal_agent_kit.evals.datasets import DatasetRef, PREPARE_DATASET_ACTIVITY
     from temporal_agent_kit.evals.eval_workflow import _resolve_suite_checks, _suite_spec
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
@@ -1441,3 +1443,59 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
         with pytest.raises(WorkflowFailureError):
             await handle.result()
     assert (await handle.describe()).status == WorkflowExecutionStatus.CANCELED
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_dataset_preparation_is_recorded_once_before_shared_trials(experiment_env, tmp_path):
+    (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
+    (tmp_path / "task.toml").write_text('[eval]\nsuite = "ExperimentTestEvals"\n', encoding="utf-8")
+    queue = "dataset-experiment"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply,
+            agent_task_queue="experiment-agents",
+            repetitions=2,
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment, ExperimentTestEvals],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+    ):
+        handle = await experiment_env.start_workflow(
+            AgentExperiment.run, request, id="prepared-dataset", task_queue=queue
+        )
+        async with asyncio.timeout(20):
+            result = await handle.result()
+    assert len(result.trials) == 2
+    assert all(isinstance(trial.outcome, TrialScored) for trial in result.trials)
+    history = (await handle.fetch_history()).events
+    [preparation] = [
+        event.event_id
+        for event in history
+        if event.HasField("activity_task_scheduled_event_attributes")
+        and event.activity_task_scheduled_event_attributes.activity_type.name == PREPARE_DATASET_ACTIVITY
+    ]
+    [completed] = [
+        event
+        for event in history
+        if event.HasField("activity_task_completed_event_attributes")
+        and event.activity_task_completed_event_attributes.scheduled_event_id == preparation
+    ]
+    [prepared] = await experiment_env.data_converter.decode(
+        completed.activity_task_completed_event_attributes.result.payloads
+    )
+    assert prepared["manifest"]["task_ids"] == [tmp_path.name]
+    assert prepared["digest"].startswith("sha256:")
+    assert prepared["tasks"][0]["payload"] == {"text": "alpha"}
+    assert completed.event_id < min(
+        event.event_id
+        for event in history
+        if event.HasField("start_child_workflow_execution_initiated_event_attributes")
+    )

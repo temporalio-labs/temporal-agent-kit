@@ -2,10 +2,14 @@
 
 import asyncio
 import hashlib
+import shutil
 import stat
 import tomllib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -91,6 +95,18 @@ class FolderDatasetLoader:
     async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
         return await asyncio.to_thread(self._load_task, ref, task_id)
 
+    @asynccontextmanager
+    async def stage_build_context(self, context: BuildContextRef) -> AsyncIterator[Path]:
+        with TemporaryDirectory(prefix="agent-kit-build-") as temporary:
+            target = Path(temporary)
+            copy = asyncio.create_task(asyncio.to_thread(_stage, context, target))
+            try:
+                await asyncio.shield(copy)
+                yield target
+            finally:
+                if not copy.done():
+                    await asyncio.gather(copy, return_exceptions=True)
+
     def _read_dataset(self, ref: DatasetRef) -> DatasetManifest:
         root, settings, folders = _read_layout(ref)
         return DatasetManifest(
@@ -123,6 +139,7 @@ class FolderDatasetLoader:
             return DatasetTask(
                 id=task_id,
                 instruction=instruction,
+                name=_DatasetMetadata.model_validate(raw.get("task", {})).name,
                 eval_suite=settings.eval.suite,
                 eval_params=settings.eval.params,
                 workspace=_workspace(ref, task_id, folder, settings.environment),
@@ -217,20 +234,9 @@ def _workspace(
         compose_names = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
         if any((directory / name).exists() for name in compose_names):
             raise ValueError("Compose workspaces are unsupported")
-        _file(directory, directory / "Dockerfile")
-        files = []
-        for path in sorted(directory.rglob("*")):
-            if not path.is_symlink() and path.is_dir():
-                continue
-            with _file(directory, path).open("rb") as source:
-                files.append(
-                    BuildFile(
-                        path=path.relative_to(directory).as_posix(),
-                        sha256=hashlib.file_digest(source, "sha256").hexdigest(),
-                        mode=stat.S_IMODE(path.stat().st_mode),
-                    )
-                )
-        build_context = BuildContextRef(dataset=ref, task_id=task_id, files=tuple(files))
+        build_context = BuildContextRef(
+            dataset=ref, task_id=task_id, files=_build_files(directory)
+        )
     if build_context is None and not settings.model_fields_set:
         return None
     return WorkspaceRequirements(
@@ -241,3 +247,34 @@ def _workspace(
         storage_mb=settings.storage_mb,
         build_timeout=_duration(settings.build_timeout_sec),
     )
+
+
+
+def _build_files(directory: Path) -> tuple[BuildFile, ...]:
+    _file(directory, directory / "Dockerfile")
+    files = []
+    for path in sorted(directory.rglob("*")):
+        if not path.is_symlink() and path.is_dir():
+            continue
+        with _file(directory, path).open("rb") as source:
+            files.append(
+                BuildFile(
+                    path=path.relative_to(directory).as_posix(),
+                    sha256=hashlib.file_digest(source, "sha256").hexdigest(),
+                    mode=stat.S_IMODE(path.stat().st_mode),
+                )
+            )
+    return tuple(files)
+
+
+def _stage(context: BuildContextRef, target: Path) -> None:
+    _, _, folders = _read_layout(context.dataset)
+    folder = folders.get(context.task_id)
+    if folder is None:
+        raise ValueError(f"Build context task {context.task_id!r} is no longer in the dataset")
+    source = folder / "environment"
+    if source.is_symlink() or _build_files(source) != context.files:
+        raise ValueError(f"Build context for task {context.task_id!r} changed after preparation")
+    shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
+    if _build_files(target) != context.files:
+        raise ValueError(f"Build context for task {context.task_id!r} changed while staging")

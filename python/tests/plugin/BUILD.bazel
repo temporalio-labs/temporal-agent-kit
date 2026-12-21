@@ -69,6 +69,8 @@ agent_kit_pytest_test(
     srcs = ["test_agent_experiment.py"],
     imports = ["../.."],
     deps = [
+        "//python/temporal_agent_kit/evals:dataset_folders",
+        "//python/temporal_agent_kit/evals:datasets",
         "//python/temporal_agent_kit:__init__",
         "//python/temporal_agent_kit:agent",
         "//python/temporal_agent_kit:plugin",
@@ -92,6 +94,16 @@ agent_kit_pytest_test(
     imports = ["../.."],
     deps = [
         "//python/temporal_agent_kit/evals:dataset_folders",
+        "//python/temporal_agent_kit/evals:datasets",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_dataset_github",
+    srcs = ["test_dataset_github.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/evals:dataset_github",
         "//python/temporal_agent_kit/evals:datasets",
     ],
 )
