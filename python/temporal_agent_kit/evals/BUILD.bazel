@@ -139,3 +139,22 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = ["@pypi//pydantic"],
 )
+
+py_library(
+    name = "datasets",
+    srcs = ["datasets.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = ["@pypi//pydantic"],
+)
+
+py_library(
+    name = "dataset_folders",
+    srcs = ["dataset_folders.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":datasets",
+        "@pypi//pydantic",
+    ],
+)

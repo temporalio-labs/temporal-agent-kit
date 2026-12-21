@@ -432,6 +432,49 @@ Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can f
 
 `TRIAL_UUID` is the string `"{{AGENT_KIT_TRIAL_UUID}}"`, so it can be typed into JSON as well. Only a whole string value is replaced, at any depth in objects and arrays: `"sandbox-{{AGENT_KIT_TRIAL_UUID}}"` stays as it is. A field that takes it must accept a string, not a `UUID`. The experiment's recorded input keeps the placeholder; each trial's agent and suite inputs hold its UUID, and the suite's `result.params` show it. A suite run outside an experiment generates its own trial ID, or takes one as `EvalSuiteInput.trial_uuid`, and uses it the same way.
 
+### Define task folders for a dataset
+
+Use one directory per task and put the prompt in `instruction.md`. Add
+`task.toml` when the task needs settings. A worker-side `FolderDatasetLoader`
+takes a `DatasetRef` with an absolute `file:///...` URI. Give it a single task
+directory, a directory containing task folders, or a `dataset.toml` file.
+
+Without a manifest, the loader discovers immediate child task folders in
+directory-name order. A manifest can select and order the tasks explicitly.
+
+```toml
+[dataset]
+name = "support-regressions"
+version = "1"
+
+[eval]
+default_suite = "SupportEvals"
+
+[[tasks]]
+name = "food-options"
+
+[[tasks]]
+name = "org/travel"
+path = "travel-options"
+```
+
+Task IDs use the last segment of each manifest entry's name. A task's directory
+defaults to that ID. Set `path` to use another location within the dataset.
+A task can override the default suite and supply its check parameters with
+`[eval]` fields `suite` and `params` in its own `task.toml`.
+
+The loader also reads `[environment]` fields `docker_image`, `cpus`, `memory_mb`,
+`storage_mb`, `build_timeout_sec`, and `gpus = 0`. When an `environment/`
+directory is present, it requires a `Dockerfile` and records each build file's
+hash and permissions. It reads `timeout_sec` from `[agent]` and `[verifier]` and
+records the verifier's `environment_mode`. Seconds become durations in the
+loader output. Descriptive metadata, upstream task digests, and artifact
+collection declarations are outside this loader's execution settings.
+Unsupported settings, such as GPU allocation or Compose, fail with the task ID.
+
+This section describes the worker-side format. The experiment builder and
+Workflow still accept inline tasks.
+
 ### Experiment results
 
 The workflow returns `AgentExperimentResult` with four fields.

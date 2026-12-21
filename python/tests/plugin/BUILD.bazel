@@ -85,3 +85,13 @@ agent_kit_pytest_test(
         "@pypi//temporalio",
     ],
 )
+
+agent_kit_pytest_test(
+    name = "test_dataset_folders",
+    srcs = ["test_dataset_folders.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/evals:dataset_folders",
+        "//python/temporal_agent_kit/evals:datasets",
+    ],
+)
