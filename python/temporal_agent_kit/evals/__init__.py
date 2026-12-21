@@ -11,7 +11,6 @@ from temporal_agent_kit.evals.agent_experiment import (
     ExperimentSummary,
     StopExperimentAck,
     StopExperimentRequest,
-    TrialAgentInput,
 )
 from temporal_agent_kit.evals.agent_experiment_events import (
     EXPERIMENT_EVENTS_TOPIC,
@@ -49,13 +48,12 @@ from temporal_agent_kit.evals.eval_workflow import (
     Equals,
     EvalSuiteResult,
 )
-from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
-from temporal_agent_kit.evals.dataset_github import GitHubDatasetLoader
 from temporal_agent_kit.evals.datasets import (
     DatasetLoader,
     DatasetRef,
-    WorkspaceRequirements,
 )
+from temporal_agent_kit.evals.datasets.github import GitHubDatasetLoader
+from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
 from temporal_agent_kit.evals.experiment_builder import DatasetExperimentBuilder, ExperimentBuilder
 from temporal_agent_kit.evals.evaluators import EvaluatorInput, EvaluatorResult
 from temporal_agent_kit.evals.suite_params import TRIAL_UUID, EvalSuiteParams, NoParams
@@ -93,7 +91,6 @@ __all__ = [
     "DatasetRef",
     "FolderDatasetLoader",
     "GitHubDatasetLoader",
-    "WorkspaceRequirements",
     "CustomCriterion",
     "EvalSuite",
     "EvalSuiteInput",
@@ -116,7 +113,6 @@ __all__ = [
     "ModelUsage",
     "StopExperimentAck",
     "StopExperimentRequest",
-    "TrialAgentInput",
     "TrialAgentEnded",
     "TrialAgentFailed",
     "TrialAgentStarted",

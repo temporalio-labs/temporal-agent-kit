@@ -13,8 +13,9 @@ from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 
-from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
-from temporal_agent_kit.evals.datasets import BuildContextRef, DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.evals.datasets._task_files import read_manifest, read_task, stage_build_files
+from temporal_agent_kit.sandbox import BuildContextRef
 
 _OWNER = re.compile(r"[A-Za-z0-9-]+")
 _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
@@ -27,32 +28,23 @@ class GitHubDatasetLoader:
     def __init__(self) -> None:
         self._cache = TemporaryDirectory(prefix="agent-kit-datasets-")
         self._lock = Lock()
-        self._folders = FolderDatasetLoader()
 
     async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
-        local, revision = await asyncio.to_thread(self._local_ref, ref)
-        manifest = await self._folders.read_dataset(local)
+        local, revision = await asyncio.to_thread(self._local_path, ref)
+        manifest = await asyncio.to_thread(read_manifest, local)
         return manifest.model_copy(update={"source_revision": revision})
 
     async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
-        local, _ = await asyncio.to_thread(self._local_ref, ref)
-        task = await self._folders.load_task(local, task_id)
-        if task.workspace is None or task.workspace.build_context is None:
-            return task
-        context = task.workspace.build_context.model_copy(update={"dataset": ref})
-        return task.model_copy(
-            update={"workspace": task.workspace.model_copy(update={"build_context": context})}
-        )
+        local, _ = await asyncio.to_thread(self._local_path, ref)
+        return await asyncio.to_thread(read_task, local, ref, task_id)
 
     @asynccontextmanager
     async def stage_build_context(self, context: BuildContextRef) -> AsyncIterator[Path]:
-        local, _ = await asyncio.to_thread(self._local_ref, context.dataset)
-        async with self._folders.stage_build_context(
-            context.model_copy(update={"dataset": local})
-        ) as path:
+        local, _ = await asyncio.to_thread(self._local_path, context.dataset)
+        async with stage_build_files(local, context) as path:
             yield path
 
-    def _local_ref(self, ref: DatasetRef) -> tuple[DatasetRef, str]:
+    def _local_path(self, ref: DatasetRef) -> tuple[Path, str]:
         uri = urlsplit(ref.uri)
         repository, _, dataset_path = unquote(uri.path.removeprefix("/")).partition("/")
         match = _REPOSITORY.fullmatch(repository)
@@ -85,7 +77,7 @@ class GitHubDatasetLoader:
                             raise ValueError(f"GitHub revision was not found: {owner}/{repo}@{revision}") from exc
                         raise
                     contents.rename(root)
-        return DatasetRef(uri=(root / dataset_path).as_uri(), digest=ref.digest), revision
+        return root / dataset_path, revision
 
 
 def _extract(archive: tarfile.TarFile, target: Path) -> None:

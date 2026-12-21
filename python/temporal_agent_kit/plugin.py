@@ -64,6 +64,7 @@ from temporalio.plugin import SimplePlugin
 from temporalio.worker import WorkerConfig
 
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
+from temporal_agent_kit.evals.dataset_activities import DatasetActivities
 from temporal_agent_kit.evals.eval_workflow import is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
@@ -287,9 +288,6 @@ class AgentKitPlugin(SimplePlugin):
                 registered[name] = fn
                 activities.append(fn)
         if self._dataset_loader is not None and AgentExperiment in workflows:
-            # Only dataset workers need the optional JSON Schema dependency.
-            from temporal_agent_kit.evals.dataset_activities import DatasetActivities
-
             activities = _merge_activities(
                 activities, [DatasetActivities(self._dataset_loader, suites).prepare]
             )

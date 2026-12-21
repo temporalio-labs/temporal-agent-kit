@@ -10,7 +10,7 @@ from pydantic import JsonValue, ValidationError
 from typing_extensions import TypeVar
 
 from temporal_agent_kit.agent_schema import agent_schema
-from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data
+from temporal_agent_kit.agent_workflow import agent_handlers
 from temporal_agent_kit.evals.agent_experiment import (
     AgentExperimentInput,
     AgentVariant,
@@ -51,7 +51,6 @@ class ExperimentBuilder(Generic[_D]):
         max_concurrency: int = 4,
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
-        workspace_startup_field: str | None = None,
     ) -> None:
         self._agent = agent
         self._agent_task_queue = agent_task_queue
@@ -62,7 +61,6 @@ class ExperimentBuilder(Generic[_D]):
         self._max_concurrency = max_concurrency
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
-        self._workspace_startup_field = workspace_startup_field
         self._variants: list[AgentVariant] = []
         self._tasks: list[_Task] = []
 
@@ -79,7 +77,6 @@ class ExperimentBuilder(Generic[_D]):
         load_timeout_seconds: int = 300,
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
-        workspace_startup_field: str | None = None,
     ) -> DatasetExperimentBuilder:
         """Build a dataset experiment using one accepted handler with one string field."""
         name = handler.__name__
@@ -92,28 +89,24 @@ class ExperimentBuilder(Generic[_D]):
         field, info = next(iter(model.model_fields.items()))
         if info.annotation is not str:
             raise ValueError(f"{model.__qualname__} must declare exactly one string field")
-        schema = model.model_json_schema(by_alias=model.model_config.get("validate_by_alias") is not False)
-        if len(schema.get("properties", {})) != 1:
+        properties = model.model_json_schema(
+            by_alias=model.model_config.get("validate_by_alias") is not False
+        ).get("properties", {})
+        if len(properties) != 1:
             raise ValueError(f"{model.__qualname__}.{field} must have a top-level JSON property")
-        if workspace_startup_field is not None:
-            declaration = agent_init_data(agent)
-            if declaration is None or workspace_startup_field not in declaration.model.model_json_schema().get("properties", {}):
-                raise ValueError(f"{workspace_startup_field!r} is not a declared startup data field")
         return DatasetExperimentBuilder(
             agent_schema(agent)["agent"],
             agent_task_queue,
             ExperimentDataset(
                 ref=ref,
                 handler=name,
-                instruction_field=next(iter(schema["properties"])),
-                payload_schema=schema,
+                instruction_field=next(iter(properties)),
                 load_timeout_seconds=load_timeout_seconds,
             ),
             repetitions=repetitions,
             max_concurrency=max_concurrency,
             trial_timeout_seconds=trial_timeout_seconds,
             stream_model_deltas=stream_model_deltas,
-            workspace_startup_field=workspace_startup_field,
         )
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
@@ -224,7 +217,6 @@ class ExperimentBuilder(Generic[_D]):
             eval_task_queues=eval_task_queues,
             tasks=tasks,
             variants=list(self._variants),
-            workspace_startup_field=self._workspace_startup_field,
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
             trial_timeout_seconds=self._trial_timeout_seconds,
@@ -245,7 +237,6 @@ class DatasetExperimentBuilder:
         max_concurrency: int,
         trial_timeout_seconds: int,
         stream_model_deltas: bool,
-        workspace_startup_field: str | None = None,
     ) -> None:
         self._agent = agent
         self._agent_task_queue = agent_task_queue
@@ -254,7 +245,6 @@ class DatasetExperimentBuilder:
         self._max_concurrency = max_concurrency
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
-        self._workspace_startup_field = workspace_startup_field
         self._variants: list[AgentVariant] = []
 
     def variant(self, variant: AgentVariant) -> Self:
@@ -267,7 +257,6 @@ class DatasetExperimentBuilder:
             agent_task_queue=self._agent_task_queue,
             dataset=self._dataset,
             variants=list(self._variants),
-            workspace_startup_field=self._workspace_startup_field,
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
             trial_timeout_seconds=self._trial_timeout_seconds,

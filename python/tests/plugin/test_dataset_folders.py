@@ -4,8 +4,8 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
 from temporal_agent_kit.evals.datasets import DatasetRef
+from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
 
 
 class TestFolderDatasetLoader(unittest.IsolatedAsyncioTestCase):
@@ -63,14 +63,14 @@ digest = "upstream-digest"
         with self.assertRaisesRegex(ValueError, "does not declare task 'excluded'"):
             await self.loader.load_task(self.ref, "excluded")
 
-    async def test_normalizes_workspace_and_eval_settings(self):
-        folder = self.task("workspace")
+    async def test_normalizes_sandbox_and_eval_settings(self):
+        folder = self.task("sandbox")
         (folder / "task.toml").write_text(
             '''
 [task]
 description = "Descriptive source metadata."
 [eval]
-suite = "WorkspaceEvals"
+suite = "SandboxEvals"
 params = { expected = "paris" }
 [environment]
 cpus = 2
@@ -88,15 +88,16 @@ environment_mode = "shared"
         )
         (folder / "environment").mkdir()
         (folder / "environment" / "Dockerfile").write_bytes(b"FROM alpine\n")
-        task = await self.loader.load_task(self.ref, "workspace")
-        self.assertEqual(task.eval_suite, "WorkspaceEvals")
+        task = await self.loader.load_task(self.ref, "sandbox")
+        self.assertEqual(task.eval_suite, "SandboxEvals")
         self.assertEqual(task.eval_params, {"expected": "paris"})
         self.assertEqual(task.agent_timeout, timedelta(seconds=60.5))
         self.assertEqual(task.verifier_timeout, timedelta(seconds=30))
-        workspace = task.workspace
-        self.assertEqual((workspace.cpus, workspace.memory_mb, workspace.storage_mb), (2, 4096, 10240))
-        self.assertEqual(workspace.build_timeout, timedelta(seconds=1200))
-        [build_file] = workspace.build_context.files
+        sandbox = task.sandbox
+        assert sandbox is not None and sandbox.build_context is not None
+        self.assertEqual((sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb), (2, 4096, 10240))
+        self.assertEqual(sandbox.build_timeout, timedelta(seconds=1200))
+        [build_file] = sandbox.build_context.files
         self.assertEqual(build_file.path, "Dockerfile")
         self.assertEqual(build_file.sha256, hashlib.sha256(b"FROM alpine\n").hexdigest())
 
@@ -107,15 +108,15 @@ environment_mode = "shared"
             await self.loader.load_task(self.ref, "gpu")
 
     async def test_verifier_environment_mode_does_not_change_the_normalized_task(self):
-        folder = self.task("workspace")
+        folder = self.task("sandbox")
         settings = folder / "task.toml"
         verifier_settings = "[verifier]\ntimeout_sec = 30\n"
         settings.write_text(verifier_settings, encoding="utf-8")
-        task = await self.loader.load_task(self.ref, "workspace")
+        task = await self.loader.load_task(self.ref, "sandbox")
 
         settings.write_text(verifier_settings + 'environment_mode = "separate"\n', encoding="utf-8")
 
-        self.assertEqual(await self.loader.load_task(self.ref, "workspace"), task)
+        self.assertEqual(await self.loader.load_task(self.ref, "sandbox"), task)
 
     async def test_rejects_escaping_manifest_and_symlinked_instruction(self):
         folder = self.task("task")
@@ -131,14 +132,14 @@ environment_mode = "shared"
             await self.loader.load_task(self.ref, "task")
 
     async def test_stage_verifies_prepared_build_context(self):
-        folder = self.task("workspace")
+        folder = self.task("sandbox")
         environment = folder / "environment"
         environment.mkdir()
         dockerfile = environment / "Dockerfile"
         dockerfile.write_text("FROM alpine\n", encoding="utf-8")
-        task = await self.loader.load_task(self.ref, "workspace")
-        assert task.workspace is not None
-        context = task.workspace.build_context
+        task = await self.loader.load_task(self.ref, "sandbox")
+        assert task.sandbox is not None
+        context = task.sandbox.build_context
         assert context is not None
         async with self.loader.stage_build_context(context) as staged:
             self.assertEqual((staged / "Dockerfile").read_bytes(), dockerfile.read_bytes())

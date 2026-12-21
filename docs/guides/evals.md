@@ -352,7 +352,7 @@ task queue. You can also register `AgentExperiment` yourself.
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
 - `variants` lists the agent configurations to compare. Each variant has a unique ID and can
-  supply the agent's full initialization data in `start_data`, such as a system prompt. Omit
+  supply initialization data in `start_data`, such as a system prompt. Omit
   `start_data` to use the agent's normal startup behavior.
 - `repetitions` is the number of trials to run for each task and variant pair. It defaults to one.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
@@ -425,24 +425,41 @@ class SandboxParams(EvalSuiteParams):
     sandbox_id: str = TRIAL_UUID
 
 
-AgentVariant(id="baseline", start_data={"sandbox_id": TRIAL_UUID})
+AgentVariant(id="baseline", start_data={"sandbox": {"sandbox_id": TRIAL_UUID}})
 ```
 
 Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can find what the trial's agent left behind without taking any params: an evaluator always measures the same way, and only the checks' criteria vary with the params.
 
 `TRIAL_UUID` is the string `"{{AGENT_KIT_TRIAL_UUID}}"`, so it can be typed into JSON as well. Only a whole string value is replaced, at any depth in objects and arrays: `"sandbox-{{AGENT_KIT_TRIAL_UUID}}"` stays as it is. A field that takes it must accept a string, not a `UUID`. The experiment's recorded input keeps the placeholder; each trial's agent and suite inputs hold its UUID, and the suite's `result.params` show it. A suite run outside an experiment generates its own trial ID, or takes one as `EvalSuiteInput.trial_uuid`, and uses it the same way.
 
-### Provision a trial workspace
+### Provision a trial sandbox
 
-Declare a field typed as `TrialAgentInput` in the agent's startup model. Set
-`workspace_startup_field` to that field's name on `ExperimentBuilder(...)`,
-`ExperimentBuilder.from_dataset(...)`, or `AgentExperimentInput`. The experiment
-fills the field for each trial. Keep the field out of each variant's `start_data`.
+Declare `sandbox` on the agent's startup model and use it to provision the
+sandbox in the agent's normal setup.
 
-`TrialAgentInput.sandbox_id` is the trial's UUID. Dataset tasks also supply their
-workspace requirements and agent timeout when configured. Provision the workspace
-in the agent's normal setup. Evaluators can use `evaluation.trial_uuid` to open
-the same workspace. The workspace integration handles teardown after verification.
+```python
+from pydantic import BaseModel
+
+from temporal_agent_kit.sandbox import SandboxConfig
+
+
+class StartupData(BaseModel):
+    sandbox: SandboxConfig
+```
+
+`SandboxConfig` contains the sandbox ID, a container image or build context,
+CPU, memory, disk space, and a build timeout. When starting an agent directly,
+supply the sandbox ID in this config. Inline experiment variants can use
+`TRIAL_UUID` for `sandbox.sandbox_id`.
+
+For a dataset task with sandbox settings, the loader returns a `SandboxConfig`
+without an ID. The experiment fills in the trial UUID and supplies the config
+as `sandbox` on the agent's startup model. This config takes precedence
+over a variant's `sandbox` value. The build context identifies the dataset task
+and records each build file's path, content hash, and permissions. Use the
+loader's `stage_build_context` to retrieve and verify the files before building
+the image. Evaluators use `evaluation.trial_uuid` to open the same sandbox.
+The sandbox integration handles teardown after verification.
 
 ### Datasets
 
@@ -504,7 +521,7 @@ in that order. Suite names are Workflow Types. The decorator matches `[task].nam
 from `task.toml` when present and the task ID otherwise. To select a suite for
 `travel-options` by ID, omit `[eval].suite` and use `task="travel"` on the suite.
 
-For tasks that need a workspace or their own timeouts, `task.toml` accepts these fields.
+For tasks that need a sandbox or their own timeouts, `task.toml` accepts these fields.
 
 | Table | Fields |
 | --- | --- |
@@ -514,9 +531,9 @@ For tasks that need a workspace or their own timeouts, `task.toml` accepts these
 
 Place a `Dockerfile` and its build context in the task's `environment/` directory
 to build an image. The loader records the hash and permissions of each build file.
-Verification uses the agent's workspace. The built-in loaders treat
+Verification uses the agent's sandbox. The built-in loaders treat
 `[verifier].environment_mode` as source metadata. They reject a dedicated
-`[verifier.environment]` configuration, multi-step tasks, Compose workspaces,
+`[verifier.environment]` configuration, multi-step tasks, Compose sandboxes,
 and GPU allocation.
 
 #### Supported loaders
@@ -528,10 +545,10 @@ and GPU allocation.
 
 #### Register and use a loader
 
-Install `temporal-agent-kit[experiments]` on the experiment worker. Pass one
-loader instance to that worker's `AgentKitPlugin` and add the dataset's eval
-suites to the worker's `workflows` list. The experiment runs those suites on its
-own task queue. The agent can run on a separate queue.
+Install `temporal-agent-kit[experiments]` on the experiment worker to include cost
+estimates. Pass one loader instance to that worker's `AgentKitPlugin` and add the
+dataset's eval suites to the worker's `workflows` list. The experiment runs those
+suites on its own task queue. The agent can run on a separate queue.
 
 ```python
 from temporal_agent_kit.evals import FolderDatasetLoader
@@ -565,34 +582,39 @@ result = await client.execute_workflow(
 )
 ```
 
-The experiment worker validates handler inputs and suite parameters in a preparation
-Activity before starting trials. The Activity result records the manifest, source
+The experiment worker validates dataset tasks and suite parameters in a preparation
+Activity. Each trial's agent validates the resulting payload against its handler's
+Pydantic model. A rejected payload records the validation error in the trial result
+as `agent_failed`.
+
+The preparation Activity result records the manifest, source
 revision when available, and digest of the effective inputs in Workflow history.
 Supply the recorded `sha256:...` value as `DatasetRef.digest` to require the same inputs.
 `load_timeout_seconds` bounds preparation separately from the per-trial budget.
 Direct Workflow callers set exactly one field on `AgentExperimentInput`. Pass a
 list of `ExperimentTask` values in `tasks` or an `ExperimentDataset` in `dataset`.
 
-For tasks with workspace requirements, [set the workspace startup field](#provision-a-trial-workspace).
-Use the configured loader's `stage_build_context` to verify build files before
-provisioning. The verifier budget caps the eval child Workflow.
+For tasks with sandbox requirements, [declare `sandbox` in the agent's startup model](#provision-a-trial-sandbox).
+The verifier budget caps the eval child Workflow.
 
 #### Create a loader
 
-Implement the methods on `DatasetLoader` and register an instance through
-`AgentKitPlugin(dataset_loader=...)`. Your loader defines which URIs it accepts.
+`DatasetLoader` is a protocol. Any class with these methods can be registered
+through `AgentKitPlugin(dataset_loader=...)`. Your loader defines which URIs it
+accepts.
 
 | Method | Contract |
 | --- | --- |
 | `async read_dataset(ref)` | Return a `DatasetManifest` with a name and an ordered, nonempty tuple of unique task IDs. Include a default suite or resolved source revision when available. |
-| `async load_task(ref, task_id)` | Return a `DatasetTask` with the requested ID and its instruction. Set optional fields for suite selection, eval params, workspace requirements, and timeouts. |
+| `async load_task(ref, task_id)` | Return a `DatasetTask` with the requested ID and its instruction. Set optional fields for suite selection, eval params, sandbox requirements, and timeouts. |
 | `stage_build_context(context)` | Return an async context manager that yields a local `Path` with the verified build files for the lifetime of the context. For tasks without build contexts, this method can raise `NotImplementedError`. |
 
 For example, register `SupportDatasetLoader()` and build an experiment with
 `DatasetRef(uri="memory:support")`.
 
 ```python
-from temporal_agent_kit.evals.datasets import BuildContextRef, DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.sandbox import BuildContextRef
 
 
 class SupportDatasetLoader:

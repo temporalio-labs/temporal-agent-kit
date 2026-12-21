@@ -42,7 +42,6 @@ from temporal_agent_kit.evals.datasets import (
     PREPARE_DATASET_ACTIVITY,
     DatasetManifest,
     DatasetRef,
-    WorkspaceRequirements,
 )
 from temporal_agent_kit.evals.eval_workflow import (
     EvalSuiteInput,
@@ -52,6 +51,7 @@ from temporal_agent_kit.evals.eval_workflow import (
 from temporal_agent_kit.evals.suite_params import _fill_trial_uuid
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn
 from temporal_agent_kit.evals.trial_usage import TrialUsage, price_usage
+from temporal_agent_kit.sandbox import SandboxConfig
 
 __all__ = [
     "EXPERIMENT_MEMO",
@@ -66,7 +66,6 @@ __all__ = [
     "ExperimentTask",
     "StopExperimentAck",
     "StopExperimentRequest",
-    "TrialAgentInput",
 ]
 
 EXPERIMENT_MEMO = f"{AGENT_KIT_MEMO_PREFIX}experiment"
@@ -86,20 +85,10 @@ _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 
 
 class AgentVariant(BaseModel):
-    """An agent's complete initialization data for one variant."""
+    """An agent configuration to compare in an experiment."""
 
     id: str = Field(min_length=1)
     start_data: dict[str, JsonValue] | None = None
-
-
-class TrialAgentInput(BaseModel):
-    """Workspace inputs supplied to the agent for one trial."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-    sandbox_id: str
-    workspace: WorkspaceRequirements | None = None
-    agent_timeout: timedelta | None = Field(default=None, strict=False)
 
 
 class ExperimentTask(BaseModel):
@@ -122,12 +111,11 @@ class ExperimentDataset(BaseModel):
     ref: DatasetRef
     handler: str = Field(min_length=1)
     instruction_field: str = Field(min_length=1)
-    payload_schema: dict[str, JsonValue]
     load_timeout_seconds: int = Field(default=300, ge=1)
 
 
 class TrialSettings(BaseModel):
-    workspace: WorkspaceRequirements | None = None
+    sandbox: SandboxConfig | None = None
     agent_timeout: timedelta | None = None
     verifier_timeout: timedelta | None = None
 
@@ -165,9 +153,6 @@ class AgentExperimentInput(BaseModel):
     )
     dataset: ExperimentDataset | None = Field(default=None, exclude_if=lambda value: value is None)
     variants: list[AgentVariant] = Field(min_length=1)
-    workspace_startup_field: str | None = Field(
-        default=None, min_length=1, exclude_if=lambda value: value is None
-    )
     repetitions: int = Field(default=1, ge=1)
     max_concurrency: int = Field(default=4, ge=1)
     trial_timeout_seconds: int = Field(default=300, ge=1)
@@ -182,11 +167,6 @@ class AgentExperimentInput(BaseModel):
     def validate_matrix(self) -> Self:
         if len({variant.id for variant in self.variants}) != len(self.variants):
             raise ValueError("experiment variant IDs must be unique")
-        field = self.workspace_startup_field
-        if field is not None and any(
-            field in (variant.start_data or {}) for variant in self.variants
-        ):
-            raise ValueError(f"Workspace startup field {field!r} is already supplied")
         tasks = self.tasks
         dataset = self.dataset
         if dataset is not None:
@@ -336,7 +316,7 @@ class AgentExperiment:
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
         if request.dataset is not None:
-            prepared = await self._prepare_dataset(request.dataset, request.workspace_startup_field)
+            prepared = await self._prepare_dataset(request.dataset)
             tasks = prepared.tasks if prepared is not None else []
             if prepared is not None:
                 self._build_matrix(request, tasks, prepared.settings)
@@ -371,16 +351,14 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _prepare_dataset(
-        self, dataset: ExperimentDataset, workspace_startup_field: str | None
-    ) -> PreparedDataset | None:
+    async def _prepare_dataset(self, dataset: ExperimentDataset) -> PreparedDataset | None:
         try:
             if self._stop is not None:
                 return None
             timeout = timedelta(seconds=dataset.load_timeout_seconds)
             self._preparation = workflow.start_activity(
                 PREPARE_DATASET_ACTIVITY,
-                args=[dataset, workspace_startup_field],
+                dataset,
                 result_type=PreparedDataset,
                 schedule_to_close_timeout=timeout,
                 start_to_close_timeout=timeout,
@@ -463,11 +441,10 @@ class AgentExperiment:
     ) -> None:
         trial.started = True
         timeout = timedelta(seconds=request.trial_timeout_seconds)
-        workspace_startup_field = request.workspace_startup_field
         agent_timeout = trial.settings.agent_timeout
         verifier_timeout = trial.settings.verifier_timeout
-        workspace = trial.settings.workspace
-        setup_timeout = workspace.build_timeout if workspace is not None else None
+        sandbox = trial.settings.sandbox
+        setup_timeout = sandbox.build_timeout if sandbox is not None else None
         agent_execution_budget = (setup_timeout or timedelta()) + (agent_timeout or timeout)
         trial_budget = timeout
         if any(value is not None for value in (setup_timeout, agent_timeout, verifier_timeout)):
@@ -492,16 +469,18 @@ class AgentExperiment:
                     )
                 ]
                 start_data = trial.variant.start_data
-                if workspace_startup_field is not None:
-                    setup = TrialAgentInput(
-                        sandbox_id=trial.ref.trial_uuid, workspace=workspace, agent_timeout=agent_timeout
+                if start_data is not None:
+                    start_data = cast(
+                        dict[str, JsonValue], _fill_trial_uuid(start_data, trial.ref.trial_uuid)
                     )
+                if sandbox is not None:
+                    trial_sandbox = sandbox.model_copy(update={"sandbox_id": trial.ref.trial_uuid})
                     start_data = {
                         **(start_data or {}),
-                        workspace_startup_field: setup.model_dump(mode="json"),
+                        "sandbox": trial_sandbox.model_dump(mode="json"),
                     }
                 if start_data is not None:
-                    args.append(_fill_trial_uuid(start_data, trial.ref.trial_uuid))
+                    args.append(start_data)
                 handle = await workflow.start_child_workflow(
                     request.agent,
                     args=args,

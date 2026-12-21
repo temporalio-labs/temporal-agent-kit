@@ -1,4 +1,4 @@
-"""Load experiment task folders from an absolute file URI."""
+"""Read the task-folder format from a locally available dataset path."""
 
 import asyncio
 import hashlib
@@ -11,18 +11,11 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal
-from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from temporal_agent_kit.evals.datasets import (
-    BuildContextRef,
-    BuildFile,
-    DatasetManifest,
-    DatasetRef,
-    DatasetTask,
-    WorkspaceRequirements,
-)
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, DatasetTask
+from temporal_agent_kit.sandbox import BuildContextRef, BuildFile, SandboxConfig
 
 _Seconds = Annotated[float, Field(ge=0.000001, allow_inf_nan=False)]
 
@@ -74,7 +67,7 @@ class _Agent(_Settings):
 
 class _Verifier(_Settings):
     timeout_sec: _Seconds | None = None
-    # Verification shares the agent's workspace regardless of the task's declared mode.
+    # Verification shares the agent's sandbox regardless of the task's declared mode.
     environment_mode: Literal["shared", "separate"] | None = None
 
 
@@ -85,75 +78,65 @@ class _TaskSettings(_Settings):
     verifier: _Verifier = Field(default_factory=_Verifier)
 
 
-class FolderDatasetLoader:
-    """Read task folders on a worker that trusts callers to select local datasets."""
+def read_manifest(path: Path) -> DatasetManifest:
+    root, settings, folders = _read_layout(path)
+    return DatasetManifest(
+        name=settings.dataset.name or root.name,
+        version=settings.dataset.version,
+        task_ids=tuple(folders),
+        default_eval_suite=settings.eval.default_suite,
+    )
 
-    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
-        return await asyncio.to_thread(self._read_dataset, ref)
 
-    async def load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
-        return await asyncio.to_thread(self._load_task, ref, task_id)
-
-    @asynccontextmanager
-    async def stage_build_context(self, context: BuildContextRef) -> AsyncIterator[Path]:
-        with TemporaryDirectory(prefix="agent-kit-build-") as temporary:
-            target = Path(temporary)
-            copy = asyncio.create_task(asyncio.to_thread(_stage, context, target))
-            try:
-                await asyncio.shield(copy)
-                yield target
-            finally:
-                if not copy.done():
-                    await asyncio.gather(copy, return_exceptions=True)
-
-    def _read_dataset(self, ref: DatasetRef) -> DatasetManifest:
-        root, settings, folders = _read_layout(ref)
-        return DatasetManifest(
-            name=settings.dataset.name or root.name,
-            version=settings.dataset.version,
-            task_ids=tuple(folders),
-            default_eval_suite=settings.eval.default_suite,
+def read_task(path: Path, ref: DatasetRef, task_id: str) -> DatasetTask:
+    _, _, folders = _read_layout(path)
+    if task_id not in folders:
+        raise ValueError(f"Dataset does not declare task {task_id!r}")
+    folder = folders[task_id]
+    try:
+        if (folder / "steps").exists():
+            raise ValueError("multi-step tasks are unsupported")
+        instruction = _file(folder, folder / "instruction.md").read_bytes().decode("utf-8")
+        if not instruction.strip():
+            raise ValueError("instruction.md must contain an instruction")
+        raw = _read_toml(folder, folder / "task.toml")
+        # Descriptive metadata and optional output collection do not set up or grade a trial.
+        settings = _TaskSettings.model_validate(
+            {
+                key: value
+                for key, value in raw.items()
+                if key not in {"schema_version", "task", "metadata", "artifacts"}
+            }
         )
+        return DatasetTask(
+            id=task_id,
+            instruction=instruction,
+            name=_DatasetMetadata.model_validate(raw.get("task", {})).name,
+            eval_suite=settings.eval.suite,
+            eval_params=settings.eval.params,
+            sandbox=_sandbox_config(ref, task_id, folder, settings.environment),
+            agent_timeout=_duration(settings.agent.timeout_sec),
+            verifier_timeout=_duration(settings.verifier.timeout_sec),
+        )
+    except (ValueError, OSError, OverflowError) as exc:
+        raise ValueError(f"Task {task_id!r}: {exc}") from exc
 
-    def _load_task(self, ref: DatasetRef, task_id: str) -> DatasetTask:
-        _, _, folders = _read_layout(ref)
-        if task_id not in folders:
-            raise ValueError(f"Dataset does not declare task {task_id!r}")
-        folder = folders[task_id]
+
+@asynccontextmanager
+async def stage_build_files(path: Path, context: BuildContextRef) -> AsyncIterator[Path]:
+    with TemporaryDirectory(prefix="agent-kit-build-") as temporary:
+        # The temporary directory may sit under a symlink such as /tmp on macOS.
+        target = Path(temporary).resolve()
+        copy = asyncio.create_task(asyncio.to_thread(_stage, path, context, target))
         try:
-            if (folder / "steps").exists():
-                raise ValueError("multi-step tasks are unsupported")
-            instruction = _file(folder, folder / "instruction.md").read_bytes().decode("utf-8")
-            if not instruction.strip():
-                raise ValueError("instruction.md must contain an instruction")
-            raw = _read_toml(folder, folder / "task.toml")
-            # Descriptive metadata and optional output collection do not set up or grade a trial.
-            settings = _TaskSettings.model_validate(
-                {
-                    key: value
-                    for key, value in raw.items()
-                    if key not in {"schema_version", "task", "metadata", "artifacts"}
-                }
-            )
-            return DatasetTask(
-                id=task_id,
-                instruction=instruction,
-                name=_DatasetMetadata.model_validate(raw.get("task", {})).name,
-                eval_suite=settings.eval.suite,
-                eval_params=settings.eval.params,
-                workspace=_workspace(ref, task_id, folder, settings.environment),
-                agent_timeout=_duration(settings.agent.timeout_sec),
-                verifier_timeout=_duration(settings.verifier.timeout_sec),
-            )
-        except (ValueError, OSError, OverflowError) as exc:
-            raise ValueError(f"Task {task_id!r}: {exc}") from exc
+            await asyncio.shield(copy)
+            yield target
+        finally:
+            if not copy.done():
+                await asyncio.gather(copy, return_exceptions=True)
 
 
-def _read_layout(ref: DatasetRef) -> tuple[Path, _Manifest, dict[str, Path]]:
-    uri = urlsplit(ref.uri)
-    path = Path(unquote(uri.path))
-    if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment or not path.is_absolute():
-        raise ValueError("Dataset reference must be an absolute file URI")
+def _read_layout(path: Path) -> tuple[Path, _Manifest, dict[str, Path]]:
     if path.is_file() and path.name == "dataset.toml":
         path = path.parent
     root = path.resolve(strict=True)
@@ -221,9 +204,9 @@ def _duration(seconds: float | None) -> timedelta | None:
     return timedelta(seconds=seconds) if seconds is not None else None
 
 
-def _workspace(
+def _sandbox_config(
     ref: DatasetRef, task_id: str, folder: Path, settings: _Environment
-) -> WorkspaceRequirements | None:
+) -> SandboxConfig | None:
     directory = folder / "environment"
     build_context = None
     if directory.exists() or directory.is_symlink():
@@ -231,13 +214,13 @@ def _workspace(
             raise ValueError("environment must be a directory without symlinks")
         compose_names = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
         if any((directory / name).exists() for name in compose_names):
-            raise ValueError("Compose workspaces are unsupported")
+            raise ValueError("Compose sandboxes are unsupported")
         build_context = BuildContextRef(
             dataset=ref, task_id=task_id, files=_build_files(directory)
         )
     if build_context is None and not settings.model_fields_set:
         return None
-    return WorkspaceRequirements(
+    return SandboxConfig(
         image=settings.docker_image,
         build_context=build_context,
         cpus=settings.cpus,
@@ -245,7 +228,6 @@ def _workspace(
         storage_mb=settings.storage_mb,
         build_timeout=_duration(settings.build_timeout_sec),
     )
-
 
 
 def _build_files(directory: Path) -> tuple[BuildFile, ...]:
@@ -265,8 +247,8 @@ def _build_files(directory: Path) -> tuple[BuildFile, ...]:
     return tuple(files)
 
 
-def _stage(context: BuildContextRef, target: Path) -> None:
-    _, _, folders = _read_layout(context.dataset)
+def _stage(path: Path, context: BuildContextRef, target: Path) -> None:
+    _, _, folders = _read_layout(path)
     folder = folders.get(context.task_id)
     if folder is None:
         raise ValueError(f"Build context task {context.task_id!r} is no longer in the dataset")

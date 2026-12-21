@@ -105,8 +105,6 @@ ui = [
 # AgentExperiment; without it trials still record token counts, unpriced.
 experiments = [
     "genai-prices>=0.3.0",
-    "jsonschema>=4.23",  # dataset handler payload validation
-    "referencing>=0.28.4",  # local-only JSON Schema references
 ]
 # Code Mode: the pydantic-monty sandbox that Code Mode runs model-authored scripts in
 # (temporal_agent_kit.code_mode). Needed by every worker that runs a Code Mode agent:

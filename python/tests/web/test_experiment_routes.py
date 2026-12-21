@@ -283,7 +283,6 @@ async def test_dataset_experiment_detail_uses_the_console_missing_input_state(en
                     "ref": {"uri": "file:///srv/evals/support"},
                     "handler": "solve",
                     "instruction_field": "text",
-                    "payload_schema": {"type": "object"},
                 },
                 "variants": [{"id": "baseline"}],
             }

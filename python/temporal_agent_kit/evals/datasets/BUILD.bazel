@@ -1,0 +1,48 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+
+py_library(
+    name = "__init__",
+    srcs = ["__init__.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "//python/temporal_agent_kit:sandbox",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "_task_files",
+    srcs = ["_task_files.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":__init__",
+        "//python/temporal_agent_kit:sandbox",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "github",
+    srcs = ["github.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":__init__",
+        ":_task_files",
+        "//python/temporal_agent_kit:sandbox",
+    ],
+)
+
+py_library(
+    name = "local",
+    srcs = ["local.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":__init__",
+        ":_task_files",
+        "//python/temporal_agent_kit:sandbox",
+    ],
+)

@@ -55,7 +55,6 @@ with workflow.unsafe.imports_passed_through():
         StopExperimentAck,
         StopExperimentRequest,
         TrialAgentFailed,
-        TrialAgentInput,
         TrialEvalFailed,
         TrialNotRun,
         TrialScored,
@@ -64,11 +63,12 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit import plugin as plugin_module
     from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, ExperimentTask
-    from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
     from temporal_agent_kit.evals.datasets import DatasetRef, PREPARE_DATASET_ACTIVITY
+    from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
     from temporal_agent_kit.evals.eval_workflow import _resolve_suite_checks, _suite_spec
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
+    from temporal_agent_kit.sandbox import SandboxConfig
     from temporal_agent_kit.plugin import AgentKitPlugin
 
 
@@ -79,7 +79,7 @@ CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500
 class Settings(BaseModel):
     suffix: str
     reject: str | None = None
-    trial_workspace: TrialAgentInput | None = None
+    sandbox: SandboxConfig | None = None
 
 
 class Request(BaseModel):
@@ -100,7 +100,7 @@ class Reply(BaseModel):
 class Prompt(BaseModel):
     """The text of a dataset task."""
 
-    text: str
+    text: str = Field(min_length=5)
 
 
 @agent.defn
@@ -127,8 +127,9 @@ class ExperimentTestAgent:
         if request.text == self._settings.reject:
             raise ValueError("test handler failure")
         text = request.text + self._settings.suffix
-        if self._settings.trial_workspace is not None:
-            text += self._settings.trial_workspace.sandbox_id
+        sandbox = self._settings.sandbox
+        if sandbox is not None and sandbox.sandbox_id is not None:
+            text += sandbox.sandbox_id
         return Reply(text=text)
 
     @agent.accepts
@@ -451,7 +452,11 @@ async def test_each_trial_shares_its_own_id_with_its_agent_suite_params_and_eval
             default_eval_suite=SandboxEvals,
             repetitions=2,
         )
-        .variant(AgentVariant(id="default", start_data={"suffix": TRIAL_UUID}))
+        .variant(
+            AgentVariant(
+                id="default", start_data={"suffix": "!", "sandbox": {"sandbox_id": TRIAL_UUID}}
+            )
+        )
         .task(
             "alpha",
             handler="reply",
@@ -482,28 +487,7 @@ async def test_each_trial_shares_its_own_id_with_its_agent_suite_params_and_eval
             "labels": [row.trial.trial_uuid, "fixed"],
         }
     # The recorded input keeps the placeholder.
-    assert request.variants[0].start_data == {"suffix": TRIAL_UUID}
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_inline_trial_supplies_workspace_startup_data(experiment_env):
-    request = (
-        ExperimentBuilder(
-            agent="ExperimentTestAgent",
-            agent_task_queue="experiment-agents",
-            default_eval_suite=ExperimentTestEvals,
-            workspace_startup_field="trial_workspace",
-        )
-        .variant(AgentVariant(id="baseline", start_data={"suffix": "?"}))
-        .task("alpha", handler="reply", payload={"text": "alpha"})
-        .build()
-    )
-    result = await experiment_env.execute_workflow(
-        AgentExperiment.run, request, id="inline-workspace", task_queue="experiments"
-    )
-    [trial] = result.trials
-    assert isinstance(trial.outcome, TrialScored)
-    assert trial.outcome.result.observations["reply_text"].value == f"alpha?{trial.trial.trial_uuid}"
+    assert request.variants[0].start_data == {"suffix": "!", "sandbox": {"sandbox_id": TRIAL_UUID}}
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1248,13 +1232,6 @@ def test_builder_summary_names_effective_shared_suite():
     ("invalid_fields", "message"),
     [
         ({"tasks": []}, "tasks"),
-        (
-            {
-                "workspace_startup_field": "trial_workspace",
-                "variants": [{"id": "baseline", "start_data": {"trial_workspace": None}}],
-            },
-            "Workspace startup field 'trial_workspace' is already supplied",
-        ),
         ({"tasks": None}, "Specify exactly one of tasks or dataset"),
         (
             {
@@ -1262,7 +1239,6 @@ def test_builder_summary_names_effective_shared_suite():
                     "ref": {"uri": "file:///srv/evals/support"},
                     "handler": "reply_to_prompt",
                     "instruction_field": "text",
-                    "payload_schema": {},
                 },
             },
             "Specify exactly one of tasks or dataset",
@@ -1300,7 +1276,6 @@ def test_builder_summary_names_effective_shared_suite():
     ],
     ids=[
         "empty-tasks",
-        "workspace-startup-field-collision",
         "neither-tasks-nor-dataset",
         "both-tasks-and-dataset",
         "zero-timeout",
@@ -1503,11 +1478,52 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_dataset_handler_validation_reports_the_agent_failure_per_trial(experiment_env, tmp_path):
+    (tmp_path / "dataset.toml").write_text(
+        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
+    )
+    for task_id, instruction in (("short", "no"), ("valid", "alpha")):
+        folder = tmp_path / task_id
+        folder.mkdir()
+        (folder / "instruction.md").write_text(instruction, encoding="utf-8")
+
+    queue = "dataset-validation"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment, ExperimentTestEvals],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+    ):
+        async with asyncio.timeout(20):
+            result = await experiment_env.execute_workflow(
+                AgentExperiment.run, request, id="dataset-validation", task_queue=queue
+            )
+
+    outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
+    failure = outcomes["short"]
+    assert isinstance(failure, TrialAgentFailed)
+    assert failure.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
+    assert "String should have at least 5 characters" in failure.error
+    assert isinstance(outcomes["valid"], TrialScored)
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_dataset_preparation_is_recorded_once_before_shared_trials(experiment_env, tmp_path):
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     (tmp_path / "task.toml").write_text(
         '[eval]\nsuite = "ExperimentTestEvals"\n'
-        "[environment]\nbuild_timeout_sec = 20\n"
+        "[environment]\nbuild_timeout_sec = 20\ncpus = 2\nmemory_mb = 4096\nstorage_mb = 10240\n"
         "[agent]\ntimeout_sec = 30\n",
         encoding="utf-8",
     )
@@ -1521,7 +1537,6 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
             handler=ExperimentTestAgent.reply_to_prompt,
             agent_task_queue="experiment-agents",
             repetitions=2,
-            workspace_startup_field="trial_workspace",
         )
         .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
         .build()
@@ -1551,19 +1566,19 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
             agent_history.events[0].workflow_execution_started_event_attributes.input.payloads,
             [AgentConfig, Settings],
         )
-        startup = settings.trial_workspace
-        assert startup is not None and startup.workspace is not None
-        assert startup.agent_timeout == timedelta(seconds=30)
-        assert startup.workspace.build_timeout == timedelta(seconds=20)
-        assert startup.workspace.build_context is not None
-        assert [file.path for file in startup.workspace.build_context.files] == ["Dockerfile"]
+        sandbox = settings.sandbox
+        assert sandbox is not None
+        assert sandbox.sandbox_id == trial.trial.trial_uuid
+        assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
+        assert sandbox.build_timeout == timedelta(seconds=20)
+        assert sandbox.build_context is not None
+        assert [file.path for file in sandbox.build_context.files] == ["Dockerfile"]
     history = (await handle.fetch_history()).events
     [input_payload] = await experiment_env.data_converter.decode(
         history[0].workflow_execution_started_event_attributes.input.payloads
     )
     assert "tasks" not in input_payload
     assert input_payload["dataset"]["ref"]["uri"] == tmp_path.as_uri()
-    assert input_payload["workspace_startup_field"] == "trial_workspace"
     [preparation] = [
         event.event_id
         for event in history
@@ -1582,6 +1597,9 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
     assert prepared["manifest"]["task_ids"] == [tmp_path.name]
     assert prepared["digest"].startswith("sha256:")
     assert prepared["tasks"][0]["payload"] == {"text": "alpha"}
+    prepared_sandbox = prepared["settings"][tmp_path.name]["sandbox"]
+    assert prepared_sandbox["sandbox_id"] is None
+    assert prepared_sandbox["build_context"]["task_id"] == tmp_path.name
     assert completed.event_id < min(
         event.event_id
         for event in history

@@ -9,15 +9,15 @@ py_library(
         ":agent_events",
         ":agent_experiment",
         ":agent_experiment_events",
-        ":dataset_folders",
-        ":dataset_github",
-        ":datasets",
         ":eval_workflow",
         ":evaluators",
         ":experiment_builder",
         ":suite_params",
         ":trajectory_activities",
         ":trial_usage",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
+        "//python/temporal_agent_kit/evals/datasets:github",
+        "//python/temporal_agent_kit/evals/datasets:local",
     ],
 )
 
@@ -86,12 +86,13 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":agent_experiment_events",
-        ":datasets",
         ":eval_workflow",
         ":suite_params",
         ":trajectory_activities",
         ":trial_usage",
+        "//python/temporal_agent_kit:sandbox",
         "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],
@@ -129,11 +130,11 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":agent_experiment",
-        ":datasets",
         ":eval_workflow",
         ":suite_params",
         "//python/temporal_agent_kit:agent_schema",
         "//python/temporal_agent_kit:agent_workflow",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
         "@pypi//typing_extensions",
     ],
@@ -148,47 +149,15 @@ py_library(
 )
 
 py_library(
-    name = "datasets",
-    srcs = ["datasets.py"],
-    imports = ["../.."],
-    visibility = ["//python:__subpackages__"],
-    deps = ["@pypi//pydantic"],
-)
-
-py_library(
-    name = "dataset_folders",
-    srcs = ["dataset_folders.py"],
-    imports = ["../.."],
-    visibility = ["//python:__subpackages__"],
-    deps = [
-        ":datasets",
-        "@pypi//pydantic",
-    ],
-)
-
-py_library(
-    name = "dataset_github",
-    srcs = ["dataset_github.py"],
-    imports = ["../.."],
-    visibility = ["//python:__subpackages__"],
-    deps = [
-        ":dataset_folders",
-        ":datasets",
-    ],
-)
-
-py_library(
     name = "dataset_activities",
     srcs = ["dataset_activities.py"],
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
         ":agent_experiment",
-        ":datasets",
         ":eval_workflow",
         ":suite_params",
-        "@pypi//jsonschema",
-        "@pypi//referencing",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//temporalio",
     ],
 )
