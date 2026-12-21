@@ -6,10 +6,22 @@ import asyncio
 import json
 from datetime import date, timedelta
 from itertools import product
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import pytest
 import pytest_asyncio
-from pydantic import BaseModel, ConfigDict, Field, Json, JsonValue, StrictInt, ValidationError
+from pydantic import (
+    AliasChoices,
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    Json,
+    JsonValue,
+    StrictInt,
+    ValidationError,
+)
 from temporalio import activity, workflow
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.common import RetryPolicy
@@ -59,6 +71,7 @@ with workflow.unsafe.imports_passed_through():
         TrialNotRun,
         TrialScored,
         TrialStopped,
+        TrialTaskLoadFailed,
         TrialUsage,
     )
     from temporal_agent_kit import plugin as plugin_module
@@ -69,7 +82,11 @@ with workflow.unsafe.imports_passed_through():
         DatasetRef,
     )
     from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
-    from temporal_agent_kit.evals.eval_workflow import _resolve_suite_checks, _suite_spec
+    from temporal_agent_kit.evals.eval_workflow import (
+        VALIDATE_EVAL_SUITE_ACTIVITY,
+        _resolve_suite_checks,
+        _suite_spec,
+    )
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
     from temporal_agent_kit.sandbox import SandboxConfig
@@ -107,13 +124,30 @@ class Prompt(BaseModel):
     text: str = Field(min_length=5)
 
 
+class NestedPrompt(BaseModel):
+    """A prompt supplied through a message envelope."""
+
+    text: str = Field(validation_alias=AliasPath("message", "text"))
+
+
+class AliasedPrompt(BaseModel):
+    """A prompt supplied through a message envelope or a top-level alias."""
+
+    text: str = Field(validation_alias=AliasChoices(AliasPath("message", "text"), "instruction"))
+
+
+class NamedPrompt(NestedPrompt):
+    """A prompt that also accepts the field name."""
+
+    model_config = ConfigDict(validate_by_name=True)
+
+
 @activity.defn
 async def validate_test_sandbox(sandbox: SandboxConfig) -> None:
-    if (
-        sandbox.gpus
-        and sandbox.build_context is not None
-        and any(file.path == "compose.yaml" for file in sandbox.build_context.files)
-    ):
+    if not sandbox.gpus or sandbox.sandbox_files_uri is None:
+        return
+    uri = urlsplit(sandbox.sandbox_files_uri)
+    if uri.scheme == "file" and (Path(unquote(uri.path)) / "compose.yaml").is_file():
         raise ApplicationError(
             "This agent cannot provision GPUs with Compose",
             type="UnsupportedSandboxConfig",
@@ -161,6 +195,21 @@ class ExperimentTestAgent:
     @agent.accepts
     async def reply_to_prompt(self, request: Prompt) -> Reply:
         """Reply to a text-only prompt."""
+        return await self.reply(Request(text=request.text))
+
+    @agent.accepts
+    async def reply_to_nested_prompt(self, request: NestedPrompt) -> Reply:
+        """Reply to a nested prompt."""
+        return await self.reply(Request(text=request.text))
+
+    @agent.accepts
+    async def reply_to_aliased_prompt(self, request: AliasedPrompt) -> Reply:
+        """Reply to a prompt with a top-level alias."""
+        return await self.reply(Request(text=request.text))
+
+    @agent.accepts
+    async def reply_to_named_prompt(self, request: NamedPrompt) -> Reply:
+        """Reply to a prompt that accepts the field name."""
         return await self.reply(Request(text=request.text))
 
 
@@ -1271,6 +1320,7 @@ def test_builder_summary_names_effective_shared_suite():
             "Specify exactly one of tasks or dataset",
         ),
         ({"trial_timeout_seconds": 0}, "trial_timeout_seconds"),
+        ({"trial_timeout_seconds": timedelta.max // timedelta(seconds=1)}, "trial_timeout_seconds"),
         (
             {"tasks": [{"id": "same", "handler": "reply", "payload": {}}] * 2},
             "experiment task IDs must be unique",
@@ -1306,6 +1356,7 @@ def test_builder_summary_names_effective_shared_suite():
         "neither-tasks-nor-dataset",
         "both-tasks-and-dataset",
         "zero-timeout",
+        "timeout-overflow-with-shutdown-grace",
         "duplicate-task-ids",
         "duplicate-variant-ids",
         "tasks-missing-suite",
@@ -1504,20 +1555,70 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
     assert (await handle.describe()).status == WorkflowExecutionStatus.CANCELED
 
 
+def test_dataset_builder_rejects_a_nested_only_validation_alias():
+    with pytest.raises(ValueError, match=r"NestedPrompt\.text must accept .* at a top-level key"):
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri="file:///tasks"),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_nested_prompt,
+            agent_task_queue="experiment-agents",
+        )
+
+
+@pytest.mark.parametrize(
+    ("handler", "model", "key"),
+    [
+        (ExperimentTestAgent.reply_to_aliased_prompt, AliasedPrompt, "instruction"),
+        (ExperimentTestAgent.reply_to_named_prompt, NamedPrompt, "text"),
+    ],
+)
+def test_dataset_builder_selects_an_accepted_top_level_key(handler, model, key):
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri="file:///tasks"),
+            agent=ExperimentTestAgent,
+            handler=handler,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    assert request.dataset is not None
+    assert request.dataset.instruction_field == key
+    assert model.model_validate({request.dataset.instruction_field: "hello"}).text == "hello"
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text(
         '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
     )
     for task_id, instruction in (
-        ("short", "no"), ("gpu-compose", "alpha"), ("valid", "alpha"), ("invalid", "alpha")
+        ("short", "no"),
+        ("gpu-compose", "alpha"),
+        ("valid", "alpha"),
+        ("invalid", "alpha"),
+        ("combined-timeout", "alpha"),
+        ("shutdown-grace-timeout", "alpha"),
     ):
         folder = tmp_path / task_id
         folder.mkdir()
         (folder / "instruction.md").write_text(instruction, encoding="utf-8")
+    (tmp_path / "combined-timeout" / "task.toml").write_text(
+        "[agent]\ntimeout_sec = 50_000_000_000_000\n[verifier]\ntimeout_sec = 50_000_000_000_000\n",
+        encoding="utf-8",
+    )
+    max_seconds = timedelta.max // timedelta(seconds=1)
+    (tmp_path / "shutdown-grace-timeout" / "task.toml").write_text(
+        f"[agent]\ntimeout_sec = {max_seconds - 2}\n[verifier]\ntimeout_sec = 1\n",
+        encoding="utf-8",
+    )
     (tmp_path / "invalid" / "task.toml").write_text(
         '[eval]\nsuite = "MissingEvals"\n', encoding="utf-8"
     )
+    unreadable = tmp_path / "missing-instruction"
+    unreadable.mkdir()
+    (unreadable / "task.toml").touch()
     gpu_compose = tmp_path / "gpu-compose"
     (gpu_compose / "task.toml").write_text("[environment]\ngpus = 1\n", encoding="utf-8")
     environment = gpu_compose / "environment"
@@ -1548,14 +1649,24 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
             result = await experiment_env.execute_workflow(
                 AgentExperiment.run, request, id="dataset-validation", task_queue=queue
             )
+        events = await _read_events(experiment_env, "dataset-validation")
 
     outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
     invalid = outcomes["invalid"]
-    assert isinstance(invalid, TrialAgentFailed)
-    assert invalid.agent is None
+    assert isinstance(invalid, TrialTaskLoadFailed)
     assert invalid.error == (
-        "InvalidExperimentTask: Task 'invalid': eval suite 'MissingEvals' is not registered on this worker"
+        "Task 'invalid': eval suite 'MissingEvals' on queue 'dataset-validation': "
+        "EvalSuiteNotRegistered: Eval suite is not registered on this worker"
     )
+    missing_instruction = outcomes["missing-instruction"]
+    assert isinstance(missing_instruction, TrialTaskLoadFailed)
+    assert "instruction.md must be a regular file" in missing_instruction.error
+    load_failures = {"invalid": invalid, "missing-instruction": missing_instruction}
+    for task_id in ("combined-timeout", "shutdown-grace-timeout"):
+        overflow = outcomes[task_id]
+        assert isinstance(overflow, TrialTaskLoadFailed)
+        assert f"Task {task_id!r}: combined timeouts exceed the supported duration" in overflow.error
+        load_failures[task_id] = overflow
     failure = outcomes["short"]
     assert isinstance(failure, TrialAgentFailed)
     assert failure.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
@@ -1567,22 +1678,150 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
     )
     assert isinstance(outcomes["valid"], TrialScored)
 
+    trial_events = [item.event for item in events]
+    assert {
+        event.trial.task_id: event.outcome
+        for event in trial_events
+        if event.type == "trial_ended" and isinstance(event.outcome, TrialTaskLoadFailed)
+    } == load_failures
+    assert {
+        event.trial.task_id for event in trial_events if event.type == "trial_agent_started"
+    }.isdisjoint(load_failures)
+
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_stopping_during_task_loading_leaves_queued_tasks_unread(experiment_env, tmp_path):
+async def test_dataset_validates_and_runs_suites_on_the_selected_queue(experiment_env, tmp_path):
+    (tmp_path / "dataset.toml").write_text(
+        '[eval]\ndefault_suite = "ParameterizedEvals"\n', encoding="utf-8"
+    )
+    for task_id, settings in (
+        ("valid", ""),
+        ("bad-params", '[eval.params]\nmax_replies = "invalid"\n'),
+        ("wrong-suite", '[eval]\nsuite = "RemoteQueueEvals"\n'),
+    ):
+        folder = tmp_path / task_id
+        folder.mkdir()
+        (folder / "instruction.md").write_text("alpha", encoding="utf-8")
+        (folder / "task.toml").write_text(settings, encoding="utf-8")
+
+    experiment_queue = "dataset-coordinator"
+    eval_queue = "dataset-remote-evals"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+        )
+        .eval_suite(ParameterizedEvals, task_queue=eval_queue)
+        .eval_suite(RemoteQueueEvals, task_queue=eval_queue)
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    async with (
+        Worker(
+            experiment_env,
+            task_queue=experiment_queue,
+            workflows=[AgentExperiment],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+            plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+        ),
+        Worker(
+            experiment_env,
+            task_queue=eval_queue,
+            workflows=[ParameterizedEvals],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        async with asyncio.timeout(20):
+            result = await experiment_env.execute_workflow(
+                AgentExperiment.run, request, id="dataset-remote-suite", task_queue=experiment_queue
+            )
+        events = await _read_events(experiment_env, "dataset-remote-suite")
+
+    outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
+    valid = outcomes["valid"]
+    assert isinstance(valid, TrialScored)
+    assert valid.usage is not None
+    evaluation = await experiment_env.get_workflow_handle(
+        valid.eval.workflow_id, run_id=valid.eval.run_id
+    ).describe()
+    assert evaluation.task_queue == eval_queue
+    assert evaluation.workflow_type == "ParameterizedEvals"
+    for task_id, suite, cause in (
+        ("bad-params", "ParameterizedEvals", "InvalidEvalSuiteParams"),
+        ("wrong-suite", "RemoteQueueEvals", "EvalSuiteNotRegistered"),
+    ):
+        failure = outcomes[task_id]
+        assert isinstance(failure, TrialTaskLoadFailed)
+        assert f"eval suite {suite!r} on queue {eval_queue!r}: {cause}" in failure.error
+    assert "max_replies" in outcomes["bad-params"].error
+    assert [
+        item.event.trial.task_id for item in events if item.event.type == "trial_agent_started"
+    ] == ["valid"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_unreadable_dataset_fails_preparation(experiment_env, tmp_path):
+    (tmp_path / "dataset.toml").write_text("[eval\n", encoding="utf-8")
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    queue = "dataset-preparation-failure"
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+    ):
+        async with asyncio.timeout(20):
+            with pytest.raises(WorkflowFailureError) as error:
+                await experiment_env.execute_workflow(
+                    AgentExperiment.run, request, id=queue, task_queue=queue
+                )
+
+    cause = error.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "DatasetPreparationFailed"
+    assert "dataset.toml" in cause.message
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("phase", ["load", "validation"])
+async def test_stopping_during_task_preparation_leaves_queued_tasks_unread(
+    experiment_env, tmp_path, phase
+):
+    (tmp_path / "dataset.toml").write_text(
+        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
+    )
     for task_id in ("first", "second"):
         folder = tmp_path / task_id
         folder.mkdir()
         (folder / "instruction.md").write_text("alpha", encoding="utf-8")
 
     reads = []
-    loading = asyncio.Event()
+    preparing = asyncio.Event()
 
     class BlockingLoader(FolderDatasetLoader):
         async def load_task(self, ref):
             reads.append(ref.id)
-            loading.set()
-            await asyncio.Future()
+            if phase == "load":
+                preparing.set()
+                await asyncio.Future()
+            return await super().load_task(ref)
+
+    @activity.defn(name=VALIDATE_EVAL_SUITE_ACTIVITY)
+    async def block_validation(_suite: str, _params: dict[str, JsonValue] | None) -> None:
+        preparing.set()
+        await asyncio.Future()
 
     request = (
         ExperimentBuilder.from_dataset(
@@ -1595,11 +1834,12 @@ async def test_stopping_during_task_loading_leaves_queued_tasks_unread(experimen
         .variant(AgentVariant(id="baseline"))
         .build()
     )
-    queue = "stop-dataset-load"
+    queue = f"stop-dataset-{phase}"
     async with Worker(
         experiment_env,
         task_queue=queue,
         workflows=[AgentExperiment, ExperimentTestEvals],
+        activities=[block_validation] if phase == "validation" else [],
         workflow_runner=UnsandboxedWorkflowRunner(),
         plugins=[AgentKitPlugin(dataset_loader=BlockingLoader())],
     ):
@@ -1607,7 +1847,7 @@ async def test_stopping_during_task_loading_leaves_queued_tasks_unread(experimen
             handle = await experiment_env.start_workflow(
                 AgentExperiment.run, request, id=queue, task_queue=queue
             )
-            await loading.wait()
+            await preparing.wait()
             ack = await handle.execute_update(
                 STOP_EXPERIMENT_UPDATE, StopExperimentRequest(), result_type=StopExperimentAck
             )
@@ -1677,8 +1917,7 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
         assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
         assert sandbox.docker_image == "alpine"
         assert sandbox.build_timeout_sec == 20
-        assert sandbox.build_context is not None
-        assert [file.path for file in sandbox.build_context.files] == ["Dockerfile"]
+        assert sandbox.sandbox_files_uri == (tmp_path.resolve() / "environment").as_uri()
     history = (await handle.fetch_history()).events
     [input_payload] = await experiment_env.data_converter.decode(
         history[0].workflow_execution_started_event_attributes.input.payloads
@@ -1692,10 +1931,11 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
             if event.HasField("activity_task_scheduled_event_attributes")
             and event.activity_task_scheduled_event_attributes.activity_type.name == name
         ]
-        for name in (READ_DATASET_ACTIVITY, LOAD_DATASET_TASK_ACTIVITY)
+        for name in (READ_DATASET_ACTIVITY, LOAD_DATASET_TASK_ACTIVITY, VALIDATE_EVAL_SUITE_ACTIVITY)
     }
     [read_manifest] = scheduled[READ_DATASET_ACTIVITY]
     [load_task] = scheduled[LOAD_DATASET_TASK_ACTIVITY]
+    [validate_suite] = scheduled[VALIDATE_EVAL_SUITE_ACTIVITY]
     completed = {
         event.activity_task_completed_event_attributes.scheduled_event_id: event
         for event in history
@@ -1713,9 +1953,10 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
     assert loaded["task"]["eval_suite"] == "ExperimentTestEvals"
     sandbox = loaded["settings"]["sandbox"]
     assert sandbox["sandbox_id"] is None
-    assert sandbox["build_context"]["task_uri"] == tmp_path.resolve().as_uri()
+    assert sandbox["sandbox_files_uri"] == (tmp_path.resolve() / "environment").as_uri()
     assert completed[read_manifest].event_id < load_task
-    assert completed[load_task].event_id < min(
+    assert completed[load_task].event_id < validate_suite
+    assert completed[validate_suite].event_id < min(
         event.event_id
         for event in history
         if event.HasField("start_child_workflow_execution_initiated_event_attributes")

@@ -10,10 +10,10 @@ export type PassCriterion = { kind: "verdict" } | { kind: "check"; name: string 
 
 /** What a trial without a usable outcome does to the counts: an eval error is harness noise, left
     out of n, or a fail. An agent error is always a fail: the agent did not finish the task. A trial
-    the experiment stopped, or never ran, is never counted. */
+    the experiment stopped, never ran, or whose task could not load is never counted. */
 export type EvalErrorPolicy = "exclude" | "fail";
 
-export type Outcome = "pass" | "fail" | "agentError" | "evalError" | "stopped" | "notRun";
+export type Outcome = "pass" | "fail" | "agentError" | "evalError" | "taskLoadError" | "stopped" | "notRun";
 
 export interface Options {
   criterion: PassCriterion;
@@ -28,6 +28,8 @@ export function outcomeOf(trial: ExperimentTrialResult, criterion: PassCriterion
       return "agentError";
     case "eval_failed":
       return "evalError";
+    case "task_load_failed":
+      return "taskLoadError";
     case "stopped":
       return "stopped";
     case "not_run":
@@ -47,7 +49,8 @@ export function outcomeOf(trial: ExperimentTrialResult, criterion: PassCriterion
 }
 
 const counted = (outcome: Outcome, policy: EvalErrorPolicy) =>
-  outcome !== "stopped" && outcome !== "notRun" && (outcome !== "evalError" || policy === "fail");
+  outcome !== "stopped" && outcome !== "notRun" && outcome !== "taskLoadError" &&
+  (outcome !== "evalError" || policy === "fail");
 
 /** The trial's outcome when the suite scored it; null otherwise. */
 export const scoredOf = (trial: ExperimentTrialResult): TrialScored | null => (trial.outcome.status === "scored" ? trial.outcome : null);

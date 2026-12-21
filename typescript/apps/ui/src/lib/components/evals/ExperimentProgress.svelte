@@ -43,6 +43,7 @@
     { key: "fail", label: "Failed", n: c.outcomes.fail },
     { key: "agentError", label: "Agent error", n: c.outcomes.agentError },
     { key: "evalError", label: "Eval error", n: c.outcomes.evalError },
+    { key: "taskLoadError", label: "Task load error", n: c.outcomes.taskLoadError },
     { key: "stopped", label: "Stopped", n: c.outcomes.stopped },
     { key: "agent", label: "Agent running", n: c.agentRunning },
     { key: "eval", label: "Eval suite running", n: c.evalRunning },
@@ -269,7 +270,8 @@
     background: var(--error);
   }
 
-  .evalError {
+  .evalError,
+  .taskLoadError {
     background: color-mix(in srgb, var(--text-3) 45%, var(--surface-3));
   }
 

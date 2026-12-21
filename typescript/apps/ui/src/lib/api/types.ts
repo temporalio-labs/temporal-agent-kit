@@ -352,6 +352,12 @@ export interface TrialNotRun {
   status: "not_run";
 }
 
+/** The dataset task could not be loaded before the agent started. */
+export interface TrialTaskLoadFailed {
+  status: "task_load_failed";
+  error: string;
+}
+
 /** The agent failed or ran past the trial's timeout, so nothing was scored. */
 export interface TrialAgentFailed {
   status: "agent_failed";
@@ -388,7 +394,7 @@ export interface TrialStopped {
   eval: WorkflowExecutionRef | null;
 }
 
-export type TrialOutcome = TrialNotRun | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped;
+export type TrialOutcome = TrialNotRun | TrialTaskLoadFailed | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped;
 
 /** One trial and how it ended. */
 export interface ExperimentTrialResult {

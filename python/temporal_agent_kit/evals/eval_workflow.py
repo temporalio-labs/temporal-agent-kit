@@ -14,7 +14,7 @@ from typing import Annotated, Any, ClassVar, Generic, Literal, cast, get_args, g
 
 from pydantic import BaseModel, Field, JsonValue, StrictFloat, StrictInt, TypeAdapter
 from pydantic_core import to_jsonable_python
-from temporalio import workflow
+from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from typing_extensions import TypeVar
 from temporalio.exceptions import (
@@ -71,6 +71,8 @@ visibility listing shows each run's source without reading its history."""
 EVAL_VERDICT_MEMO = f"{AGENT_KIT_MEMO_PREFIX}eval_verdict"
 """The memo key under which a suite run records its verdict as it completes, so a visibility
 listing shows each finished run's verdict without reading its result."""
+
+VALIDATE_EVAL_SUITE_ACTIVITY = "agentkit.eval.validate_suite"
 
 # Suite metadata shared by the decorator, experiment builder, and schema generator.
 _SUITE_DECLARATION = "__agent_kit_eval_suite__"
@@ -443,6 +445,25 @@ def _resolve_suite_checks(
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Check {name!r}: {exc}") from exc
     return resolved
+
+
+class EvalSuiteActivities:
+    def __init__(self, suites: Sequence[type[EvalSuite[Any]]]) -> None:
+        self._suites = dict(_suite_spec(suite) for suite in suites)
+
+    @activity.defn(name=VALIDATE_EVAL_SUITE_ACTIVITY)
+    async def validate(self, suite: str, params: dict[str, JsonValue] | None) -> None:
+        declaration = self._suites.get(suite)
+        if declaration is None:
+            raise ApplicationError(
+                "Eval suite is not registered on this worker",
+                type="EvalSuiteNotRegistered",
+                non_retryable=True,
+            )
+        try:
+            _resolve_suite_checks(declaration, _decode_params(declaration.params, params))
+        except ValueError as exc:
+            raise ApplicationError(str(exc), type="InvalidEvalSuiteParams", non_retryable=True) from exc
 
 
 def _suite_run(

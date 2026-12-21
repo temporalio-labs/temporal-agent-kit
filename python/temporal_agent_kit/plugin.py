@@ -65,7 +65,7 @@ from temporalio.worker import WorkerConfig
 
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
 from temporal_agent_kit.evals.dataset_activities import DatasetActivities
-from temporal_agent_kit.evals.eval_workflow import is_eval_suite
+from temporal_agent_kit.evals.eval_workflow import EvalSuiteActivities, is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
 from temporal_agent_kit.evals.trial_usage import price_usage
@@ -287,8 +287,11 @@ class AgentKitPlugin(SimplePlugin):
                     raise ValueError(f"duplicate Activity name {name!r} in AgentKitPlugin")
                 registered[name] = fn
                 activities.append(fn)
-        if self._dataset_loader is not None and AgentExperiment in workflows:
-            dataset = DatasetActivities(self._dataset_loader, suites)
+        runs_experiments = AgentExperiment in workflows
+        if runs_experiments or runs_suites:
+            activities = _merge_activities(activities, [EvalSuiteActivities(suites).validate, price_usage])
+        if runs_experiments and self._dataset_loader is not None:
+            dataset = DatasetActivities(self._dataset_loader)
             activities = _merge_activities(activities, [dataset.read, dataset.load_task])
         config["activities"] = activities
         return config

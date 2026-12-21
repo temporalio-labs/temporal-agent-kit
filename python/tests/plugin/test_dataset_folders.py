@@ -1,4 +1,3 @@
-import hashlib
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -32,6 +31,7 @@ class TestFolderDatasetLoader(unittest.IsolatedAsyncioTestCase):
         task = await self.loader.load_task(manifest.tasks[0])
         self.assertEqual(task.id, "a-first")
         self.assertEqual(task.instruction, "Give me food options.\n")
+        self.assertIsNone(task.sandbox)
 
     async def test_manifest_controls_order_and_membership(self):
         self.task("first")
@@ -87,8 +87,6 @@ environment_mode = "shared"
 ''',
             encoding="utf-8",
         )
-        (folder / "environment").mkdir()
-        (folder / "environment" / "Dockerfile").write_bytes(b"FROM alpine\n")
         manifest = await self.loader.read_dataset(self.ref)
         [task_ref] = manifest.tasks
         task = await self.loader.load_task(task_ref)
@@ -97,15 +95,13 @@ environment_mode = "shared"
         self.assertEqual(task.agent_timeout, timedelta(seconds=60.5))
         self.assertEqual(task.verifier_timeout, timedelta(seconds=30))
         sandbox = task.sandbox
-        assert sandbox is not None and sandbox.build_context is not None
+        assert sandbox is not None
         self.assertEqual((sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb), (2, 4096, 10240))
         self.assertEqual(sandbox.gpus, 2)
         self.assertEqual(sandbox.docker_image, "python:3.13-slim")
         self.assertEqual(sandbox.build_timeout_sec, 1200)
         self.assertEqual(sandbox.options, {"network": {"mode": "none"}})
-        [build_file] = sandbox.build_context.files
-        self.assertEqual(build_file.path, "Dockerfile")
-        self.assertEqual(build_file.digest, "sha256:" + hashlib.sha256(b"FROM alpine\n").hexdigest())
+        self.assertIsNone(sandbox.sandbox_files_uri)
 
     async def test_invalid_sandbox_settings_fail_when_loading_the_task(self):
         folder = self.task("gpu")

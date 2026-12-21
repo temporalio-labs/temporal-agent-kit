@@ -31,6 +31,7 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     TrialRef,
     TrialScored,
     TrialStopped,
+    TrialTaskLoadFailed,
     WorkflowExecution,
 )
 from temporal_agent_kit.evals.eval_workflow import (
@@ -124,6 +125,7 @@ __all__ = [
     "TrialRef",
     "TrialScored",
     "TrialStopped",
+    "TrialTaskLoadFailed",
     "TrialUsage",
     "WorkflowExecution",
     "model_tokens",

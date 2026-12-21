@@ -227,7 +227,7 @@ interface FigureState {
 
 function figuresOf(result: AgentExperimentResult, matrix: Matrix, criterion: PassCriterion, policy: EvalErrorPolicy, state: FigureState): ProgressFigures {
   const perVariant = matrix.tasks.length * matrix.repetitions;
-  const none = (): Record<Outcome, number> => ({ pass: 0, fail: 0, agentError: 0, evalError: 0, stopped: 0, notRun: 0 });
+  const none = (): Record<Outcome, number> => ({ pass: 0, fail: 0, agentError: 0, evalError: 0, taskLoadError: 0, stopped: 0, notRun: 0 });
   const outcomes = none();
   const byVariant = matrix.variants.map(none);
   const cells = cellsOf(result, matrix, { criterion, policy });

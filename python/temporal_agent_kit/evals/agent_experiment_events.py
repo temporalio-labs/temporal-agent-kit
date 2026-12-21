@@ -24,6 +24,7 @@ __all__ = [
     "TrialEnded",
     "TrialEvalStarted",
     "TrialAgentFailed",
+    "TrialTaskLoadFailed",
     "TrialEvalFailed",
     "TrialNotRun",
     "TrialOutcome",
@@ -63,8 +64,15 @@ class TrialNotRun(BaseModel):
     status: Literal["not_run"] = "not_run"
 
 
+class TrialTaskLoadFailed(BaseModel):
+    """The dataset task could not be loaded before the agent started."""
+
+    status: Literal["task_load_failed"] = "task_load_failed"
+    error: str
+
+
 class TrialAgentFailed(BaseModel):
-    """The task failed to load, or the agent failed or exceeded the trial's timeout."""
+    """The agent failed or exceeded the trial's timeout."""
 
     status: Literal["agent_failed"] = "agent_failed"
     # ``None`` when the agent never started.
@@ -106,7 +114,7 @@ class TrialStopped(BaseModel):
 
 
 TrialOutcome = Annotated[
-    TrialNotRun | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped,
+    TrialNotRun | TrialTaskLoadFailed | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped,
     Field(discriminator="status"),
 ]
 """How a trial ended, by ``status``."""

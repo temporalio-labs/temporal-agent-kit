@@ -6,25 +6,6 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
-class BuildFile(BaseModel):
-    """A file relative to the build context, with its content hash and permissions."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-    path: str
-    digest: str
-    mode: int
-
-
-class BuildContextRef(BaseModel):
-    """Reference to the build files observed while loading a task."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-    task_uri: str = Field(min_length=1)
-    files: tuple[BuildFile, ...] = Field(strict=False)
-
-
 class SandboxConfig(BaseModel):
     """Build inputs, resource settings, agent-specific options, and the sandbox ID."""
 
@@ -32,7 +13,7 @@ class SandboxConfig(BaseModel):
 
     sandbox_id: str | None = Field(default=None, min_length=1)
     docker_image: str | None = Field(default=None, min_length=1)
-    build_context: BuildContextRef | None = None
+    sandbox_files_uri: str | None = Field(default=None, min_length=1)
     cpus: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
     gpus: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, gt=0)

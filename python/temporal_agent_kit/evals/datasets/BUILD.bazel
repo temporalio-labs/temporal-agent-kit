@@ -28,7 +28,6 @@ py_library(
     deps = [
         ":__init__",
         ":dataset_format",
-        "//python/temporal_agent_kit:sandbox",
     ],
 )
 

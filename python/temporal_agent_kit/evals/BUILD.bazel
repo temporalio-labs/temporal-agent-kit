@@ -155,8 +155,6 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":agent_experiment",
-        ":eval_workflow",
-        ":suite_params",
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//temporalio",
     ],

@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -22,14 +21,11 @@ from temporal_agent_kit.evals.datasets import (
     DatasetRef,
     TaskRef,
 )
-from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
-from temporal_agent_kit.evals.suite_params import _decode_params
 
 
 class DatasetActivities:
-    def __init__(self, loader: DatasetLoader, suites: list[type[EvalSuite[Any]]]) -> None:
+    def __init__(self, loader: DatasetLoader) -> None:
         self._loader = loader
-        self._suites = dict(_suite_spec(suite) for suite in suites)
 
     @activity.defn(name=READ_DATASET_ACTIVITY)
     async def read(self, ref: DatasetRef) -> DatasetManifest:
@@ -50,10 +46,6 @@ class DatasetActivities:
             suite = task.eval_suite or default_suite
             if suite is None:
                 raise ValueError("no eval suite selected")
-            if suite not in self._suites:
-                raise ValueError(f"eval suite {suite!r} is not registered on this worker")
-            declaration = self._suites[suite]
-            _resolve_suite_checks(declaration, _decode_params(declaration.params, task.eval_params))
             return LoadedTask(
                 task=ExperimentTask(
                     id=ref.id,

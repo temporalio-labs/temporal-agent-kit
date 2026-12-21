@@ -1,17 +1,15 @@
 """Interpret dataset manifests and task definitions."""
 
-import hashlib
 import math
-import stat
 import tomllib
 from datetime import timedelta
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task, TaskRef
-from temporal_agent_kit.sandbox import BuildContextRef, BuildFile, SandboxConfig
+from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task
+from temporal_agent_kit.sandbox import SandboxConfig
 
 
 class _TaskEntry(BaseModel):
@@ -73,51 +71,8 @@ def parse_manifest(
     return manifest, paths
 
 
-def read_folder_dataset(path: Path) -> DatasetManifest:
-    if path.name == "dataset.toml" and path.is_file():
-        path = path.parent
-    root = path.resolve(strict=True)
-    if not root.is_dir():
-        raise ValueError(f"{root} must be a dataset directory")
-
-    manifest_path = root / "dataset.toml"
-    manifest, paths = parse_manifest(_read_optional(manifest_path), str(manifest_path), root.name)
-    if paths is None:
-        if (root / "instruction.md").exists() or (root / "task.toml").exists():
-            paths = {root.name: PurePosixPath()}
-        else:
-            paths = {
-                folder.name: PurePosixPath(folder.name)
-                for folder in sorted(root.iterdir())
-                if folder.is_dir()
-                and not folder.is_symlink()
-                and ((folder / "instruction.md").exists() or (folder / "task.toml").exists())
-            }
-    tasks = tuple(TaskRef(id=task_id, uri=(root / folder).as_uri()) for task_id, folder in paths.items())
-    return manifest.model_copy(update={"tasks": tasks})
-
-
-def read_folder_task(ref: TaskRef, folder: Path) -> Task:
-    if folder.resolve() != folder or not folder.is_dir():
-        raise ValueError(f"{folder} must be a task directory without symlinks")
-    if (folder / "steps").exists():
-        raise ValueError("multi-step tasks are unsupported")
-    instruction = folder / "instruction.md"
-    if instruction.resolve() != instruction or not instruction.is_file():
-        raise ValueError("instruction.md must be a regular file without symlinks")
-    build_context = None
-    environment = folder / "environment"
-    if environment.exists() or environment.is_symlink():
-        if environment.resolve() != environment or not environment.is_dir():
-            raise ValueError("environment must be a directory without symlinks")
-        build_context = BuildContextRef(task_uri=ref.uri, files=_build_files(environment))
-    return parse_task(
-        ref.id, instruction.read_bytes(), _read_optional(folder / "task.toml"), build_context
-    )
-
-
 def parse_task(
-    task_id: str, instruction: bytes, settings_toml: bytes, build_context: BuildContextRef | None
+    task_id: str, instruction: bytes, settings_toml: bytes, *, sandbox_files_uri: str | None
 ) -> Task:
     text = instruction.decode("utf-8")
     if not text.strip():
@@ -136,11 +91,11 @@ def parse_task(
     _check_fields(settings.verifier, {"timeout_sec", "environment_mode"}, "verifier")
 
     sandbox = None
-    if build_context is not None or settings.environment:
+    if sandbox_files_uri is not None or settings.environment:
         options = settings.environment.copy()
         sandbox = SandboxConfig(
             docker_image=options.pop("docker_image", None),
-            build_context=build_context,
+            sandbox_files_uri=sandbox_files_uri,
             cpus=options.pop("cpus", None),
             gpus=options.pop("gpus", None),
             memory_mb=options.pop("memory_mb", None),
@@ -159,14 +114,6 @@ def parse_task(
     )
 
 
-def _read_optional(path: Path) -> bytes:
-    if not path.exists() and not path.is_symlink():
-        return b""
-    if path.resolve() != path or not path.is_file():
-        raise ValueError(f"{path} must be a regular file without symlinks")
-    return path.read_bytes()
-
-
 def _check_fields(settings: dict[str, Any], allowed: set[str], table: str) -> None:
     if unknown := settings.keys() - allowed:
         raise ValueError(f"Unsupported fields in [{table}]: {', '.join(sorted(unknown))}")
@@ -180,22 +127,3 @@ def _duration(seconds: Any, field: str) -> timedelta | None:
         if duration > timedelta(0):
             return duration
     raise ValueError(f"{field} must be a positive duration in seconds")
-
-
-def _build_files(directory: Path) -> tuple[BuildFile, ...]:
-    files = []
-    for path in sorted(directory.rglob("*")):
-        if not path.is_symlink() and path.is_dir():
-            continue
-        relative_path = path.relative_to(directory).as_posix()
-        if path.resolve() != path or not path.is_file():
-            raise ValueError(f"{relative_path} must be a regular file without symlinks")
-        with path.open("rb") as source:
-            files.append(
-                BuildFile(
-                    path=relative_path,
-                    digest="sha256:" + hashlib.file_digest(source, "sha256").hexdigest(),
-                    mode=stat.S_IMODE(path.stat().st_mode),
-                )
-            )
-    return tuple(files)

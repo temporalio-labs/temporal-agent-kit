@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from temporal_agent_kit.sandbox import BuildFile, SandboxConfig
+from temporal_agent_kit.sandbox import SandboxConfig
 
 
 class DatasetRef(BaseModel):
@@ -18,7 +18,6 @@ class TaskRef(BaseModel):
 
     id: str = Field(min_length=1)
     uri: str = Field(min_length=1)
-    files: tuple[BuildFile, ...] = Field(default=(), strict=False)
 
 
 class DatasetManifest(BaseModel):

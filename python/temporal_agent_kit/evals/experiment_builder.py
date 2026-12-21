@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, Generic, Self, overload
 
-from pydantic import JsonValue, ValidationError
+from pydantic import AliasChoices, BaseModel, JsonValue, RootModel, ValidationError
 from typing_extensions import TypeVar
 
 from temporal_agent_kit.agent_schema import agent_schema
@@ -35,6 +35,27 @@ class _Task:
     data: ExperimentTask
     suite: type[EvalSuite[Any]] | None
     params: EvalSuiteParams | None
+
+
+def _dataset_instruction_field(model: type[BaseModel]) -> str:
+    if len(model.model_fields) != 1 or issubclass(model, RootModel):
+        raise ValueError(f"{model.__qualname__} must declare an object with exactly one string field")
+    field, info = next(iter(model.model_fields.items()))
+    if info.annotation is not str:
+        raise ValueError(f"{model.__qualname__} must declare exactly one string field")
+
+    alias = info.validation_alias
+    if alias is None or model.model_config.get("validate_by_alias") is False:
+        return field
+    choices = alias.choices if isinstance(alias, AliasChoices) else [alias]
+    for choice in choices:
+        if isinstance(choice, str):
+            return choice
+        if len(choice.path) == 1 and isinstance(choice.path[0], str):
+            return choice.path[0]
+    if model.model_config.get("validate_by_name"):
+        return field
+    raise ValueError(f"{model.__qualname__}.{field} must accept the instruction at a top-level key")
 
 
 class ExperimentBuilder(Generic[_D]):
@@ -83,24 +104,14 @@ class ExperimentBuilder(Generic[_D]):
         accepted = agent_handlers(agent).get(name)
         if accepted is None or accepted.method is not handler:
             raise TypeError(f"{name!r} is not an accepted handler on {agent.__qualname__}")
-        model = accepted.input_type
-        if len(model.model_fields) != 1:
-            raise ValueError(f"{model.__qualname__} must declare exactly one string field")
-        field, info = next(iter(model.model_fields.items()))
-        if info.annotation is not str:
-            raise ValueError(f"{model.__qualname__} must declare exactly one string field")
-        properties = model.model_json_schema(
-            by_alias=model.model_config.get("validate_by_alias") is not False
-        ).get("properties", {})
-        if len(properties) != 1:
-            raise ValueError(f"{model.__qualname__}.{field} must have a top-level JSON property")
+        instruction_field = _dataset_instruction_field(accepted.input_type)
         return DatasetExperimentBuilder(
             agent_schema(agent)["agent"],
             agent_task_queue,
             ExperimentDataset(
                 ref=ref,
                 handler=name,
-                instruction_field=next(iter(properties)),
+                instruction_field=instruction_field,
                 load_timeout_seconds=load_timeout_seconds,
             ),
             repetitions=repetitions,
@@ -225,7 +236,7 @@ class ExperimentBuilder(Generic[_D]):
 
 
 class DatasetExperimentBuilder:
-    """Collect variants for a dataset experiment."""
+    """Configure variants and eval suite queues for a dataset experiment."""
 
     def __init__(
         self,
@@ -246,6 +257,13 @@ class DatasetExperimentBuilder:
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
         self._variants: list[AgentVariant] = []
+        self._eval_task_queues: dict[str, str] = {}
+
+    def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
+        """Route tasks that select this suite to the worker polling ``task_queue``."""
+        name, _ = _suite_spec(suite)
+        self._eval_task_queues[name] = task_queue
+        return self
 
     def variant(self, variant: AgentVariant) -> Self:
         self._variants.append(variant)
@@ -256,6 +274,7 @@ class DatasetExperimentBuilder:
             agent=self._agent,
             agent_task_queue=self._agent_task_queue,
             dataset=self._dataset,
+            eval_task_queues=dict(self._eval_task_queues),
             variants=list(self._variants),
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
