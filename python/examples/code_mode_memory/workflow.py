@@ -154,12 +154,18 @@ class CodeModeMemoryAgentWorkflow:
         if ctx.joined_turn:
             self._runner.steer(message.text)
             return TextReply(text="")
+
+        return TextReply(text=await self._handle_chat_turn(message.text))
+
+    @agent.reason_act_loop()
+    async def _handle_chat_turn(self, user_text: str) -> str:
         tools = [function_param(self._code_tool)]
         if self._system_instruction is None:
             self._system_instruction = SYSTEM_INSTRUCTION.format(
                 memory_index=await read_memory_index(self._memory)
             )
-        self._conversation.add_user_text(message.text)
+
+        self._conversation.add_user_text(user_text)
         while True:
             stream = await self._gemini.interactions.create(
                 model=MODEL,
@@ -170,7 +176,8 @@ class CodeModeMemoryAgentWorkflow:
             )
             reply = await self._conversation.read_reply(stream)
             if not reply.function_calls:
-                return TextReply(text=reply.text)
+                return reply.text
+
             self._conversation.add_function_results(
                 await asyncio.gather(*(self._run_one_tool(fc) for fc in reply.function_calls))
             )

@@ -5,11 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock, patch
 
 import pytest
+from claude_agent_sdk import AssistantMessage, StreamEvent, ToolUseBlock
+from temporalio.claude_agent_sdk import TemporalClaudeSDKClient
 from temporalio.client import WorkflowFailureError
 
 from temporal_agent_kit.agent_protocol import (
+    ModelInteraction,
     ModelInteractionStarted,
     ToolApprovalRequested,
     ToolEndEvent,
@@ -71,24 +75,41 @@ async def test_each_tool_runs_and_its_result_reaches_the_model(
 
     # Claude Code sends the model's tool calls before it runs them, named as Agent Kit knows them.
     model_call = of_type(events, ModelInteractionStarted)[0]
+    requester = ModelInteraction(model_interaction_id=model_call.model_interaction_id)
     assert of_type(events, ToolRequested) == [
         ToolRequested(
-            model_interaction_id=model_call.model_interaction_id,
             tool_id=t.tool_id,
             tool_name=t.agent_kit_name,
             tool_input=t.tool_input,
+            parent=requester,
         )
         for t in tools
     ]
     called = {t.tool_id for t in tools}  # Code Mode also reports the tools its script calls
-    assert {e.tool_id: e.tool_name for e in of_type(events, ToolStartEvent) if e.tool_id in called} == {
-        t.tool_id: t.agent_kit_name for t in tools
+    assert {e.tool_id: (e.tool_name, e.parent) for e in of_type(events, ToolStartEvent) if e.tool_id in called} == {
+        t.tool_id: (t.agent_kit_name, requester) for t in tools
     }
     assert {e.tool_id for e in of_type(events, ToolEndEvent)} >= called
     assert_tools_settled(events)
     assert {tool_id: (r.is_error, r.content.strip()) for tool_id, r in results.items()} == {
         t.tool_id: (False, t.result) if t is not CODE_MODE else (False, f"result: {t.result!r}") for t in tools
     }
+
+
+async def test_subagent_tool_after_parent_message_stop() -> None:
+    messages = [
+        StreamEvent(uuid="start", session_id="session", event={"type": "message_start", "message": {"id": "parent"}}),
+        AssistantMessage(model="test", content=[ToolUseBlock(id="agent", name="Agent", input={})]),
+        StreamEvent(uuid="stop", session_id="session", event={"type": "message_stop"}),
+        AssistantMessage(
+            model="test", parent_tool_use_id="agent", content=[ToolUseBlock(id="child", name="Bash", input={})]
+        ),
+    ]
+    client = ClientSetup().build(Mock())
+
+    with patch.object(TemporalClaudeSDKClient, "receive_messages") as receive:
+        receive.return_value.__aiter__.return_value = messages
+        assert [message async for message in client.receive_messages()] == messages
 
 
 async def test_a_built_in_tools_end_carries_its_response(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
