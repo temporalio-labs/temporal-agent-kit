@@ -77,6 +77,20 @@ rules = ["../scripts/lint/rules"]
     assert manifest.default_eval_suite == "DefaultEvals"
 
 
+@pytest.mark.parametrize(
+    ("settings", "field"),
+    [
+        ("[dataset]\nname = 123\n", "dataset.name"),
+        ("[eval]\ndefault_suite = false\n", "eval.default_suite"),
+    ],
+)
+async def test_invalid_manifest_fields_report_their_location(tmp_path, settings, field):
+    (tmp_path / "dataset.toml").write_text(settings, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=field):
+        await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
+
+
 async def test_sandbox_eval_and_timeout_settings_are_normalized(tmp_path):
     _task(
         tmp_path,
@@ -119,14 +133,20 @@ environment_mode = "shared"
     assert sandbox.sandbox_files_uri is None
 
 
-async def test_invalid_sandbox_settings_fail_when_loading_the_task(tmp_path):
-    _task(tmp_path, "gpu", settings="[environment]\ngpus = -1\n")
-    loader = FolderDatasetLoader()
-    manifest = await loader.read_dataset(DatasetRef(uri=tmp_path.as_uri()))
-    [task_ref] = manifest.tasks
+@pytest.mark.parametrize(
+    ("settings", "field"),
+    [
+        ("[environment]\ngpus = -1\n", "environment.gpus"),
+        ("[eval]\nsuite = false\n", "eval.suite"),
+        ("[agent]\ntimeout_sec = true\n", "agent.timeout_sec"),
+        ('[verifier]\ntimeout_sec = "30"\n', "verifier.timeout_sec"),
+    ],
+)
+async def test_invalid_task_fields_report_their_location(tmp_path, settings, field):
+    _task(tmp_path, "food", settings=settings)
 
-    with pytest.raises(ValueError, match="gpus"):
-        await loader.load_task(task_ref)
+    with pytest.raises(ValueError, match=field):
+        await _load_only_task(tmp_path)
 
 
 async def test_verifier_environment_mode_does_not_change_the_task(tmp_path):
