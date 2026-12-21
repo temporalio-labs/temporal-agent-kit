@@ -76,8 +76,9 @@ params = { expected = "paris" }
 cpus = 2
 memory_mb = 4096
 storage_mb = 10240
-gpus = 0
+gpus = 2
 build_timeout_sec = 1200
+network = { mode = "none" }
 [agent]
 timeout_sec = 60.5
 [verifier]
@@ -96,14 +97,16 @@ environment_mode = "shared"
         sandbox = task.sandbox
         assert sandbox is not None and sandbox.build_context is not None
         self.assertEqual((sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb), (2, 4096, 10240))
+        self.assertEqual(sandbox.gpus, 2)
         self.assertEqual(sandbox.build_timeout, timedelta(seconds=1200))
+        self.assertEqual(sandbox.options, {"network": {"mode": "none"}})
         [build_file] = sandbox.build_context.files
         self.assertEqual(build_file.path, "Dockerfile")
         self.assertEqual(build_file.sha256, hashlib.sha256(b"FROM alpine\n").hexdigest())
 
-    async def test_reports_unsupported_requirements_with_task_name(self):
+    async def test_reports_invalid_sandbox_settings_with_task_name(self):
         folder = self.task("gpu")
-        (folder / "task.toml").write_text("[environment]\ngpus = 1\n", encoding="utf-8")
+        (folder / "task.toml").write_text("[environment]\ngpus = -1\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"(?s)Task 'gpu'.*environment.gpus"):
             await self.loader.load_task(self.ref, "gpu")
 
@@ -135,16 +138,16 @@ environment_mode = "shared"
         folder = self.task("sandbox")
         environment = folder / "environment"
         environment.mkdir()
-        dockerfile = environment / "Dockerfile"
-        dockerfile.write_text("FROM alpine\n", encoding="utf-8")
+        compose = environment / "compose.yaml"
+        compose.write_text("services:\n  app:\n    image: alpine\n", encoding="utf-8")
         task = await self.loader.load_task(self.ref, "sandbox")
         assert task.sandbox is not None
         context = task.sandbox.build_context
         assert context is not None
         async with self.loader.stage_build_context(context) as staged:
-            self.assertEqual((staged / "Dockerfile").read_bytes(), dockerfile.read_bytes())
+            self.assertEqual((staged / "compose.yaml").read_bytes(), compose.read_bytes())
         self.assertFalse(staged.exists())
-        dockerfile.write_text("FROM busybox\n", encoding="utf-8")
+        compose.write_text("services:\n  app:\n    image: busybox\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "changed after preparation"):
             async with self.loader.stage_build_context(context):
                 self.fail("Changed build context was staged")

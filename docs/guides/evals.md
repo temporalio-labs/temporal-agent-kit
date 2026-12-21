@@ -448,18 +448,24 @@ class StartupData(BaseModel):
 ```
 
 `SandboxConfig` contains the sandbox ID, a container image or build context,
-CPU, memory, disk space, and a build timeout. When starting an agent directly,
-supply the sandbox ID in this config. Inline experiment variants can use
-`TRIAL_UUID` for `sandbox.sandbox_id`.
+CPU and GPU counts, memory, disk space, a build timeout, and additional
+`options`. When starting an agent directly, supply the sandbox ID in this
+config. Inline experiment variants can use `TRIAL_UUID` for `sandbox.sandbox_id`.
 
 For a dataset task with sandbox settings, the loader returns a `SandboxConfig`
 without an ID. The experiment fills in the trial UUID and supplies the config
 as `sandbox` on the agent's startup model. This config takes precedence
 over a variant's `sandbox` value. The build context identifies the dataset task
 and records each build file's path, content hash, and permissions. Use the
-loader's `stage_build_context` to retrieve and verify the files before building
-the image. Evaluators use `evaluation.trial_uuid` to open the same sandbox.
-The sandbox integration handles teardown after verification.
+loader's `stage_build_context` to retrieve and verify the files before
+provisioning.
+
+In `@agent.setup`, validate the settings and build files together before
+provisioning. For example, if the agent cannot start a Compose sandbox with
+GPUs, raise a non-retryable `temporalio.exceptions.ApplicationError` with that
+reason. The experiment reports the message in that trial's `agent_failed`
+result. Evaluators use `evaluation.trial_uuid` to open the same sandbox. The
+agent's sandbox integration handles teardown after verification.
 
 ### Datasets
 
@@ -525,16 +531,16 @@ For tasks that need a sandbox or their own timeouts, `task.toml` accepts these f
 
 | Table | Fields |
 | --- | --- |
-| `[environment]` | `docker_image`, `cpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `gpus` (only `0`) |
+| `[environment]` | `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, and `build_timeout_sec`. Additional JSON-compatible fields go into `SandboxConfig.options`. |
 | `[agent]` | `timeout_sec` |
 | `[verifier]` | `timeout_sec` |
 
-Place a `Dockerfile` and its build context in the task's `environment/` directory
-to build an image. The loader records the hash and permissions of each build file.
+Place files the agent needs to provision the sandbox, such as a `Dockerfile` or
+`compose.yaml`, in the task's `environment/` directory. The loader records the
+hash and permissions of each file.
 Verification uses the agent's sandbox. The built-in loaders treat
 `[verifier].environment_mode` as source metadata. They reject a dedicated
-`[verifier.environment]` configuration, multi-step tasks, Compose sandboxes,
-and GPU allocation.
+`[verifier.environment]` configuration and multi-step tasks.
 
 #### Supported loaders
 

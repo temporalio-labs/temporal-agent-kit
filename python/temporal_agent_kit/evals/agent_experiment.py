@@ -578,6 +578,8 @@ def _failure_message(
     if deadline_expired or isinstance(exc, TimeoutError):
         return f"Trial exceeded its {trial_budget.total_seconds():g}s timeout"
     cause = exc.cause
+    if isinstance(cause, ActivityError):
+        cause = cause.cause or cause
     return _error_message(cause) if cause is not None else exc.message
 
 

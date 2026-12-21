@@ -53,12 +53,15 @@ class _Manifest(_Settings):
 
 
 class _Environment(_Settings):
+    model_config = ConfigDict(extra="allow")
+    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
+
     docker_image: str | None = Field(default=None, min_length=1)
     cpus: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+    gpus: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, gt=0)
     storage_mb: int | None = Field(default=None, gt=0)
     build_timeout_sec: _Seconds | None = None
-    gpus: Annotated[int, Field(ge=0, le=0)] = 0
 
 
 class _Agent(_Settings):
@@ -212,9 +215,6 @@ def _sandbox_config(
     if directory.exists() or directory.is_symlink():
         if directory.is_symlink() or not directory.is_dir():
             raise ValueError("environment must be a directory without symlinks")
-        compose_names = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
-        if any((directory / name).exists() for name in compose_names):
-            raise ValueError("Compose sandboxes are unsupported")
         build_context = BuildContextRef(
             dataset=ref, task_id=task_id, files=_build_files(directory)
         )
@@ -224,14 +224,15 @@ def _sandbox_config(
         image=settings.docker_image,
         build_context=build_context,
         cpus=settings.cpus,
+        gpus=settings.gpus,
         memory_mb=settings.memory_mb,
         storage_mb=settings.storage_mb,
         build_timeout=_duration(settings.build_timeout_sec),
+        options=settings.model_extra or {},
     )
 
 
 def _build_files(directory: Path) -> tuple[BuildFile, ...]:
-    _file(directory, directory / "Dockerfile")
     files = []
     for path in sorted(directory.rglob("*")):
         if not path.is_symlink() and path.is_dir():
@@ -253,7 +254,7 @@ def _stage(path: Path, context: BuildContextRef, target: Path) -> None:
     if folder is None:
         raise ValueError(f"Build context task {context.task_id!r} is no longer in the dataset")
     source = folder / "environment"
-    if source.is_symlink() or _build_files(source) != context.files:
+    if source.is_symlink() or not source.is_dir() or _build_files(source) != context.files:
         raise ValueError(f"Build context for task {context.task_id!r} changed after preparation")
     shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
     if _build_files(target) != context.files:

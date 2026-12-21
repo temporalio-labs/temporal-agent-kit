@@ -103,6 +103,20 @@ class Prompt(BaseModel):
     text: str = Field(min_length=5)
 
 
+@activity.defn
+async def validate_test_sandbox(sandbox: SandboxConfig) -> None:
+    if (
+        sandbox.gpus
+        and sandbox.build_context is not None
+        and any(file.path == "compose.yaml" for file in sandbox.build_context.files)
+    ):
+        raise ApplicationError(
+            "This agent cannot provision GPUs with Compose",
+            type="UnsupportedSandboxConfig",
+            non_retryable=True,
+        )
+
+
 @agent.defn
 class ExperimentTestAgent:
     @agent.init
@@ -113,6 +127,14 @@ class ExperimentTestAgent:
             stream=WorkflowStream(),
             approval_policy_default=ToolApprovalPolicy.allow_tools([]),
         )
+
+    @agent.setup
+    async def setup(self) -> None:
+        sandbox = self._settings.sandbox
+        if sandbox is not None:
+            await workflow.execute_activity(
+                validate_test_sandbox, sandbox, start_to_close_timeout=timedelta(seconds=5)
+            )
 
     @agent.accepts
     async def reply(self, request: Request) -> Reply:
@@ -297,6 +319,7 @@ async def experiment_env():
                 client,
                 task_queue="experiment-agents",
                 workflows=[ExperimentTestAgent],
+                activities=[validate_test_sandbox],
                 workflow_runner=UnsandboxedWorkflowRunner(),
             ),
             Worker(
@@ -1478,14 +1501,21 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_handler_validation_reports_the_agent_failure_per_trial(experiment_env, tmp_path):
+async def test_dataset_reports_agent_setup_and_handler_errors(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text(
         '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
     )
-    for task_id, instruction in (("short", "no"), ("valid", "alpha")):
+    for task_id, instruction in (("short", "no"), ("gpu-compose", "alpha"), ("valid", "alpha")):
         folder = tmp_path / task_id
         folder.mkdir()
         (folder / "instruction.md").write_text(instruction, encoding="utf-8")
+    gpu_compose = tmp_path / "gpu-compose"
+    (gpu_compose / "task.toml").write_text("[environment]\ngpus = 1\n", encoding="utf-8")
+    environment = gpu_compose / "environment"
+    environment.mkdir()
+    (environment / "compose.yaml").write_text(
+        "services:\n  app:\n    image: alpine\n", encoding="utf-8"
+    )
 
     queue = "dataset-validation"
     request = (
@@ -1495,7 +1525,7 @@ async def test_dataset_handler_validation_reports_the_agent_failure_per_trial(ex
             handler=ExperimentTestAgent.reply_to_prompt,
             agent_task_queue="experiment-agents",
         )
-        .variant(AgentVariant(id="baseline"))
+        .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
         .build()
     )
     async with Worker(
@@ -1515,6 +1545,11 @@ async def test_dataset_handler_validation_reports_the_agent_failure_per_trial(ex
     assert isinstance(failure, TrialAgentFailed)
     assert failure.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
     assert "String should have at least 5 characters" in failure.error
+    unsupported = outcomes["gpu-compose"]
+    assert isinstance(unsupported, TrialAgentFailed)
+    assert unsupported.error == (
+        "UnsupportedSandboxConfig: This agent cannot provision GPUs with Compose"
+    )
     assert isinstance(outcomes["valid"], TrialScored)
 
 
