@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -41,7 +42,11 @@ def _metrics_of(paths: tuple[Path, ...], loaded: list[Registrations]) -> Registe
     return metrics
 
 
-def create_app(*registry_paths: Path, registry_store_endpoint: str | None = None) -> "FastAPI":
+def create_app(
+    *registry_paths: Path,
+    registry_store_endpoint: str | None = None,
+    experiment_task_queues: Sequence[str] = (),
+) -> "FastAPI":
     """Build the packaged harness web app, registering the agents and eval suites of
     ``registry_paths`` when it starts.
 
@@ -65,6 +70,7 @@ def create_app(*registry_paths: Path, registry_store_endpoint: str | None = None
     )
     return create_agent_kit_app(
         registrations=registrations,
+        experiment_task_queues=experiment_task_queues,
         registry_store=(
             workflow_registry_store
             if registry_store_endpoint is None
@@ -92,6 +98,7 @@ def warn_without_console() -> None:
 def run_server(
     *registry_paths: Path,
     registry_store_endpoint: str | None = None,
+    experiment_task_queues: Sequence[str] = (),
     host: str = "0.0.0.0",
     port: int = 8000,
 ) -> None:
@@ -107,7 +114,11 @@ def run_server(
             "uv add 'temporal-agent-kit[ui]'"
         ) from exc
 
-    app = create_app(*registry_paths, registry_store_endpoint=registry_store_endpoint)
+    app = create_app(
+        *registry_paths,
+        registry_store_endpoint=registry_store_endpoint,
+        experiment_task_queues=experiment_task_queues,
+    )
     warn_without_console()
 
     # Pre-flight the Temporal connection. The app connects inside its ASGI lifespan, where a

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -206,6 +206,7 @@ def create_agent_kit_app(
     static_dir: Path | str | None = None,
     index_file: str = "index.html",
     states_file: str | None = None,
+    experiment_task_queues: Sequence[str] = (),
     large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,
 ) -> FastAPI:
     """Create the reusable harness web API.
@@ -221,6 +222,7 @@ def create_agent_kit_app(
             the packaged Vite UI is served if it is present in the installed package.
         index_file: File in ``static_dir`` served from ``/``.
         states_file: Optional file in ``static_dir`` served from ``/states``.
+        experiment_task_queues: Additional task queues from which to display experiments.
         large_payload_offload: Where oversized payloads are offloaded, forwarded to
             ``AgentKitPlugin``. Must match what every agent worker uses, or this server can't
             read their payloads. The default is single-host only; build
@@ -268,6 +270,10 @@ def create_agent_kit_app(
     async def current_registry() -> AgentRegistry:
         store: AgentRegistryStore = app.state.registry_store
         return registry_view((await store.read()).snapshot)
+
+    async def visible_experiment_queues() -> set[str]:
+        registry = await current_registry()
+        return {suite.task_queue for suite in registry.eval_suites}.union(experiment_task_queues)
 
     app = FastAPI(lifespan=lifespan)
     # Filled at startup; None means the Temporal Web UI's address is unknown.
@@ -479,12 +485,12 @@ def create_agent_kit_app(
         page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
         page_token: str | None = None,
     ):
-        """One page of the experiments on the registered suites' task queues, newest first,
+        """One page of the experiments on the console's task queues, newest first,
         whoever started them. Pass ``next_page_token`` back as ``page_token`` for the next; it
         is ``null`` on the last page."""
         page = await list_experiments(
             app.state.temporal,
-            await current_registry(),
+            await visible_experiment_queues(),
             page_size=page_size,
             page_token=page_token,
         )
@@ -520,7 +526,7 @@ def create_agent_kit_app(
         its type and carrying its ``timestamp`` and the ``resume_offset`` to reconnect from.
         Follows a running experiment until it ends; replays a closed one's and ends."""
         events = await experiment_events(
-            app.state.temporal, await current_registry(), workflow_id, from_offset
+            app.state.temporal, await visible_experiment_queues(), workflow_id, from_offset
         )
         if events is None:
             raise HTTPException(status_code=404, detail=f"No experiment {workflow_id!r}.")
@@ -540,7 +546,7 @@ def create_agent_kit_app(
         were in flight and not started."""
         ack = await stop_experiment(
             app.state.temporal,
-            await current_registry(),
+            await visible_experiment_queues(),
             workflow_id,
             req or StopExperimentRequest(),
         )
@@ -553,7 +559,7 @@ def create_agent_kit_app(
         """One experiment with its input, and its result once it completes or why it failed:
         ``run_id``'s, or the workflow ID's latest run."""
         detail = await get_experiment(
-            app.state.temporal, await current_registry(), workflow_id, run_id
+            app.state.temporal, await visible_experiment_queues(), workflow_id, run_id
         )
         if detail is None:
             raise HTTPException(status_code=404, detail=f"No experiment {workflow_id!r}.")

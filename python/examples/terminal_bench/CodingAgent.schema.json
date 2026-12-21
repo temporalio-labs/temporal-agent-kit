@@ -1,0 +1,204 @@
+{
+  "agent": "CodingAgent",
+  "source": "examples.terminal_bench.workflow:CodingAgent",
+  "init_data": {
+    "data": {
+      "$ref": "#/$defs/ModelVariant"
+    },
+    "required": true
+  },
+  "handlers": {
+    "solve": {
+      "description": "Complete the coding task in the workspace created during setup.",
+      "mid_turn": "reject",
+      "input": {
+        "$ref": "#/$defs/CodingTask"
+      },
+      "output": {
+        "$ref": "#/$defs/TextReply"
+      }
+    }
+  },
+  "states": {},
+  "$defs": {
+    "CodingTask": {
+      "description": "Instructions loaded from the benchmark task.",
+      "properties": {
+        "instructions": {
+          "title": "Instructions",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instructions"
+      ],
+      "title": "CodingTask",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "ModelVariant": {
+      "description": "The model, optional prompt addendum, and sandbox supplied by the experiment.",
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxConfig"
+        },
+        "additional_instructions": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Additional Instructions"
+        }
+      },
+      "required": [
+        "model",
+        "sandbox"
+      ],
+      "title": "ModelVariant",
+      "type": "object"
+    },
+    "SandboxConfig": {
+      "additionalProperties": false,
+      "description": "Build inputs, resource settings, agent-specific options, and the sandbox ID.",
+      "properties": {
+        "sandbox_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sandbox Id"
+        },
+        "docker_image": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Docker Image"
+        },
+        "sandbox_files_uri": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sandbox Files Uri"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpus"
+        },
+        "gpus": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gpus"
+        },
+        "memory_mb": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Memory Mb"
+        },
+        "storage_mb": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Storage Mb"
+        },
+        "build_timeout_sec": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 86400000000000.0,
+              "minimum": 1e-06,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Build Timeout Sec"
+        },
+        "options": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Options",
+          "type": "object"
+        }
+      },
+      "title": "SandboxConfig",
+      "type": "object"
+    },
+    "TextReply": {
+      "description": "A free-form natural-language reply (the output of a plain chat handler).",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextReply",
+      "type": "object"
+    }
+  }
+}

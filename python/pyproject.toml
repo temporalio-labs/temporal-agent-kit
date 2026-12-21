@@ -140,7 +140,9 @@ examples = [
     "jsonschema>=4.23",  # the web app's eval params validation, as in the ui extra
     "openai>=3.8.0",  # direct Responses API calls in the OpenAI Hello evaluators
     "openai-agents>=0.22.0",  # the OpenAI Agents SDK example (examples/openai_hello, examples/react_agent)
-    "pydantic-ai-slim[temporal]>=2.53",  # the Pydantic AI example (examples/pydantic_ai_hello)
+    "pydantic-ai-slim[anthropic,temporal]>=2.53",  # Pydantic AI in the hello and Terminal-Bench examples
+    "anthropic>=1.15,<2",  # the Pydantic AI Anthropic adapter constructs v1 request types
+    "modal==1.7.1",  # sandbox SDK used by the Terminal-Bench example
     "strands-agents>=1.64.0",  # the Strands Agents example (examples/strands_hello)
     "botocore>=1.40.61,<2",
     "mcp-types>=2.2.0,<3",
