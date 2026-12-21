@@ -448,7 +448,7 @@ class StartupData(BaseModel):
 ```
 
 `SandboxConfig` contains the sandbox ID, `docker_image`, `sandbox_files_uri`,
-resource settings, `build_timeout_sec`, and additional `options`. When starting
+resource settings, `build_timeout_sec`, and any agent-specific fields. When starting
 an agent directly, supply the sandbox ID in this config. Inline experiment
 variants can use `TRIAL_UUID` for `sandbox.sandbox_id`.
 
@@ -469,14 +469,15 @@ agent's sandbox integration handles teardown after verification.
 
 ### Datasets
 
-Pass a `DatasetRef` to `ExperimentBuilder.from_dataset()` to load an experiment's
-tasks on the worker. For inline tasks, use `ExperimentBuilder.task()`.
+Pass a `DatasetRef` to `ExperimentBuilder.from_dataset()` to run an experiment
+from a dataset.
 
 #### Define a dataset
 
 The built-in loaders read the same layout. Put each task's prompt in
-`instruction.md`. Add `task.toml` for per-task settings and `dataset.toml` at
-the dataset root for dataset metadata, a default suite, or an explicit task list.
+`instruction.md`. Use `task.toml` for per-task settings. Add an optional
+`dataset.toml` at the dataset root for metadata, a default suite, or an explicit
+task list.
 
 ```text
 support/
@@ -488,9 +489,9 @@ support/
     └── task.toml
 ```
 
-In `dataset.toml`, list `[[tasks]]` in experiment order. If you
-omit the list, the loader discovers immediate child task folders in directory-name order.
-You can also use a single task folder as the dataset root.
+In `dataset.toml`, list `[[tasks]]` in experiment order. If you omit the file or
+the task list, the loader discovers immediate child task folders in directory-name
+order. You can also use a single task folder as the dataset root.
 
 ```toml
 [dataset]
@@ -521,24 +522,21 @@ suite = "ShortAnswerEvals"
 max_words = 20
 ```
 
-The worker uses `[eval].suite` from `task.toml` when set, and falls back to
-`[eval].default_suite` from `dataset.toml`. Suite names are Workflow Types.
+Set `[eval].suite` in each `task.toml` unless `dataset.toml` supplies
+`[eval].default_suite`. The task's suite takes precedence. Use the suite's
+Workflow Type as its name.
 
 For tasks that need a sandbox or their own timeouts, `task.toml` accepts these fields.
 
 | Table | Fields |
 | --- | --- |
-| `[environment]` | `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, and `build_timeout_sec`. Additional JSON-compatible fields go into `SandboxConfig.options`. |
+| `[environment]` | `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, and `build_timeout_sec`. Additional JSON-compatible fields keep their names in `SandboxConfig`. |
 | `[agent]` | `timeout_sec` |
 | `[verifier]` | `timeout_sec` |
 
 Set `docker_image` to reference a prebuilt image. Put files such as a `Dockerfile`
 or `compose.yaml` in the task's `environment/` directory when the agent needs
-build inputs. A task can provide both. The agent decides how to use the image
-and build inputs.
-Verification uses the agent's sandbox. The built-in loaders treat
-`[verifier].environment_mode` as source metadata. They reject a dedicated
-`[verifier.environment]` configuration and multi-step tasks.
+build inputs. To use these settings, [declare `sandbox` in the agent's startup model](#provision-a-trial-sandbox).
 
 #### Supported loaders
 
@@ -547,16 +545,12 @@ Verification uses the agent's sandbox. The built-in loaders treat
 | `FolderDatasetLoader()` | An absolute `file:///...` URI pointing to a task folder, dataset directory, or `dataset.toml`. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
 | `GitHubDatasetLoader()` | `github://owner/repo@<full-commit-sha>/path` with a public repository, a 40-character commit SHA, and an optional path to a task folder, dataset directory, or `dataset.toml`. |
 
-Trusted local datasets can use symlinks to share task folders, files, and sandbox build directories.
-
 #### Register and use a loader
 
-Install `temporal-agent-kit[experiments]` on the experiment worker to include cost
-estimates. Register `AgentExperiment` on the experiment worker and pass one
-loader instance to its `AgentKitPlugin`. Register each eval suite and its
-evaluators on the worker that will run it. Suites use the experiment's task queue
-by default. Use `.eval_suite(Suite, task_queue=...)` to route a suite to another
-worker. The dataset still selects the suite by name.
+Register `AgentExperiment` and pass a loader to `AgentKitPlugin` on the
+experiment worker. Register each suite and its evaluators on the worker that
+runs them. To route a suite to a different queue, use
+`.eval_suite(Suite, task_queue=...)`.
 
 ```python
 from temporal_agent_kit.evals import FolderDatasetLoader
@@ -566,11 +560,6 @@ loader = FolderDatasetLoader()
 experiment_plugin = AgentKitPlugin(dataset_loader=loader)
 eval_plugin = AgentKitPlugin(evaluators=ShortAnswerEvals.evaluators)
 ```
-
-Use the same plugin registration for any loader. Pass a matching URI when building
-the request. The agent must accept the selected handler, and the handler's input
-model must have one string field that accepts the task instruction at a top-level
-key. The builder uses the model's validation aliases and field-name settings.
 
 ```python
 from uuid import uuid4
@@ -593,45 +582,17 @@ result = await client.execute_workflow(
 )
 ```
 
-The experiment records the dataset manifest and its ordered task references in
-Workflow history. Before a task's first agent starts, the experiment worker loads
-the task and the selected eval worker validates the suite registration and
-parameters. All variants and repetitions share this preparation. If loading or
-validation fails, the task's trials report `task_load_failed` and are excluded
-from agent scores. The same outcome applies if the task's combined timeouts
-exceed the supported duration. If the experiment worker cannot read the dataset
-manifest or discover the tasks, the experiment fails with
-`DatasetPreparationFailed` before creating trials. The agent validates the
-resulting payload against its handler's Pydantic model.
-
-For GitHub datasets, the loader checks for `dataset.toml` first, then requests one
-recursive directory listing and records task file metadata in the task references.
-If GitHub truncates the listing, dataset preparation fails. Workers
-fetch each task's instruction and settings from GitHub's raw file host when the
-task starts. GitHub allows [60 unauthenticated API requests per hour per IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
-The sandbox's `sandbox_files_uri` points to the task's `environment/` directory
-at that same commit.
-`load_timeout_seconds` applies separately to manifest loading, each task load,
-and validation on the eval worker. It is independent of the agent and verifier
-budgets. Loading the manifest or a task is tried up to three times, and each
-attempt can take a third of `load_timeout_seconds`.
-Direct Workflow callers set exactly one field on `AgentExperimentInput`. Pass a
-list of `ExperimentTask` values in `tasks` or an `ExperimentDataset` in `dataset`.
-Use `eval_task_queues` to override the queue by suite name in either case.
-
-For tasks with sandbox requirements, [declare `sandbox` in the agent's startup model](#provision-a-trial-sandbox).
-The verifier budget caps the eval child Workflow.
+Set `load_timeout_seconds` on `from_dataset()` to adjust the timeout for
+loading the dataset, loading each task, and validating its eval suite.
 
 #### Create a loader
 
-Implement `async read_dataset(ref)` and `async load_task(ref)` to use a class
-as a `DatasetLoader` with `AgentKitPlugin(dataset_loader=...)`. Your loader
-defines which URIs it accepts. Return a `DatasetManifest` with ordered
-`TaskRef` values, then resolve each `TaskRef` to a `Task` when requested. Each
-`Task` has a unique ID and an instruction, with optional suite settings,
-sandbox configuration, and timeouts.
+Implement `async read_dataset(ref)` to return a `DatasetManifest` with ordered
+`TaskRef` values. Implement `async load_task(ref)` to turn each `TaskRef` into
+a `Task`.
 
-For example, register `SupportDatasetLoader()` and build an experiment with
+Register a custom loader with `AgentKitPlugin(dataset_loader=...)`. For the
+example below, register `SupportDatasetLoader()` and use
 `DatasetRef(uri="memory:support")`.
 
 ```python
@@ -654,37 +615,10 @@ class SupportDatasetLoader:
         return Task(id=ref.id, instruction="Explain Workflows.")
 ```
 
-If `read_dataset` learns something that `load_task` needs, record it in each
-reference's `loader_data` rather than on the loader, since another worker may load
-the task. Declare its type, such as a Pydantic model, in both signatures. The
-experiment keeps the data in Workflow history, and the worker validates it as the
-type `load_task` declares.
-
-```python
-from pydantic import BaseModel
-
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
-
-
-class TicketRow(BaseModel):
-    row: int
-
-
-class TicketDatasetLoader:
-    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[TicketRow]:
-        return DatasetManifest[TicketRow](
-            name="tickets",
-            default_eval_suite="ShortAnswerEvals",
-            tasks=(
-                TaskRef[TicketRow](
-                    id="refund", uri="tickets:refund", loader_data=TicketRow(row=3)
-                ),
-            ),
-        )
-
-    async def load_task(self, ref: TaskRef[TicketRow]) -> Task:
-        return Task(id=ref.id, instruction=await read_ticket(ref.loader_data.row))
-```
+To pass data from `read_dataset` to `load_task`, set `TaskRef.loader_data`
+and use the same type in both signatures. For example, return
+`DatasetManifest[TicketRow]` from `read_dataset` and accept `TaskRef[TicketRow]`
+in `load_task`, where `TicketRow` is your Pydantic model.
 
 ### Experiment results
 

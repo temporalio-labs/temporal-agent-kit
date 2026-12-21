@@ -92,17 +92,9 @@ def parse_task(
 
     sandbox = None
     if sandbox_files_uri is not None or settings.environment:
-        options = settings.environment.copy()
-        sandbox = SandboxConfig(
-            docker_image=options.pop("docker_image", None),
-            sandbox_files_uri=sandbox_files_uri,
-            cpus=options.pop("cpus", None),
-            gpus=options.pop("gpus", None),
-            memory_mb=options.pop("memory_mb", None),
-            storage_mb=options.pop("storage_mb", None),
-            build_timeout_sec=options.pop("build_timeout_sec", None),
-            options=options,
-        )
+        if reserved := settings.environment.keys() & {"sandbox_id", "sandbox_files_uri"}:
+            raise ValueError(f"Reserved fields in [environment]: {', '.join(sorted(reserved))}")
+        sandbox = SandboxConfig(sandbox_files_uri=sandbox_files_uri, **settings.environment)
     return Task(
         id=task_id,
         instruction=text,

@@ -2056,6 +2056,7 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
         "[environment]\n"
         'docker_image = "alpine"\n'
         "build_timeout_sec = 20\ncpus = 2\nmemory_mb = 4096\nstorage_mb = 10240\n"
+        'network = { mode = "none" }\n'
         "[agent]\ntimeout_sec = 30\n",
         encoding="utf-8",
     )
@@ -2104,6 +2105,7 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
         assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
         assert sandbox.docker_image == "alpine"
         assert sandbox.build_timeout_sec == 20
+        assert sandbox.model_extra == {"network": {"mode": "none"}}
         assert sandbox.sandbox_files_uri == (tmp_path.resolve() / "environment").as_uri()
     history = (await handle.fetch_history()).events
     [input_payload] = await experiment_env.data_converter.decode(

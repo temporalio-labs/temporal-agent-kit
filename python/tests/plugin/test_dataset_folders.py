@@ -35,7 +35,10 @@ async def test_task_folders_are_discovered_in_name_order(tmp_path):
 
 
 async def test_a_task_folder_is_a_dataset_of_one_task(tmp_path):
-    task = await _load_only_task(_task(tmp_path, "food"))
+    folder = _task(tmp_path, "food")
+    (folder / "steps").mkdir()
+    (folder / "steps" / "one.md").write_text("Step one.\n", encoding="utf-8")
+    task = await _load_only_task(folder)
 
     assert task.id == "food"
     assert task.instruction == "Give me food options.\n"
@@ -112,7 +115,7 @@ environment_mode = "shared"
     assert sandbox.gpus == 2
     assert sandbox.docker_image == "python:3.13-slim"
     assert sandbox.build_timeout_sec == 1200
-    assert sandbox.options == {"network": {"mode": "none"}}
+    assert sandbox.model_extra == {"network": {"mode": "none"}}
     assert sandbox.sandbox_files_uri is None
 
 

@@ -20,7 +20,7 @@ _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
 
 
 # The names a dataset or task is read from; a listing keeps only these entries.
-_LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment", "steps"}
+_LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment"}
 
 
 class GitEntry(BaseModel):
@@ -41,7 +41,6 @@ class GitHubTaskFiles(BaseModel):
     instruction: GitEntry | None = None
     settings: GitEntry | None = None
     environment: GitEntry | None = None
-    steps: GitEntry | None = None
 
 
 class GitHubDatasetLoader:
@@ -110,15 +109,12 @@ def _task_files(folder: PurePosixPath, entries: dict[PurePosixPath, GitEntry]) -
         instruction=entries.get(folder / "instruction.md"),
         settings=entries.get(folder / "task.toml"),
         environment=entries.get(folder / "environment"),
-        steps=entries.get(folder / "steps"),
     )
 
 
 def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
     repository, revision, folder = _location(ref.uri)
     files = ref.loader_data
-    if files.steps is not None:
-        raise ValueError("multi-step tasks are unsupported")
     if files.instruction is None:
         raise ValueError("instruction.md is missing")
 

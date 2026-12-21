@@ -5,7 +5,10 @@ py_library(
     srcs = ["__init__.py"],
     imports = ["../../.."],
     visibility = ["//python:__subpackages__"],
-    deps = [":models"],
+    deps = [
+        ":loader",
+        ":models",
+    ],
 )
 
 py_library(
@@ -53,4 +56,12 @@ py_library(
         "@pypi//pydantic",
         "@pypi//typing_extensions",
     ],
+)
+
+py_library(
+    name = "loader",
+    srcs = ["loader.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [":models"],
 )

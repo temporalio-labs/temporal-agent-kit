@@ -62,6 +62,7 @@ _AGENT_QUEUE = "experiment-route-agents"
 _SUITE_TYPE = "ExperimentRouteEvals"
 # Handlers the stand-in experiment treats specially.
 _FAIL = "fail"
+_UNREADABLE = "unreadable"
 _WAIT = "wait"
 
 
@@ -73,7 +74,7 @@ class StandInExperiment:
         self._stop: ExperimentStop | None = None
 
     @workflow.run
-    async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
+    async def run(self, request: AgentExperimentInput) -> AgentExperimentResult | dict[str, str]:
         workflow.upsert_memo(
             {EXPERIMENT_MEMO: ExperimentSummary.of(request).model_dump(mode="json")}
         )
@@ -84,6 +85,8 @@ class StandInExperiment:
         if handler == _WAIT:
             await workflow.wait_condition(lambda: self._stop is not None)
         self._publish(ExperimentEnded(outcome="completed" if self._stop is None else "stopped"))
+        if handler == _UNREADABLE:
+            return {"status": "completed"}
         info = workflow.info()
         return AgentExperimentResult(
             experiment_id=info.workflow_id, experiment_run_id=info.run_id, trials=[], stop=self._stop
@@ -329,6 +332,21 @@ async def test_a_failed_experiment_reports_its_error(env, task_queue) -> None:
     assert detail["failure"] == {"type": "AgentUnavailable", "message": "no agent answered"}
     assert detail["input"]["tasks"][0]["handler"] == _FAIL
     assert "dataset" not in detail["input"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_completed_experiment_with_an_unreadable_result_reports_its_error(
+    env, task_queue
+) -> None:
+    async with _http(env, task_queue) as http:
+        started = await http.post("/api/experiments", json=_body(_UNREADABLE))
+        assert started.status_code == 200, started.text
+        detail = await _closed(http, started.json()["workflow_id"])
+
+    assert detail["experiment"]["execution_status"] == "COMPLETED"
+    assert detail["result"] is None
+    assert detail["failure"]["type"] == "UnreadableResult"
+    assert detail["input"]["tasks"][0]["handler"] == _UNREADABLE
 
 
 @pytest.mark.asyncio(loop_scope="module")

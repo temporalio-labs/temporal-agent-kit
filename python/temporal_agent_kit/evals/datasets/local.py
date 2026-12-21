@@ -57,8 +57,6 @@ def _load_task(ref: TaskRef) -> Task:
         raise ValueError("Task reference must be an absolute file URI")
     if not folder.is_dir():
         raise ValueError(f"{folder} must be a task directory")
-    if (folder / "steps").exists():
-        raise ValueError("multi-step tasks are unsupported")
     instruction = folder / "instruction.md"
     if not instruction.is_file():
         raise ValueError("instruction.md is missing")

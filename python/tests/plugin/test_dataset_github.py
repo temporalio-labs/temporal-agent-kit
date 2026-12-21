@@ -107,6 +107,7 @@ async def test_manifest_selects_tasks_and_their_settings(repository):
         "evals/group/food ideas/instruction.md": b"Give me two options.\n",
         "evals/group/food ideas/task.toml": b"[agent]\ntimeout_sec = 30\n",
         "evals/group/food ideas/environment/Dockerfile": b"FROM alpine\n",
+        "evals/group/food ideas/steps/one.md": b"Step one.\n",
         "evals/travel/instruction.md": b"Where to?\n",
         "evals/unlisted/instruction.md": b"Not in the manifest.\n",
     }
@@ -166,10 +167,6 @@ async def test_a_task_folder_is_a_dataset_of_one_task(repository):
     ("files", "message"),
     [
         ({"evals/food/task.toml": b""}, "instruction.md is missing"),
-        (
-            {"evals/food/instruction.md": b"Hi.", "evals/food/steps/one.md": b""},
-            "multi-step tasks are unsupported",
-        ),
         (
             {"evals/food/instruction.md": b"Hi.", "evals/food/environment": b""},
             "environment must be a directory",

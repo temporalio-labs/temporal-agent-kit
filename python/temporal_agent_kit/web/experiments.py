@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from temporalio.api.common.v1 import Payload
 from temporalio.client import (
     Client,
@@ -45,6 +45,7 @@ from temporal_agent_kit.evals.agent_experiment import (
     ExperimentTask,
 )
 from temporal_agent_kit.web.evals import (
+    UNREADABLE_RESULT,
     EvalRunFailure,
     EvalSuiteRetired,
     InvalidEvalParams,
@@ -309,6 +310,17 @@ async def get_experiment(
         result = await closed.result(follow_runs=False)
     except WorkflowFailureError as exc:
         return ExperimentRunDetail(experiment=experiment, input=request, failure=run_failure(exc.cause))
+    except ValidationError as exc:
+        return ExperimentRunDetail(
+            experiment=experiment,
+            input=request,
+            failure=EvalRunFailure(
+                type=UNREADABLE_RESULT,
+                message=f"This experiment's result is not an AgentExperimentResult this server "
+                f"can read ({exc.error_count()} validation errors). The worker that ran it was "
+                "built against another release of the Agent Kit.",
+            ),
+        )
     return ExperimentRunDetail(experiment=experiment, input=request, result=result)
 
 
