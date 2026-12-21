@@ -9,9 +9,9 @@ from urllib.parse import unquote
 
 import pytest
 
-from temporal_agent_kit.evals.datasets import DatasetRef, TaskRef
+from temporal_agent_kit.evals.datasets import DatasetRef, Task, TaskRef
 from temporal_agent_kit.evals.datasets import github
-from temporal_agent_kit.evals.datasets.github import GitHubDatasetLoader
+from temporal_agent_kit.evals.datasets.github import GitHubDatasetLoader, GitHubTaskFiles
 
 REVISION = "a" * 40
 REPOSITORY = f"github://example/datasets@{REVISION}"
@@ -40,8 +40,7 @@ class GitHub:
             if data is None:
                 raise HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
             return io.BytesIO(data)
-        assert url.startswith(API)
-        recursive = url.endswith("?recursive=1")
+        assert url.startswith(API) and url.endswith("?recursive=1")
         folder = unquote(url.removeprefix(API).removesuffix("?recursive=1").removeprefix(":"))
         self.listed.append(folder)
         prefix = f"{folder}/" if folder else ""
@@ -63,8 +62,8 @@ class GitHub:
         return io.BytesIO(
             json.dumps(
                 {
-                    "tree": [entry for name, entry in entries.items() if recursive or "/" not in name],
-                    "truncated": recursive and folder in self.truncated,
+                    "tree": list(entries.values()),
+                    "truncated": folder in self.truncated,
                 }
             ).encode()
         )
@@ -77,13 +76,16 @@ def repository(monkeypatch):
     return fake
 
 
-async def test_one_listing_reads_the_dataset_and_loads_every_task(repository):
+async def _load(ref: TaskRef[GitHubTaskFiles]) -> Task:
+    recorded = TaskRef[GitHubTaskFiles].model_validate_json(ref.model_dump_json())
+    return await GitHubDatasetLoader().load_task(recorded)
+
+
+async def test_one_api_request_covers_a_dataset_and_its_tasks_across_workers(repository):
     names = [f"task-{n:03}" for n in range(100)]
     repository.files = {f"evals/{name}/instruction.md": name.encode() for name in names}
-    loader = GitHubDatasetLoader()
-
-    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
-    tasks = await asyncio.gather(*(loader.load_task(ref) for ref in manifest.tasks))
+    manifest = await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    tasks = await asyncio.gather(*(_load(ref) for ref in manifest.tasks))
 
     assert manifest.source_revision == REVISION
     assert [task.id for task in tasks] == names
@@ -91,55 +93,17 @@ async def test_one_listing_reads_the_dataset_and_loads_every_task(repository):
     assert repository.listed == ["evals"]
 
 
-async def test_a_worker_that_did_not_read_the_dataset_lists_sibling_tasks_once(repository):
-    names = ["first", "second", "third"]
-    repository.files = {f"evals/{name}/instruction.md": b"Hello." for name in names}
-    loader = GitHubDatasetLoader()
-
-    await asyncio.gather(
-        *(loader.load_task(TaskRef(id=n, uri=f"{REPOSITORY}/evals/{n}")) for n in names)
-    )
-
-    assert repository.listed == ["evals"]
-
-
-async def test_a_task_whose_siblings_cannot_all_be_listed_is_listed_alone(repository):
+async def test_truncated_tree_fails_dataset_preparation(repository):
     repository.files = {"evals/food/instruction.md": b"Hello."}
     repository.truncated = {"evals"}
-
-    task = await GitHubDatasetLoader().load_task(TaskRef(id="food", uri=f"{REPOSITORY}/evals/food"))
-
-    assert task.instruction == "Hello."
-    assert repository.listed.count("evals/food") == 1
-
-
-@pytest.mark.parametrize("explicit_manifest", [False, True], ids=["discovered", "manifest"])
-async def test_truncated_tree_uses_shallow_listings_of_the_task_folders(repository, explicit_manifest):
-    repository.files = {
-        "evals/food/instruction.md": b"Hello.",
-        "evals/food/environment/deep/Dockerfile": b"FROM alpine",
-        "evals/other/nested/instruction.md": b"Too deep.",
-    }
-    if explicit_manifest:
-        repository.files["evals/dataset.toml"] = b'[[tasks]]\nname = "food"\n'
-    repository.truncated = {"evals"}
-    loader = GitHubDatasetLoader()
-
-    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
-    [ref] = manifest.tasks
-    task = await loader.load_task(ref)
-
-    assert task.id == "food"
-    assert task.instruction == "Hello."
-    assert task.sandbox is not None
-    assert task.sandbox.sandbox_files_uri == f"{REPOSITORY}/evals/food/environment"
-    assert "evals/food/environment" not in repository.listed
+    with pytest.raises(ValueError, match="truncated directory listing"):
+        await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
 
 
 async def test_manifest_selects_tasks_and_their_settings(repository):
     repository.files = {
         "evals/dataset.toml": b'[[tasks]]\nname = "food"\npath = "group/food ideas"\n'
-        b'[[tasks]]\nname = "travel"\n',
+        b'[[tasks]]\nname = "travel"\n[[tasks]]\nname = "absent"\n',
         "evals/group/food ideas/instruction.md": b"Give me two options.\n",
         "evals/group/food ideas/task.toml": b"[agent]\ntimeout_sec = 30\n",
         "evals/group/food ideas/environment/Dockerfile": b"FROM alpine\n",
@@ -150,7 +114,8 @@ async def test_manifest_selects_tasks_and_their_settings(repository):
 
     manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals/dataset.toml"))
     assert repository.raw_reads == ["evals/dataset.toml"]
-    food, travel = [await loader.load_task(ref) for ref in manifest.tasks]
+    food_ref, travel_ref, absent_ref = manifest.tasks
+    food, travel = await _load(food_ref), await _load(travel_ref)
 
     assert (food.id, travel.id) == ("food", "travel")
     assert food.instruction == "Give me two options.\n"
@@ -160,6 +125,8 @@ async def test_manifest_selects_tasks_and_their_settings(repository):
         f"{REPOSITORY}/evals/group/food%20ideas/environment"
     )
     assert travel.sandbox is None
+    with pytest.raises(ValueError, match="instruction.md is missing"):
+        await _load(absent_ref)
     assert repository.listed == ["evals"]
     assert set(repository.raw_reads) == {
         "evals/dataset.toml",
@@ -190,7 +157,7 @@ async def test_a_task_folder_is_a_dataset_of_one_task(repository):
 
     manifest = await loader.read_dataset(DatasetRef(uri=REPOSITORY))
     [task_ref] = manifest.tasks
-    task = await loader.load_task(task_ref)
+    task = await _load(task_ref)
 
     assert (task.id, task.instruction) == ("datasets", "Hello.")
 
@@ -211,26 +178,32 @@ async def test_a_task_folder_is_a_dataset_of_one_task(repository):
 )
 async def test_an_unusable_task_is_rejected(repository, files, message):
     repository.files = files
+    manifest = await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    [ref] = manifest.tasks
 
     with pytest.raises(ValueError, match=message):
-        await GitHubDatasetLoader().load_task(TaskRef(id="food", uri=f"{REPOSITORY}/evals/food"))
+        await _load(ref)
 
 
 async def test_contents_that_differ_from_the_commit_are_rejected(repository):
     repository.files = {"evals/food/instruction.md": b"Hello."}
     repository.served = {"evals/food/instruction.md": b"Something else."}
+    manifest = await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    [ref] = manifest.tasks
 
     with pytest.raises(ValueError, match="differs from the pinned commit"):
-        await GitHubDatasetLoader().load_task(TaskRef(id="food", uri=f"{REPOSITORY}/evals/food"))
+        await _load(ref)
 
 
 async def test_a_git_symlink_is_not_loaded_as_instruction_text(repository):
     path = "evals/food/instruction.md"
     repository.files = {path: b"../shared/instruction.md"}
     repository.modes = {path: "120000"}
+    manifest = await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    [ref] = manifest.tasks
 
     with pytest.raises(ValueError, match="instruction.md must be a regular file"):
-        await GitHubDatasetLoader().load_task(TaskRef(id="food", uri=f"{REPOSITORY}/evals/food"))
+        await _load(ref)
 
 
 async def test_a_missing_folder_is_reported(repository):

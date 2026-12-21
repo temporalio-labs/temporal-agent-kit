@@ -28,6 +28,7 @@ py_library(
     deps = [
         ":__init__",
         ":dataset_format",
+        "@pypi//pydantic",
     ],
 )
 
@@ -50,5 +51,6 @@ py_library(
     deps = [
         "//python/temporal_agent_kit:sandbox",
         "@pypi//pydantic",
+        "@pypi//typing_extensions",
     ],
 )

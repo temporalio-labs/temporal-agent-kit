@@ -5,6 +5,7 @@ The events the experiment publishes are in ``agent_experiment_events``."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import product
@@ -93,6 +94,11 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 
 _CLOSE_GRACE_SECONDS = 5
 _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
+# Each attempt to read a dataset or load a task gets an equal share of the load timeout, so one
+# lost with its worker leaves time to retry.
+_LOAD_ATTEMPTS = 3
+# The experiment passes each loader's data through as JSON; its load Activity gives it a type.
+_Manifest = DatasetManifest[JsonValue]
 
 
 class AgentVariant(BaseModel):
@@ -262,7 +268,7 @@ class StopExperimentAck(BaseModel):
 @dataclass
 class _Trial:
     ref: TrialRef
-    task: ExperimentTask | TaskRef
+    task: ExperimentTask | TaskRef[JsonValue]
     variant: AgentVariant
     outcome: TrialOutcome = field(default_factory=TrialNotRun)
     started: bool = False
@@ -289,7 +295,7 @@ class AgentExperiment:
             EXPERIMENT_EVENTS_TOPIC, type=ExperimentEvent
         )
         self._stop: ExperimentStop | None = None
-        self._preparation: asyncio.Future[DatasetManifest] | None = None
+        self._preparation: asyncio.Future[_Manifest] | None = None
         self._task_loads: dict[str, asyncio.Task[LoadedTask | TrialTaskLoadFailed]] = {}
         self._preparing = request.dataset is not None
         self._trials: list[_Trial] = []
@@ -299,7 +305,7 @@ class AgentExperiment:
     def _build_matrix(
         self,
         request: AgentExperimentInput,
-        tasks: list[ExperimentTask] | tuple[TaskRef, ...],
+        tasks: Sequence[ExperimentTask | TaskRef[JsonValue]],
     ) -> None:
         matrix = product(tasks, request.variants, range(1, request.repetitions + 1))
         self._trials = [
@@ -366,7 +372,7 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _read_dataset(self, dataset: ExperimentDataset) -> DatasetManifest | None:
+    async def _read_dataset(self, dataset: ExperimentDataset) -> _Manifest | None:
         try:
             if self._stop is not None:
                 return None
@@ -374,11 +380,10 @@ class AgentExperiment:
             self._preparation = workflow.start_activity(
                 READ_DATASET_ACTIVITY,
                 dataset.ref,
-                result_type=DatasetManifest,
+                result_type=_Manifest,
                 schedule_to_close_timeout=timeout,
-                start_to_close_timeout=timeout,
-                heartbeat_timeout=min(timedelta(seconds=30), timeout),
-                retry_policy=RetryPolicy(maximum_attempts=3),
+                start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
+                retry_policy=RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS),
             )
             return await self._preparation
         except (ActivityError, asyncio.CancelledError) as exc:
@@ -419,7 +424,7 @@ class AgentExperiment:
         return None if trial.stopped else loaded
 
     async def _load_and_validate_task(
-        self, request: AgentExperimentInput, ref: TaskRef, default_suite: str | None
+        self, request: AgentExperimentInput, ref: TaskRef[JsonValue], default_suite: str | None
     ) -> LoadedTask | TrialTaskLoadFailed:
         dataset = request.dataset
         assert dataset is not None
@@ -429,9 +434,8 @@ class AgentExperiment:
             args=[dataset, ref, default_suite],
             result_type=LoadedTask,
             schedule_to_close_timeout=timeout,
-            start_to_close_timeout=timeout,
-            heartbeat_timeout=min(timedelta(seconds=30), timeout),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
+            retry_policy=RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS),
         )
         suite = loaded.task.eval_suite
         assert suite is not None

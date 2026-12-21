@@ -231,7 +231,7 @@ class AgentKitPlugin(SimplePlugin):
         tools: Sequence[Callable[..., Any]] = (),
         filesystems: Sequence[type[AnyFileSystem]] = (),
         evaluators: Sequence[Evaluator[Any]] = (),
-        dataset_loader: DatasetLoader | None = None,
+        dataset_loader: DatasetLoader[Any] | None = None,
         # Defaulting to the shared local storage rather than to ``None`` keeps ``None`` free
         # to mean the one other thing a caller might want: no offloading at all.
         large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,

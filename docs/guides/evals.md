@@ -604,17 +604,17 @@ manifest or discover the tasks, the experiment fails with
 `DatasetPreparationFailed` before creating trials. The agent validates the
 resulting payload against its handler's Pydantic model.
 
-For GitHub datasets, the loader reads `dataset.toml` first and tries to get the
-directory metadata in one recursive listing. If GitHub truncates that listing,
-the loader reads the immediate entries in the directories it needs. Each worker
-process can reuse its own listings for the pinned revision. Task instructions and
-settings are fetched from GitHub's raw file host when the task starts.
-GitHub allows [60 unauthenticated API requests per hour per IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+For GitHub datasets, the loader checks for `dataset.toml` first, then requests one
+recursive directory listing and records task file metadata in the task references.
+If GitHub truncates the listing, dataset preparation fails. Workers
+fetch each task's instruction and settings from GitHub's raw file host when the
+task starts. GitHub allows [60 unauthenticated API requests per hour per IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
 The sandbox's `sandbox_files_uri` points to the task's `environment/` directory
 at that same commit.
 `load_timeout_seconds` applies separately to manifest loading, each task load,
 and validation on the eval worker. It is independent of the agent and verifier
-budgets.
+budgets. Loading the manifest or a task is tried up to three times, and each
+attempt can take a third of `load_timeout_seconds`.
 Direct Workflow callers set exactly one field on `AgentExperimentInput`. Pass a
 list of `ExperimentTask` values in `tasks` or an `ExperimentDataset` in `dataset`.
 Use `eval_task_queues` to override the queue by suite name in either case.
@@ -652,6 +652,38 @@ class SupportDatasetLoader:
         if ref.uri != "memory:support/brief":
             raise ValueError(f"Unknown task: {ref.uri}")
         return Task(id=ref.id, instruction="Explain Workflows.")
+```
+
+If `read_dataset` learns something that `load_task` needs, record it in each
+reference's `loader_data` rather than on the loader, since another worker may load
+the task. Declare its type, such as a Pydantic model, in both signatures. The
+experiment keeps the data in Workflow history, and the worker validates it as the
+type `load_task` declares.
+
+```python
+from pydantic import BaseModel
+
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
+
+
+class TicketRow(BaseModel):
+    row: int
+
+
+class TicketDatasetLoader:
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[TicketRow]:
+        return DatasetManifest[TicketRow](
+            name="tickets",
+            default_eval_suite="ShortAnswerEvals",
+            tasks=(
+                TaskRef[TicketRow](
+                    id="refund", uri="tickets:refund", loader_data=TicketRow(row=3)
+                ),
+            ),
+        )
+
+    async def load_task(self, ref: TaskRef[TicketRow]) -> Task:
+        return Task(id=ref.id, instruction=await read_ticket(ref.loader_data.row))
 ```
 
 ### Experiment results

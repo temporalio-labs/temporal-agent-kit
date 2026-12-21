@@ -1,9 +1,11 @@
 """Read dataset task references and load their inputs on the experiment worker."""
 
-import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
+from inspect import signature
+from typing import Any, get_type_hints
 
+from pydantic import JsonValue, TypeAdapter
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -24,12 +26,13 @@ from temporal_agent_kit.evals.datasets import (
 
 
 class DatasetActivities:
-    def __init__(self, loader: DatasetLoader) -> None:
+    def __init__(self, loader: DatasetLoader[Any]) -> None:
         self._loader = loader
+        self._task_ref = TypeAdapter(_task_ref_type(loader))
 
     @activity.defn(name=READ_DATASET_ACTIVITY)
-    async def read(self, ref: DatasetRef) -> DatasetManifest:
-        async with _loading("InvalidExperimentDataset"):
+    async def read(self, ref: DatasetRef) -> DatasetManifest[Any]:
+        with _loading("InvalidExperimentDataset"):
             manifest = await self._loader.read_dataset(ref)
             if not manifest.tasks or len({task.id for task in manifest.tasks}) != len(manifest.tasks):
                 raise ValueError("Dataset must contain a nonempty list of unique task IDs")
@@ -37,10 +40,10 @@ class DatasetActivities:
 
     @activity.defn(name=LOAD_DATASET_TASK_ACTIVITY)
     async def load_task(
-        self, dataset: ExperimentDataset, ref: TaskRef, default_suite: str | None
+        self, dataset: ExperimentDataset, ref: TaskRef[JsonValue], default_suite: str | None
     ) -> LoadedTask:
-        async with _loading("InvalidExperimentTask", prefix=f"Task {ref.id!r}: "):
-            task = await self._loader.load_task(ref)
+        with _loading("InvalidExperimentTask", prefix=f"Task {ref.id!r}: "):
+            task = await self._loader.load_task(self._task_ref.validate_json(ref.model_dump_json()))
             if task.id != ref.id:
                 raise ValueError(f"loader returned task {task.id!r}")
             suite = task.eval_suite or default_suite
@@ -62,18 +65,15 @@ class DatasetActivities:
             )
 
 
-@asynccontextmanager
-async def _loading(error_type: str, prefix: str = "") -> AsyncIterator[None]:
-    async def heartbeat() -> None:
-        while True:
-            activity.heartbeat()
-            await asyncio.sleep(10)
+def _task_ref_type(loader: DatasetLoader[Any]) -> Any:
+    """The type ``loader.load_task`` declares for its reference; any JSON data when it has none."""
+    [parameter, *_] = signature(loader.load_task).parameters
+    return get_type_hints(loader.load_task).get(parameter, TaskRef[JsonValue])
 
-    timer = asyncio.create_task(heartbeat())
+
+@contextmanager
+def _loading(error_type: str, prefix: str = "") -> Iterator[None]:
     try:
         yield
     except (FileNotFoundError, ValueError, OverflowError) as exc:
         raise ApplicationError(f"{prefix}{exc}", type=error_type, non_retryable=True) from exc
-    finally:
-        timer.cancel()
-        await asyncio.gather(timer, return_exceptions=True)

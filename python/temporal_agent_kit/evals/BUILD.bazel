@@ -156,6 +156,7 @@ py_library(
     deps = [
         ":agent_experiment",
         "//python/temporal_agent_kit/evals/datasets:__init__",
+        "@pypi//pydantic",
         "@pypi//temporalio",
     ],
 )

@@ -79,7 +79,10 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.evals.datasets import (
         LOAD_DATASET_TASK_ACTIVITY,
         READ_DATASET_ACTIVITY,
+        DatasetManifest,
         DatasetRef,
+        Task,
+        TaskRef,
     )
     from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
     from temporal_agent_kit.evals.eval_workflow import (
@@ -1817,6 +1820,132 @@ async def test_dataset_validates_and_runs_suites_on_the_selected_queue(experimen
     assert [
         item.event.trial.task_id for item in events if item.event.type == "trial_agent_started"
     ] == ["valid"]
+
+
+class TableRow(BaseModel):
+    """What ``TableLoader`` records about a task."""
+
+    model_config = ConfigDict(frozen=True)
+
+    row: int
+    added: date
+
+
+class TableLoader:
+    def __init__(self) -> None:
+        self.received: list[TaskRef[TableRow]] = []
+
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[TableRow]:
+        return DatasetManifest[TableRow](
+            name="support",
+            default_eval_suite="ExperimentTestEvals",
+            tasks=(
+                TaskRef[TableRow](
+                    id="refund",
+                    uri="table:support/refund",
+                    loader_data=TableRow(row=3, added=date(2026, 5, 1)),
+                ),
+            ),
+        )
+
+    async def load_task(self, ref: TaskRef[TableRow]) -> Task:
+        self.received.append(ref)
+        return Task(id=ref.id, instruction="alpha")
+
+
+class MismatchedLoader(TableLoader):
+    async def load_task(self, ref: TaskRef[Prompt]) -> Task:  # type: ignore[override]
+        raise AssertionError("not called with data of another type")
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("loader_type", [TableLoader, MismatchedLoader])
+async def test_a_loader_gets_its_recorded_data_back_as_the_type_it_declares(
+    experiment_env, loader_type
+):
+    loader = loader_type()
+    queue = f"dataset-{loader_type.__name__}"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri="table:support"),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment, ExperimentTestEvals],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=loader)],
+    ):
+        async with asyncio.timeout(20):
+            result = await experiment_env.execute_workflow(
+                AgentExperiment.run, request, id=queue, task_queue=queue
+            )
+
+    [trial] = result.trials
+    if loader_type is MismatchedLoader:
+        assert isinstance(trial.outcome, TrialTaskLoadFailed)
+        assert "loader_data.text" in trial.outcome.error
+        return
+    assert isinstance(trial.outcome, TrialScored)
+    [ref] = loader.received
+    assert ref.loader_data == TableRow(row=3, added=date(2026, 5, 1))
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp_path):
+    (tmp_path / "dataset.toml").write_text(
+        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
+    )
+    (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
+    calls = []
+
+    class StuckOnceLoader(FolderDatasetLoader):
+        async def _stick_once(self, call):
+            calls.append(call)
+            if calls.count(call) == 1:
+                await asyncio.Future()
+
+        async def read_dataset(self, ref):
+            await self._stick_once("read")
+            return await super().read_dataset(ref)
+
+        async def load_task(self, ref):
+            await self._stick_once("load")
+            return await super().load_task(ref)
+
+    queue = "dataset-stuck-loads"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+            load_timeout_seconds=6,
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment, ExperimentTestEvals],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=StuckOnceLoader())],
+    ):
+        async with asyncio.timeout(20):
+            result = await experiment_env.execute_workflow(
+                AgentExperiment.run, request, id=queue, task_queue=queue
+            )
+
+    assert calls == ["read", "read", "load", "load"]
+    [trial] = result.trials
+    assert isinstance(trial.outcome, TrialScored)
 
 
 @pytest.mark.asyncio(loop_scope="module")

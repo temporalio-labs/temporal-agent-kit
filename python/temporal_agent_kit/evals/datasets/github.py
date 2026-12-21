@@ -4,13 +4,13 @@ import asyncio
 import hashlib
 import json
 import re
-import threading
-from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Literal
 from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urlsplit
 from urllib.request import urlopen
+
+from pydantic import BaseModel, ConfigDict
 
 from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
 from temporal_agent_kit.evals.datasets.dataset_format import parse_manifest, parse_task
@@ -21,146 +21,126 @@ _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
 
 # The names a dataset or task is read from; a listing keeps only these entries.
 _LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment", "steps"}
-_KEPT_LISTINGS = 8
 
-@dataclass(frozen=True)
-class _Listing:
-    entries: dict[PurePosixPath, dict[str, Any]]
-    recursive: bool
+
+class GitEntry(BaseModel):
+    """A file or folder in a Git tree."""
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["blob", "tree", "commit"]
+    sha: str
+    mode: str
+
+
+class GitHubTaskFiles(BaseModel):
+    """What a task's folder holds at the pinned commit; ``None`` for what it lacks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    instruction: GitEntry | None = None
+    settings: GitEntry | None = None
+    environment: GitEntry | None = None
+    steps: GitEntry | None = None
 
 
 class GitHubDatasetLoader:
-    """Load datasets from public GitHub repositories.
+    """Load public GitHub datasets and carry task file metadata in their references."""
 
-    Keep a bounded cache of listings at pinned commits to reduce API calls. When GitHub
-    truncates a recursive listing, use shallow listings of the directories needed for loading.
-    """
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[GitHubTaskFiles]:
+        return await asyncio.to_thread(_read_dataset, ref.uri)
 
-    def __init__(self) -> None:
-        self._listings: dict[tuple[str, str, PurePosixPath], _Listing] = {}
-        # Held while listing, so tasks loading at once share one request.
-        self._lock = threading.Lock()
+    async def load_task(self, ref: TaskRef[GitHubTaskFiles]) -> Task:
+        return await asyncio.to_thread(_load_task, ref)
 
-    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
-        return await asyncio.to_thread(self._read_dataset, ref.uri)
 
-    async def load_task(self, ref: TaskRef) -> Task:
-        return await asyncio.to_thread(self._load_task, ref)
+def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
+    repository, revision, root = _location(uri)
+    if root.name == "dataset.toml":
+        root = root.parent
+    default_name = root.name or repository.rsplit("/", 1)[-1]
+    manifest_path = root / "dataset.toml"
+    try:
+        with urlopen(_raw_url(repository, revision, manifest_path), timeout=30) as response:
+            raw = response.read()
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+        raw = None
 
-    def _read_dataset(self, uri: str) -> DatasetManifest:
-        repository, revision, root = _location(uri)
-        if root.name == "dataset.toml":
-            root = root.parent
-        default_name = root.name or repository.rsplit("/", 1)[-1]
-        manifest_path = root / "dataset.toml"
-        try:
-            with urlopen(_raw_url(repository, revision, manifest_path), timeout=30) as response:
-                raw = response.read()
-        except HTTPError as exc:
-            if exc.code != 404:
-                raise
-            raw = None
+    entries = _list_folder(repository, revision, root)
+    if (manifest_path in entries) != (raw is not None):
+        raise ValueError(f"{manifest_path} differs from the pinned commit")
+    if raw is not None:
+        _read_file(repository, revision, manifest_path, entries[manifest_path], data=raw)
+    manifest, paths = parse_manifest(raw or b"", uri, default_name)
 
-        listing = self._listing(repository, revision, root)
-        if (manifest_path in listing.entries) != (raw is not None):
-            raise ValueError(f"{manifest_path} differs from the pinned commit")
-        if raw is not None:
-            _read_file(repository, revision, manifest_path, listing.entries[manifest_path], data=raw)
-        manifest, paths = parse_manifest(raw or b"", uri, default_name)
+    if paths is None:
+        if _is_task(root, entries):
+            paths = {default_name: PurePosixPath()}
+        else:
+            paths = {
+                folder.name: PurePosixPath(folder.name)
+                for folder, entry in sorted(entries.items())
+                if folder.parent == root and entry.type == "tree" and _is_task(folder, entries)
+            }
 
-        if paths is None:
-            if _is_task(root, listing):
-                paths = {default_name: PurePosixPath()}
-            else:
-                paths = {}
-                for folder, entry in sorted(listing.entries.items()):
-                    if folder.parent != root or entry["type"] != "tree":
-                        continue
-                    task_listing = listing if listing.recursive else self._listing(
-                        repository, revision, folder, recursive=False
-                    )
-                    if _is_task(folder, task_listing):
-                        paths[folder.name] = PurePosixPath(folder.name)
-
-        tasks = tuple(
-            TaskRef(
+    return DatasetManifest[GitHubTaskFiles](
+        name=manifest.name,
+        version=manifest.version,
+        source_revision=revision,
+        default_eval_suite=manifest.default_eval_suite,
+        tasks=tuple(
+            TaskRef[GitHubTaskFiles](
                 id=task_id,
                 uri=f"github://{repository}@{revision}/{quote((root / path).as_posix())}",
+                loader_data=_task_files(root / path, entries),
             )
             for task_id, path in paths.items()
-        )
-        return manifest.model_copy(update={"source_revision": revision, "tasks": tasks})
-
-    def _load_task(self, ref: TaskRef) -> Task:
-        repository, revision, folder = _location(ref.uri)
-        # A worker that did not read the dataset lists the task's siblings with it, as they are
-        # likely to be loaded next.
-        listing = self._listing(repository, revision, folder, prefer=folder.parent).entries
-        if folder / "steps" in listing:
-            raise ValueError("multi-step tasks are unsupported")
-        if folder / "instruction.md" not in listing:
-            raise ValueError("instruction.md is missing")
-
-        environment = folder / "environment"
-        sandbox_files_uri = None
-        if environment in listing:
-            if listing[environment]["type"] != "tree":
-                raise ValueError("environment must be a directory")
-            sandbox_files_uri = f"github://{repository}@{revision}/{quote(environment.as_posix())}"
-
-        instruction_path = folder / "instruction.md"
-        instruction = _read_file(repository, revision, instruction_path, listing[instruction_path])
-        settings = b""
-        settings_path = folder / "task.toml"
-        if settings_path in listing:
-            settings = _read_file(repository, revision, settings_path, listing[settings_path])
-        return parse_task(ref.id, instruction, settings, sandbox_files_uri=sandbox_files_uri)
-
-    def _listing(
-        self,
-        repository: str,
-        revision: str,
-        folder: PurePosixPath,
-        *,
-        prefer: PurePosixPath | None = None,
-        recursive: bool = True,
-    ) -> _Listing:
-        """Return a cached or new listing that covers the requested folder."""
-        with self._lock:
-            for covering in (folder, *folder.parents):
-                kept = self._listings.get((repository, revision, covering))
-                if kept is not None and (covering == folder or kept.recursive):
-                    return kept
-            for candidate in dict.fromkeys((prefer or folder, folder)):
-                key = repository, revision, candidate
-                listing = self._listings.get(key)
-                if listing is None:
-                    listing = _list_folder(repository, revision, candidate, recursive=recursive)
-                    if listing is None and recursive:
-                        listing = _list_folder(repository, revision, candidate, recursive=False)
-                    if listing is None:
-                        recursive = False
-                        continue
-                    if len(self._listings) >= _KEPT_LISTINGS:
-                        self._listings.pop(next(iter(self._listings)))
-                    self._listings[key] = listing
-                if candidate == folder or listing.recursive:
-                    return listing
-                recursive = False
-        raise ValueError(f"GitHub cannot list all of {folder}: it has too many files")
+        ),
+    )
 
 
-def _is_task(folder: PurePosixPath, listing: _Listing) -> bool:
-    return any(folder / marker in listing.entries for marker in ("instruction.md", "task.toml"))
+def _is_task(folder: PurePosixPath, entries: dict[PurePosixPath, GitEntry]) -> bool:
+    return folder / "instruction.md" in entries or folder / "task.toml" in entries
+
+
+def _task_files(folder: PurePosixPath, entries: dict[PurePosixPath, GitEntry]) -> GitHubTaskFiles:
+    return GitHubTaskFiles(
+        instruction=entries.get(folder / "instruction.md"),
+        settings=entries.get(folder / "task.toml"),
+        environment=entries.get(folder / "environment"),
+        steps=entries.get(folder / "steps"),
+    )
+
+
+def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
+    repository, revision, folder = _location(ref.uri)
+    files = ref.loader_data
+    if files.steps is not None:
+        raise ValueError("multi-step tasks are unsupported")
+    if files.instruction is None:
+        raise ValueError("instruction.md is missing")
+
+    sandbox_files_uri = None
+    if files.environment is not None:
+        if files.environment.type != "tree":
+            raise ValueError("environment must be a directory")
+        path = quote((folder / "environment").as_posix())
+        sandbox_files_uri = f"github://{repository}@{revision}/{path}"
+
+    instruction = _read_file(repository, revision, folder / "instruction.md", files.instruction)
+    settings = b""
+    if files.settings is not None:
+        settings = _read_file(repository, revision, folder / "task.toml", files.settings)
+    return parse_task(ref.id, instruction, settings, sandbox_files_uri=sandbox_files_uri)
 
 
 def _list_folder(
-    repository: str, revision: str, folder: PurePosixPath, *, recursive: bool
-) -> _Listing | None:
-    tree = f"{revision}:{quote(folder.as_posix())}" if folder.parts else revision
-    url = f"https://api.github.com/repos/{repository}/git/trees/{tree}"
-    if recursive:
-        url += "?recursive=1"
+    repository: str, revision: str, root: PurePosixPath
+) -> dict[PurePosixPath, GitEntry]:
+    tree = f"{revision}:{quote(root.as_posix())}" if root.parts else revision
+    url = f"https://api.github.com/repos/{repository}/git/trees/{tree}?recursive=1"
     try:
         with urlopen(url, timeout=30) as response:
             body = json.load(response)
@@ -168,38 +148,28 @@ def _list_folder(
         # 422 is a path that names a file.
         if exc.code in {404, 410, 422}:
             raise ValueError(
-                f"GitHub directory was not found: {repository}@{revision}/{folder}"
+                f"GitHub directory was not found: {repository}@{revision}/{root}"
             ) from exc
         raise
     if body["truncated"]:
-        return None
-    entries = ((PurePosixPath(entry["path"]), entry) for entry in body["tree"])
-    return _Listing(
-        entries={
-            folder / path: entry
-            for path, entry in entries
-            if path.name in _LISTED_NAMES or (len(path.parts) == 1 and entry["type"] == "tree")
-        },
-        recursive=recursive,
-    )
+        raise ValueError(f"GitHub returned a truncated directory listing for {repository}@{revision}/{root}")
+    entries = {}
+    for entry in body["tree"]:
+        path = PurePosixPath(entry["path"])
+        if path.name in _LISTED_NAMES or (len(path.parts) == 1 and entry["type"] == "tree"):
+            entries[root / path] = GitEntry.model_validate(entry)
+    return entries
 
 
 def _read_file(
-    repository: str,
-    revision: str,
-    path: PurePosixPath,
-    entry: dict[str, Any],
-    *,
-    data: bytes | None = None,
+    repository: str, revision: str, path: PurePosixPath, entry: GitEntry, *, data: bytes | None = None
 ) -> bytes:
-    if entry["mode"] not in {"100644", "100755"}:
+    if entry.mode not in {"100644", "100755"}:
         raise ValueError(f"{path} must be a regular file")
     if data is None:
         with urlopen(_raw_url(repository, revision, path), timeout=30) as response:
             data = response.read()
-    digest = hashlib.sha1(f"blob {len(data)}\0".encode("ascii"))
-    digest.update(data)
-    if digest.hexdigest() != entry["sha"]:
+    if hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest() != entry.sha:
         raise ValueError(f"{path} differs from the pinned commit")
     return data
 
