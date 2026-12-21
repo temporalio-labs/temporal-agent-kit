@@ -5,19 +5,16 @@ py_library(
     srcs = ["__init__.py"],
     imports = ["../../.."],
     visibility = ["//python:__subpackages__"],
-    deps = [
-        "//python/temporal_agent_kit:sandbox",
-        "@pypi//pydantic",
-    ],
+    deps = [":models"],
 )
 
 py_library(
-    name = "_task_files",
-    srcs = ["_task_files.py"],
+    name = "dataset_format",
+    srcs = ["dataset_format.py"],
     imports = ["../../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
-        ":__init__",
+        ":models",
         "//python/temporal_agent_kit:sandbox",
         "@pypi//pydantic",
     ],
@@ -30,7 +27,7 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":__init__",
-        ":_task_files",
+        ":dataset_format",
         "//python/temporal_agent_kit:sandbox",
     ],
 )
@@ -42,7 +39,17 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":__init__",
-        ":_task_files",
+        ":dataset_format",
+    ],
+)
+
+py_library(
+    name = "models",
+    srcs = ["models.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
         "//python/temporal_agent_kit:sandbox",
+        "@pypi//pydantic",
     ],
 )

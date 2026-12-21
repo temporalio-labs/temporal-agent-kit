@@ -39,9 +39,11 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     WorkflowExecution,
 )
 from temporal_agent_kit.evals.datasets import (
-    PREPARE_DATASET_ACTIVITY,
+    LOAD_DATASET_TASK_ACTIVITY,
+    READ_DATASET_ACTIVITY,
     DatasetManifest,
     DatasetRef,
+    TaskRef,
 )
 from temporal_agent_kit.evals.eval_workflow import (
     EvalSuiteInput,
@@ -118,13 +120,9 @@ class TrialSettings(BaseModel):
     verifier_timeout: timedelta | None = None
 
 
-class PreparedDataset(BaseModel):
-    """Dataset contents and provenance recorded in the preparation Activity result."""
-
-    manifest: DatasetManifest
-    tasks: list[ExperimentTask]
-    settings: dict[str, TrialSettings]
-    digest: str
+class LoadedTask(BaseModel):
+    task: ExperimentTask
+    settings: TrialSettings
 
 
 class AgentExperimentInput(BaseModel):
@@ -210,11 +208,8 @@ class ExperimentSummary(BaseModel):
     repetitions: int
 
     @classmethod
-    def of(
-        cls, request: AgentExperimentInput, tasks: list[ExperimentTask] | None = None
-    ) -> ExperimentSummary:
-        if tasks is None:
-            tasks = request.tasks or []
+    def of(cls, request: AgentExperimentInput) -> ExperimentSummary:
+        tasks = request.tasks or []
         suites = {task.eval_suite or request.default_eval_suite for task in tasks}
         return cls(
             agent=request.agent,
@@ -254,9 +249,8 @@ class StopExperimentAck(BaseModel):
 @dataclass
 class _Trial:
     ref: TrialRef
-    task: ExperimentTask
+    task: ExperimentTask | TaskRef
     variant: AgentVariant
-    settings: TrialSettings = field(default_factory=TrialSettings)
     outcome: TrialOutcome = field(default_factory=TrialNotRun)
     started: bool = False
     done: bool = False
@@ -282,17 +276,17 @@ class AgentExperiment:
             EXPERIMENT_EVENTS_TOPIC, type=ExperimentEvent
         )
         self._stop: ExperimentStop | None = None
-        self._preparation: asyncio.Future[PreparedDataset] | None = None
+        self._preparation: asyncio.Future[DatasetManifest] | None = None
+        self._task_loads: dict[str, asyncio.Future[LoadedTask]] = {}
         self._preparing = request.dataset is not None
         self._trials: list[_Trial] = []
         if request.tasks is not None:
-            self._build_matrix(request, request.tasks, {})
+            self._build_matrix(request, request.tasks)
 
     def _build_matrix(
         self,
         request: AgentExperimentInput,
-        tasks: list[ExperimentTask],
-        settings: dict[str, TrialSettings],
+        tasks: list[ExperimentTask] | tuple[TaskRef, ...],
     ) -> None:
         matrix = product(tasks, request.variants, range(1, request.repetitions + 1))
         self._trials = [
@@ -306,21 +300,19 @@ class AgentExperiment:
                 ),
                 task=task,
                 variant=variant,
-                settings=settings.get(task.id, TrialSettings()),
             )
             for index, (task, variant, repetition) in enumerate(matrix, start=1)
         ]
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
+        manifest = None
+        summary = ExperimentSummary.of(request)
         if request.dataset is not None:
-            prepared = await self._prepare_dataset(request.dataset)
-            tasks = prepared.tasks if prepared is not None else []
-            if prepared is not None:
-                self._build_matrix(request, tasks, prepared.settings)
-        else:
-            tasks = request.tasks
-        summary = ExperimentSummary.of(request, tasks)
+            manifest = await self._read_dataset(request.dataset)
+            if manifest is not None:
+                self._build_matrix(request, manifest.tasks)
+                summary.tasks = len(manifest.tasks)
         workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         self._publish(
             ExperimentStarted(trials=len(self._trials), max_concurrency=request.max_concurrency)
@@ -333,7 +325,19 @@ class AgentExperiment:
             async with slots:
                 if self._stop is None:
                     trial_id = f"agent-experiment/{info.run_id}/{trial.ref.index}"
-                    await self._run_trial(request, trial_id, trial)
+                    trial.started = True
+                    if isinstance(trial.task, TaskRef):
+                        assert request.dataset is not None and manifest is not None
+                        loaded = await self._load_trial_task(trial, request.dataset, manifest)
+                        if loaded is None:
+                            trial.done = True
+                            if isinstance(trial.outcome, TrialAgentFailed):
+                                self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
+                            return
+                        task, settings = loaded.task, loaded.settings
+                    else:
+                        task, settings = trial.task, TrialSettings()
+                    await self._run_trial(request, trial_id, trial, task, settings)
 
         # Within a repetition, matrix order is task then variant.
         launch_order = sorted(self._trials, key=lambda trial: (trial.ref.repetition, trial.ref.index))
@@ -349,15 +353,15 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _prepare_dataset(self, dataset: ExperimentDataset) -> PreparedDataset | None:
+    async def _read_dataset(self, dataset: ExperimentDataset) -> DatasetManifest | None:
         try:
             if self._stop is not None:
                 return None
             timeout = timedelta(seconds=dataset.load_timeout_seconds)
             self._preparation = workflow.start_activity(
-                PREPARE_DATASET_ACTIVITY,
-                dataset,
-                result_type=PreparedDataset,
+                READ_DATASET_ACTIVITY,
+                dataset.ref,
+                result_type=DatasetManifest,
                 schedule_to_close_timeout=timeout,
                 start_to_close_timeout=timeout,
                 heartbeat_timeout=min(timedelta(seconds=30), timeout),
@@ -378,9 +382,38 @@ class AgentExperiment:
             self._preparation = None
             self._preparing = False
 
+    async def _load_trial_task(
+        self, trial: _Trial, dataset: ExperimentDataset, manifest: DatasetManifest
+    ) -> LoadedTask | None:
+        ref = trial.task
+        assert isinstance(ref, TaskRef)
+        pending = self._task_loads.get(ref.id)
+        if pending is None:
+            timeout = timedelta(seconds=dataset.load_timeout_seconds)
+            pending = workflow.start_activity(
+                LOAD_DATASET_TASK_ACTIVITY,
+                args=[dataset, ref, manifest.default_eval_suite],
+                result_type=LoadedTask,
+                schedule_to_close_timeout=timeout,
+                start_to_close_timeout=timeout,
+                heartbeat_timeout=min(timedelta(seconds=30), timeout),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+            self._task_loads[ref.id] = pending
+        try:
+            loaded = await asyncio.shield(pending)
+        except (ActivityError, asyncio.CancelledError) as exc:
+            if isinstance(exc, asyncio.CancelledError) or is_cancelled_exception(exc):
+                if not trial.stopped:
+                    raise
+            else:
+                trial.outcome = TrialAgentFailed(agent=None, error=_error_message(exc.cause or exc))
+            return None
+        return None if trial.stopped else loaded
+
     @workflow.update(name=STOP_EXPERIMENT_UPDATE)
     def stop_experiment(self, request: StopExperimentRequest) -> StopExperimentAck:
-        """Start no further trial and cancel the agent or eval suite of every trial in flight.
+        """Start no further trial and cancel task loads, agents, and eval suites in flight.
 
         A trial already pricing its usage is left to finish. The experiment then returns a
         result listing every trial, with ``stop`` set. The first stop's reason is the one
@@ -400,6 +433,9 @@ class AgentExperiment:
         )
         if self._preparation is not None:
             self._preparation.cancel()
+        for pending in self._task_loads.values():
+            if not pending.done():
+                pending.cancel()
         for trial in in_flight:
             if not trial.scored:
                 trial.stopped = True
@@ -435,14 +471,19 @@ class AgentExperiment:
             trial.child = None
 
     async def _run_trial(
-        self, request: AgentExperimentInput, trial_id: str, trial: _Trial
+        self,
+        request: AgentExperimentInput,
+        trial_id: str,
+        trial: _Trial,
+        task: ExperimentTask,
+        settings: TrialSettings,
     ) -> None:
-        trial.started = True
         timeout = timedelta(seconds=request.trial_timeout_seconds)
-        agent_timeout = trial.settings.agent_timeout
-        verifier_timeout = trial.settings.verifier_timeout
-        sandbox = trial.settings.sandbox
-        setup_timeout = sandbox.build_timeout if sandbox is not None else None
+        agent_timeout = settings.agent_timeout
+        verifier_timeout = settings.verifier_timeout
+        sandbox = settings.sandbox
+        setup_timeout_sec = sandbox.build_timeout_sec if sandbox is not None else None
+        setup_timeout = timedelta(seconds=setup_timeout_sec) if setup_timeout_sec is not None else None
         agent_execution_budget = (setup_timeout or timedelta()) + (agent_timeout or timeout)
         trial_budget = timeout
         if any(value is not None for value in (setup_timeout, agent_timeout, verifier_timeout)):
@@ -462,7 +503,7 @@ class AgentExperiment:
                         close_after_idle=timedelta(milliseconds=100),
                         stream_model_deltas=request.stream_model_deltas,
                         initial_message=AgentMessage(
-                            type=trial.task.handler, payload=trial.task.payload
+                            type=task.handler, payload=task.payload
                         ),
                     )
                 ]
@@ -499,14 +540,14 @@ class AgentExperiment:
                 self._publish(TrialAgentEnded(trial=trial.ref, error=None))
                 turn = AgentTurn(workflow_id=agent.workflow_id, run_id=agent.run_id, turn_number=1)
                 suite = await workflow.start_child_workflow(
-                    cast(str, trial.task.eval_suite or request.default_eval_suite),
+                    cast(str, task.eval_suite or request.default_eval_suite),
                     EvalSuiteInput(
                         source=turn,
-                        params=trial.task.eval_params,
+                        params=task.eval_params,
                         trial_uuid=trial.ref.trial_uuid,
                     ),
                     id=f"{trial_id}/eval",
-                    task_queue=request.eval_task_queue(trial.task),
+                    task_queue=request.eval_task_queue(task),
                     result_type=EvalSuiteResult,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                     execution_timeout=verifier_timeout or timeout,

@@ -288,9 +288,8 @@ class AgentKitPlugin(SimplePlugin):
                 registered[name] = fn
                 activities.append(fn)
         if self._dataset_loader is not None and AgentExperiment in workflows:
-            activities = _merge_activities(
-                activities, [DatasetActivities(self._dataset_loader, suites).prepare]
-            )
+            dataset = DatasetActivities(self._dataset_loader, suites)
+            activities = _merge_activities(activities, [dataset.read, dataset.load_task])
         config["activities"] = activities
         return config
 

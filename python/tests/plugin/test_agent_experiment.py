@@ -63,7 +63,11 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit import plugin as plugin_module
     from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, ExperimentTask
-    from temporal_agent_kit.evals.datasets import DatasetRef, PREPARE_DATASET_ACTIVITY
+    from temporal_agent_kit.evals.datasets import (
+        LOAD_DATASET_TASK_ACTIVITY,
+        READ_DATASET_ACTIVITY,
+        DatasetRef,
+    )
     from temporal_agent_kit.evals.datasets.local import FolderDatasetLoader
     from temporal_agent_kit.evals.eval_workflow import _resolve_suite_checks, _suite_spec
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
@@ -1501,14 +1505,19 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_reports_agent_setup_and_handler_errors(experiment_env, tmp_path):
+async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text(
         '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
     )
-    for task_id, instruction in (("short", "no"), ("gpu-compose", "alpha"), ("valid", "alpha")):
+    for task_id, instruction in (
+        ("short", "no"), ("gpu-compose", "alpha"), ("valid", "alpha"), ("invalid", "alpha")
+    ):
         folder = tmp_path / task_id
         folder.mkdir()
         (folder / "instruction.md").write_text(instruction, encoding="utf-8")
+    (tmp_path / "invalid" / "task.toml").write_text(
+        '[eval]\nsuite = "MissingEvals"\n', encoding="utf-8"
+    )
     gpu_compose = tmp_path / "gpu-compose"
     (gpu_compose / "task.toml").write_text("[environment]\ngpus = 1\n", encoding="utf-8")
     environment = gpu_compose / "environment"
@@ -1541,6 +1550,12 @@ async def test_dataset_reports_agent_setup_and_handler_errors(experiment_env, tm
             )
 
     outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
+    invalid = outcomes["invalid"]
+    assert isinstance(invalid, TrialAgentFailed)
+    assert invalid.agent is None
+    assert invalid.error == (
+        "InvalidExperimentTask: Task 'invalid': eval suite 'MissingEvals' is not registered on this worker"
+    )
     failure = outcomes["short"]
     assert isinstance(failure, TrialAgentFailed)
     assert failure.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
@@ -1554,14 +1569,66 @@ async def test_dataset_reports_agent_setup_and_handler_errors(experiment_env, tm
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_preparation_is_recorded_once_before_shared_trials(experiment_env, tmp_path):
+async def test_stopping_during_task_loading_leaves_queued_tasks_unread(experiment_env, tmp_path):
+    for task_id in ("first", "second"):
+        folder = tmp_path / task_id
+        folder.mkdir()
+        (folder / "instruction.md").write_text("alpha", encoding="utf-8")
+
+    reads = []
+    loading = asyncio.Event()
+
+    class BlockingLoader(FolderDatasetLoader):
+        async def load_task(self, ref):
+            reads.append(ref.id)
+            loading.set()
+            await asyncio.Future()
+
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+            max_concurrency=1,
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    queue = "stop-dataset-load"
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment, ExperimentTestEvals],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=BlockingLoader())],
+    ):
+        async with asyncio.timeout(20):
+            handle = await experiment_env.start_workflow(
+                AgentExperiment.run, request, id=queue, task_queue=queue
+            )
+            await loading.wait()
+            ack = await handle.execute_update(
+                STOP_EXPERIMENT_UPDATE, StopExperimentRequest(), result_type=StopExperimentAck
+            )
+            result = await handle.result()
+
+    assert ack == StopExperimentAck(already_stopping=False, in_flight=1, not_started=1)
+    assert reads == ["first"]
+    assert [trial.outcome for trial in result.trials] == [TrialNotRun(), TrialNotRun()]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text(
         '[eval]\ndefault_suite = "SandboxEvals"\n', encoding="utf-8"
     )
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     (tmp_path / "task.toml").write_text(
         '[eval]\nsuite = "ExperimentTestEvals"\n'
-        "[environment]\nbuild_timeout_sec = 20\ncpus = 2\nmemory_mb = 4096\nstorage_mb = 10240\n"
+        "[environment]\n"
+        'docker_image = "alpine"\n'
+        "build_timeout_sec = 20\ncpus = 2\nmemory_mb = 4096\nstorage_mb = 10240\n"
         "[agent]\ntimeout_sec = 30\n",
         encoding="utf-8",
     )
@@ -1608,7 +1675,8 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
         assert sandbox is not None
         assert sandbox.sandbox_id == trial.trial.trial_uuid
         assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
-        assert sandbox.build_timeout == timedelta(seconds=20)
+        assert sandbox.docker_image == "alpine"
+        assert sandbox.build_timeout_sec == 20
         assert sandbox.build_context is not None
         assert [file.path for file in sandbox.build_context.files] == ["Dockerfile"]
     history = (await handle.fetch_history()).events
@@ -1617,29 +1685,37 @@ async def test_dataset_preparation_is_recorded_once_before_shared_trials(experim
     )
     assert "tasks" not in input_payload
     assert input_payload["dataset"]["ref"]["uri"] == tmp_path.as_uri()
-    [preparation] = [
-        event.event_id
-        for event in history
-        if event.HasField("activity_task_scheduled_event_attributes")
-        and event.activity_task_scheduled_event_attributes.activity_type.name == PREPARE_DATASET_ACTIVITY
-    ]
-    [completed] = [
-        event
+    scheduled = {
+        name: [
+            event.event_id
+            for event in history
+            if event.HasField("activity_task_scheduled_event_attributes")
+            and event.activity_task_scheduled_event_attributes.activity_type.name == name
+        ]
+        for name in (READ_DATASET_ACTIVITY, LOAD_DATASET_TASK_ACTIVITY)
+    }
+    [read_manifest] = scheduled[READ_DATASET_ACTIVITY]
+    [load_task] = scheduled[LOAD_DATASET_TASK_ACTIVITY]
+    completed = {
+        event.activity_task_completed_event_attributes.scheduled_event_id: event
         for event in history
         if event.HasField("activity_task_completed_event_attributes")
-        and event.activity_task_completed_event_attributes.scheduled_event_id == preparation
-    ]
-    [prepared] = await experiment_env.data_converter.decode(
-        completed.activity_task_completed_event_attributes.result.payloads
+    }
+    [manifest] = await experiment_env.data_converter.decode(
+        completed[read_manifest].activity_task_completed_event_attributes.result.payloads
     )
-    assert prepared["manifest"]["name"] == tmp_path.name
-    assert prepared["digest"].startswith("sha256:")
-    assert prepared["tasks"][0]["payload"] == {"text": "alpha"}
-    assert prepared["tasks"][0]["eval_suite"] == "ExperimentTestEvals"
-    prepared_sandbox = prepared["settings"][tmp_path.name]["sandbox"]
-    assert prepared_sandbox["sandbox_id"] is None
-    assert prepared_sandbox["build_context"]["task_uri"] == tmp_path.resolve().as_uri()
-    assert completed.event_id < min(
+    [task_ref] = manifest["tasks"]
+    assert task_ref["uri"] == tmp_path.resolve().as_uri()
+    [loaded] = await experiment_env.data_converter.decode(
+        completed[load_task].activity_task_completed_event_attributes.result.payloads
+    )
+    assert loaded["task"]["payload"] == {"text": "alpha"}
+    assert loaded["task"]["eval_suite"] == "ExperimentTestEvals"
+    sandbox = loaded["settings"]["sandbox"]
+    assert sandbox["sandbox_id"] is None
+    assert sandbox["build_context"]["task_uri"] == tmp_path.resolve().as_uri()
+    assert completed[read_manifest].event_id < load_task
+    assert completed[load_task].event_id < min(
         event.event_id
         for event in history
         if event.HasField("start_child_workflow_execution_initiated_event_attributes")

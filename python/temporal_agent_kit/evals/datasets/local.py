@@ -1,23 +1,21 @@
 """Load experiment datasets from absolute file URIs."""
 
 import asyncio
-from contextlib import AbstractAsyncContextManager, nullcontext
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task
-from temporal_agent_kit.evals.datasets._task_files import read_dataset, stage_build_files
-from temporal_agent_kit.sandbox import BuildContextRef
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
+from temporal_agent_kit.evals.datasets.dataset_format import read_folder_dataset, read_folder_task
 
 
 class FolderDatasetLoader:
     """Read task folders on a worker that trusts callers to select local datasets."""
 
-    async def load_dataset(self, ref: DatasetRef) -> tuple[DatasetManifest, list[Task]]:
-        return await asyncio.to_thread(read_dataset, _file_path(ref.uri), Path.as_uri)
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
+        return await asyncio.to_thread(read_folder_dataset, _file_path(ref.uri))
 
-    def stage_build_context(self, context: BuildContextRef) -> AbstractAsyncContextManager[Path]:
-        return stage_build_files(context, nullcontext(_file_path(context.task_uri)))
+    async def load_task(self, ref: TaskRef) -> Task:
+        return await asyncio.to_thread(read_folder_task, ref, _file_path(ref.uri))
 
 
 def _file_path(address: str) -> Path:

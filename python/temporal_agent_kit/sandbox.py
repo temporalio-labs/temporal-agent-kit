@@ -12,7 +12,7 @@ class BuildFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     path: str
-    sha256: str
+    digest: str
     mode: int
 
 
@@ -31,11 +31,11 @@ class SandboxConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     sandbox_id: str | None = Field(default=None, min_length=1)
-    image: str | None = Field(default=None, min_length=1)
+    docker_image: str | None = Field(default=None, min_length=1)
     build_context: BuildContextRef | None = None
     cpus: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
     gpus: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, gt=0)
     storage_mb: int | None = Field(default=None, gt=0)
-    build_timeout: timedelta | None = Field(default=None, strict=False)
+    build_timeout_sec: float | None = Field(default=None, ge=1e-6, lt=timedelta.max.total_seconds())
     options: dict[str, JsonValue] = Field(default_factory=dict)

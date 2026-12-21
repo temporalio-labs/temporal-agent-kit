@@ -58,13 +58,13 @@ class TrialRef(BaseModel):
 
 
 class TrialNotRun(BaseModel):
-    """The trial had not started when the experiment stopped."""
+    """The trial's agent had not started when the experiment stopped."""
 
     status: Literal["not_run"] = "not_run"
 
 
 class TrialAgentFailed(BaseModel):
-    """The agent failed or ran past the trial's timeout, so nothing was scored."""
+    """The task failed to load, or the agent failed or exceeded the trial's timeout."""
 
     status: Literal["agent_failed"] = "agent_failed"
     # ``None`` when the agent never started.

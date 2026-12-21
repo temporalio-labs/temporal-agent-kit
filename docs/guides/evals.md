@@ -447,18 +447,18 @@ class StartupData(BaseModel):
     sandbox: SandboxConfig
 ```
 
-`SandboxConfig` contains the sandbox ID, a container image or build context,
-CPU and GPU counts, memory, disk space, a build timeout, and additional
-`options`. When starting an agent directly, supply the sandbox ID in this
-config. Inline experiment variants can use `TRIAL_UUID` for `sandbox.sandbox_id`.
+`SandboxConfig` contains the sandbox ID, `docker_image`, `build_context`,
+resource settings, `build_timeout_sec`, and additional `options`. When starting
+an agent directly, supply the sandbox ID in this config. Inline experiment
+variants can use `TRIAL_UUID` for `sandbox.sandbox_id`.
 
 For a dataset task with sandbox settings, the loader returns a `SandboxConfig`
 without an ID. The experiment fills in the trial UUID and supplies the config
 as `sandbox` on the agent's startup model. This config takes precedence
 over a variant's `sandbox` value. The build context carries the task folder's
-URI and each build file's path, content hash, and permissions. The built-in
-loaders expose `stage_build_context` to retrieve and verify those files before
-provisioning.
+URI and each build file's path relative to `environment/`, content hash, and
+permissions. The agent's provisioning code uses that reference to retrieve and
+verify the build files it needs.
 
 In `@agent.setup`, validate the settings and build files together before
 provisioning. For example, if the agent cannot start a Compose sandbox with
@@ -532,9 +532,10 @@ For tasks that need a sandbox or their own timeouts, `task.toml` accepts these f
 | `[agent]` | `timeout_sec` |
 | `[verifier]` | `timeout_sec` |
 
-Place files the agent needs to provision the sandbox, such as a `Dockerfile` or
-`compose.yaml`, in the task's `environment/` directory. The loader records the
-hash and permissions of each file.
+Set `docker_image` to reference a prebuilt image. Put files such as a `Dockerfile`
+or `compose.yaml` in the task's `environment/` directory when the agent needs
+build inputs. A task can provide both. The loader records each file's hash and
+permissions, and the agent decides how to use the image and build inputs.
 Verification uses the agent's sandbox. The built-in loaders treat
 `[verifier].environment_mode` as source metadata. They reject a dedicated
 `[verifier.environment]` configuration and multi-step tasks.
@@ -585,15 +586,18 @@ result = await client.execute_workflow(
 )
 ```
 
-The experiment worker validates dataset tasks and suite parameters in a preparation
-Activity. Each trial's agent validates the resulting payload against its handler's
-Pydantic model. A rejected payload records the validation error in the trial result
-as `agent_failed`.
+The experiment records the dataset manifest and its ordered task references in
+Workflow history. When a task's first trial starts, the worker loads the task
+definition, validates its suite parameters, and records the result for all its
+variants and repetitions. A task-loading error appears as `agent_failed` with
+`agent` set to `null`. The agent validates the resulting payload against its handler's
+Pydantic model.
 
-The preparation Activity result records the manifest, source
-revision when available, and digest of the effective inputs in Workflow history.
-Supply the recorded `sha256:...` value as `DatasetRef.digest` to require the same inputs.
-`load_timeout_seconds` bounds preparation separately from the per-trial budget.
+For GitHub datasets, the loader reads `dataset.toml` and the pinned file listing
+first. It fetches each task's instruction and settings when that task starts.
+The build context URI points to the task at that same commit.
+`load_timeout_seconds` bounds manifest loading and each task load separately
+from the agent and verifier budgets.
 Direct Workflow callers set exactly one field on `AgentExperimentInput`. Pass a
 list of `ExperimentTask` values in `tasks` or an `ExperimentDataset` in `dataset`.
 
@@ -602,27 +606,34 @@ The verifier budget caps the eval child Workflow.
 
 #### Create a loader
 
-Implement `async load_dataset(ref)` to use a class as a `DatasetLoader` with
-`AgentKitPlugin(dataset_loader=...)`. Your loader defines which URIs it accepts.
-Return a `DatasetManifest` and the ordered list of tasks in one call. Each `Task`
-has a unique ID and an instruction, with optional suite settings, sandbox
-configuration, and timeouts.
+Implement `async read_dataset(ref)` and `async load_task(ref)` to use a class
+as a `DatasetLoader` with `AgentKitPlugin(dataset_loader=...)`. Your loader
+defines which URIs it accepts. Return a `DatasetManifest` with ordered
+`TaskRef` values, then resolve each `TaskRef` to a `Task` when requested. Each
+`Task` has a unique ID and an instruction, with optional suite settings,
+sandbox configuration, and timeouts.
 
 For example, register `SupportDatasetLoader()` and build an experiment with
 `DatasetRef(uri="memory:support")`.
 
 ```python
-from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
 
 
 class SupportDatasetLoader:
-    async def load_dataset(self, ref: DatasetRef) -> tuple[DatasetManifest, list[Task]]:
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
         if ref.uri != "memory:support":
             raise ValueError(f"Unknown dataset: {ref.uri}")
-        return (
-            DatasetManifest(name="support", default_eval_suite="ShortAnswerEvals"),
-            [Task(id="brief", instruction="Explain Workflows.")],
+        return DatasetManifest(
+            name="support",
+            default_eval_suite="ShortAnswerEvals",
+            tasks=(TaskRef(id="brief", uri="memory:support/brief"),),
         )
+
+    async def load_task(self, ref: TaskRef) -> Task:
+        if ref.uri != "memory:support/brief":
+            raise ValueError(f"Unknown task: {ref.uri}")
+        return Task(id=ref.id, instruction="Explain Workflows.")
 ```
 
 ### Experiment results
@@ -640,10 +651,10 @@ The workflow returns `AgentExperimentResult` with four fields.
 | `outcome.status` | Type | What it has |
 | --- | --- | --- |
 | `scored` | `TrialScored` | The `agent` and `eval` executions, the suite's `result`, and `usage`, a `TrialUsage` with the agent's model usage and cost, or `usage_error` when it could not be priced or the suite reported none. A usage error does not fail the trial or its evaluation; see [Token usage and cost](#token-usage-and-cost). A turn whose handler reported an error is scored too. |
-| `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a rejected message, invalid start data, or the trial's timeout. |
+| `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a task-loading failure, rejected message, or timeout. |
 | `eval_failed` | `TrialEvalFailed` | The `agent` execution, the `eval` execution, `null` if it never started, and the `error`. |
 | `stopped` | `TrialStopped` | The `agent` execution, and the `eval` execution when the stop came while the suite ran. |
-| `not_run` | `TrialNotRun` | Nothing: the trial had not started when the experiment stopped. |
+| `not_run` | `TrialNotRun` | The experiment stopped before the trial's agent started. |
 
 The turn a suite scored is `result.source`: always the first turn of the trial's agent.
 
