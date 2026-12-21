@@ -26,7 +26,8 @@ matches the trial UUID. In Workflow history, the eval child completes before
 already-absent sandbox as a success. The sandbox also has a ten-minute lifetime
 as a bound if the experiment cannot run cleanup.
 
-The same agent can run with ordinary `AgentConfig`. It generates a workspace
-name when startup data is omitted, and its teardown terminates the workspace.
-An experiment supplies `TRIAL_UUID` as the startup name and takes over teardown
-by configuring `workspace_cleanup_activity`.
+The agent generates a sandbox name when startup data is omitted. By default,
+the agent's teardown terminates the sandbox. The experiment passes
+`{"sandbox_id": TRIAL_UUID, "workspace_cleanup": "caller"}` as the variant's
+startup data so the agent leaves the sandbox available for grading. The
+experiment uses `workspace_cleanup_activity` to terminate it after grading.

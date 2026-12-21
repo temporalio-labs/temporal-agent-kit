@@ -440,12 +440,15 @@ cleanup Activity on the experiment worker and name it with
 The Activity receives one argument, the trial UUID. Make the release
 idempotent, since it can be retried or run after agent setup failed.
 
-For these trials, the experiment starts the agent with
-`AgentConfig.workspace_cleanup="caller"`. The agent's normal teardown checks
-that setting and leaves the workspace available. The trial calls the cleanup
-Activity after the agent and suite finish, including on failure or Stop.
-Cleanup errors are recorded in Workflow history and logged. The original
-trial outcome remains available in the experiment result.
+Configure the agent to retain its workspace through its own startup data so
+the evaluator can use the workspace after the agent closes. For example, the
+Modal agent accepts `start_data={"sandbox_id": TRIAL_UUID, "workspace_cleanup": "caller"}`
+on its experiment variant. Its teardown reads that setting and leaves the
+sandbox available for grading.
+
+The trial calls the cleanup Activity after the agent and suite finish,
+including on failure or Stop. Cleanup errors are recorded in Workflow history
+and logged. The original trial outcome remains available in the experiment result.
 
 The [Modal sandbox example](../../python/examples/pydantic_ai_modal_sandbox/README.md)
 uses the coding-agent trial from [PR #389](https://github.com/temporalio-labs/temporal-agent-kit/pull/389).

@@ -42,7 +42,12 @@ def build_modal_experiment(agent_task_queue: str) -> AgentExperimentInput:
             default_eval_suite=ModalSandboxEvals,
             workspace_cleanup_activity=sandbox.release_modal_trial_workspace.__name__,
         )
-        .variant(AgentVariant(id="baseline", start_data={"sandbox_id": TRIAL_UUID}))
+        .variant(
+            AgentVariant(
+                id="baseline",
+                start_data={"sandbox_id": TRIAL_UUID, "workspace_cleanup": "caller"},
+            )
+        )
         .task(
             "write-trial-id",
             handler="ask",

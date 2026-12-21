@@ -1,6 +1,7 @@
 """A Pydantic AI agent that reads and writes files in a named Modal sandbox."""
 
 from datetime import timedelta
+from typing import Literal
 
 from temporalio import workflow
 from temporalio.contrib.workflow_streams import WorkflowStream
@@ -25,9 +26,10 @@ with workflow.unsafe.imports_passed_through():
 
 
 class SandboxSettings(BaseModel):
-    """An optional name supplied by the caller through the agent's startup data."""
+    """The Modal sandbox name and who releases it after the agent closes."""
 
     sandbox_id: str
+    workspace_cleanup: Literal["agent", "caller"] = "agent"
 
 
 class SandboxDeps(KitDeps):
@@ -67,8 +69,10 @@ class PydanticAIModalSandboxAgent:
 
     @agent.init
     def __init__(self, config: AgentConfig, settings: SandboxSettings | None = None) -> None:
-        self._sandbox_id = settings.sandbox_id if settings is not None else str(workflow.uuid4())
-        self._workspace_cleanup = config.workspace_cleanup
+        if settings is None:
+            settings = SandboxSettings(sandbox_id=str(workflow.uuid4()))
+        self._sandbox_id = settings.sandbox_id
+        self._workspace_cleanup = settings.workspace_cleanup
         self._runner = AgentWorkflowRunner(
             config,
             stream=WorkflowStream(),

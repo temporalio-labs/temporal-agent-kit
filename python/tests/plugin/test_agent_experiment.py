@@ -1439,23 +1439,16 @@ async def test_experiment_releases_workspace_by_trial_id(experiment_env, outcome
     assert trial.outcome.status == ("scored" if outcome == "cleanup_failed" else outcome)
     assert released == [trial.trial.trial_uuid] * (2 if outcome == "scored" else 1)
     history = await handle.fetch_history()
-    start = next(
-        event.start_child_workflow_execution_initiated_event_attributes
-        for event in history.events
-        if event.HasField("start_child_workflow_execution_initiated_event_attributes")
-    )
-    [config] = await experiment_env.data_converter.decode(
-        start.input.payloads[:1], type_hints=[AgentConfig]
-    )
-    assert config.workspace_cleanup == "caller"
-
     scheduled = next(
-        event for event in history.events
+        event
+        for event in history.events
         if event.HasField("activity_task_scheduled_event_attributes")
-        and event.activity_task_scheduled_event_attributes.activity_type.name == release_workspace.__name__
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == release_workspace.__name__
     )
     child_terminal_events = [
-        event.event_id for event in history.events
+        event.event_id
+        for event in history.events
         if any(
             event.HasField(f"child_workflow_execution_{status}_event_attributes")
             for status in ("completed", "failed", "canceled")

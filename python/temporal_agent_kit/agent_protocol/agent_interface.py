@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import (
     BaseModel,
@@ -778,10 +778,6 @@ class AgentConfig(BaseModel):
     still get the reply from ``message_handler_end.output``. Passed through unchanged to
     subagents started with this config.
 
-    ``workspace_cleanup`` — who releases an agent-owned workspace. An agent that
-    creates a workspace can consult this in its teardown. With ``"caller"``, the
-    caller retains the workspace and takes responsibility for releasing it.
-
     ``initial_message`` — a message the runner admits when the agent starts, as if it were the
     first ``send_agent_message``: it opens turn 1 and goes through the same checks. This is for
     a starter that can only start a workflow, such as a Temporal Schedule. A message that the
@@ -796,7 +792,6 @@ class AgentConfig(BaseModel):
     close_after_idle: timedelta | None = None
     stream_model_deltas: bool | None = None
     initial_message: AgentMessage | None = None
-    workspace_cleanup: Literal["agent", "caller"] = "agent"
 
     @field_validator("close_after_idle")
     @classmethod

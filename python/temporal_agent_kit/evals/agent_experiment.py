@@ -360,9 +360,6 @@ class AgentExperiment:
                     AgentConfig(
                         close_after_idle=timedelta(milliseconds=100),
                         stream_model_deltas=request.stream_model_deltas,
-                        workspace_cleanup=(
-                            "caller" if request.workspace_cleanup_activity is not None else "agent"
-                        ),
                         initial_message=AgentMessage(
                             type=trial.task.handler, payload=trial.task.payload
                         ),
