@@ -6,6 +6,9 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
+        ":dataset_folders",
+        ":dataset_github",
+        ":datasets",
         ":agent_events",
         ":agent_experiment",
         ":agent_experiment_events",
@@ -82,6 +85,7 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
+        ":datasets",
         ":agent_experiment_events",
         ":eval_workflow",
         ":suite_params",
@@ -124,6 +128,9 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
+        ":datasets",
+        "//python/temporal_agent_kit:agent_schema",
+        "//python/temporal_agent_kit:agent_workflow",
         ":agent_experiment",
         ":eval_workflow",
         ":suite_params",

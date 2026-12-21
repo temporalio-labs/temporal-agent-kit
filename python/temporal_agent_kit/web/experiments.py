@@ -39,7 +39,9 @@ from temporal_agent_kit.evals import (
     StopExperimentAck,
     StopExperimentRequest,
 )
-from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
+from temporal_agent_kit.evals.agent_experiment import (
+    AgentExperimentInput, AgentVariant, ExperimentTask, InlineTaskSource,
+)
 from temporal_agent_kit.web.evals import (
     UNREADABLE_RESULT,
     EvalRunFailure,
@@ -223,7 +225,7 @@ async def start_experiment(
             for workflow_type, queue in eval_task_queues.items()
             if queue != experiment_queue
         },
-        tasks=[
+        task_source=InlineTaskSource(tasks=[
             ExperimentTask(
                 id=task.id,
                 handler=task.handler,
@@ -234,7 +236,7 @@ async def start_experiment(
                 eval_params=task.eval_params,
             )
             for task, suite in zip(start.tasks, suites, strict=True)
-        ],
+        ]),
         variants=start.variants,
         repetitions=start.repetitions,
         max_concurrency=start.max_concurrency,

@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any, Generic, Self, overload
 
 from pydantic import JsonValue, ValidationError
 from typing_extensions import TypeVar
 
-from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
+from temporal_agent_kit.agent_schema import agent_schema
+from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data
+from temporal_agent_kit.evals.agent_experiment import (
+    AgentExperimentInput,
+    AgentVariant,
+    DatasetTaskSource,
+    ExperimentTask,
+    InlineTaskSource,
+)
+from temporal_agent_kit.evals.datasets import DatasetRef
 from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
 from temporal_agent_kit.evals.suite_params import (
     EvalSuiteParams,
@@ -54,6 +64,56 @@ class ExperimentBuilder(Generic[_D]):
         self._stream_model_deltas = stream_model_deltas
         self._variants: list[AgentVariant] = []
         self._tasks: list[_Task] = []
+
+    @classmethod
+    def from_dataset(
+        cls,
+        ref: DatasetRef,
+        *,
+        agent: type,
+        handler: Callable[..., Any],
+        agent_task_queue: str,
+        repetitions: int = 1,
+        max_concurrency: int = 4,
+        load_timeout_seconds: int = 300,
+        trial_timeout_seconds: int = 300,
+        stream_model_deltas: bool = False,
+        workspace_startup_field: str | None = None,
+    ) -> DatasetExperimentBuilder:
+        """Build a dataset experiment using one accepted handler with one string field."""
+        name = handler.__name__
+        accepted = agent_handlers(agent).get(name)
+        if accepted is None or accepted.method is not handler:
+            raise TypeError(f"{name!r} is not an accepted handler on {agent.__qualname__}")
+        model = accepted.input_type
+        if len(model.model_fields) != 1:
+            raise ValueError(f"{model.__qualname__} must declare exactly one string field")
+        field, info = next(iter(model.model_fields.items()))
+        if info.annotation is not str:
+            raise ValueError(f"{model.__qualname__} must declare exactly one string field")
+        schema = model.model_json_schema(by_alias=model.model_config.get("validate_by_alias") is not False)
+        if len(schema.get("properties", {})) != 1:
+            raise ValueError(f"{model.__qualname__}.{field} must have a top-level JSON property")
+        if workspace_startup_field is not None:
+            declaration = agent_init_data(agent)
+            if declaration is None or workspace_startup_field not in declaration.model.model_json_schema().get("properties", {}):
+                raise ValueError(f"{workspace_startup_field!r} is not a declared startup data field")
+        return DatasetExperimentBuilder(
+            agent_schema(agent)["agent"],
+            agent_task_queue,
+            DatasetTaskSource(
+                ref=ref,
+                handler=name,
+                instruction_field=next(iter(schema["properties"])),
+                payload_schema=schema,
+                load_timeout_seconds=load_timeout_seconds,
+                workspace_startup_field=workspace_startup_field,
+            ),
+            repetitions=repetitions,
+            max_concurrency=max_concurrency,
+            trial_timeout_seconds=trial_timeout_seconds,
+            stream_model_deltas=stream_model_deltas,
+        )
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
         """Run ``suite`` on ``task_queue``, the queue its worker polls. A suite not given here
@@ -161,7 +221,47 @@ class ExperimentBuilder(Generic[_D]):
             default_eval_suite=default_spec[0] if default_spec is not None else None,
             default_eval_task_queue=self._default_task_queue,
             eval_task_queues=eval_task_queues,
-            tasks=tasks,
+            task_source=InlineTaskSource(tasks=tasks),
+            variants=list(self._variants),
+            repetitions=self._repetitions,
+            max_concurrency=self._max_concurrency,
+            trial_timeout_seconds=self._trial_timeout_seconds,
+            stream_model_deltas=self._stream_model_deltas,
+        )
+
+
+class DatasetExperimentBuilder:
+    """Collect variants for a dataset experiment."""
+
+    def __init__(
+        self,
+        agent: str,
+        agent_task_queue: str,
+        source: DatasetTaskSource,
+        *,
+        repetitions: int,
+        max_concurrency: int,
+        trial_timeout_seconds: int,
+        stream_model_deltas: bool,
+    ) -> None:
+        self._agent = agent
+        self._agent_task_queue = agent_task_queue
+        self._source = source
+        self._repetitions = repetitions
+        self._max_concurrency = max_concurrency
+        self._trial_timeout_seconds = trial_timeout_seconds
+        self._stream_model_deltas = stream_model_deltas
+        self._variants: list[AgentVariant] = []
+
+    def variant(self, variant: AgentVariant) -> Self:
+        self._variants.append(variant)
+        return self
+
+    def build(self) -> AgentExperimentInput:
+        return AgentExperimentInput(
+            agent=self._agent,
+            agent_task_queue=self._agent_task_queue,
+            task_source=self._source,
             variants=list(self._variants),
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,

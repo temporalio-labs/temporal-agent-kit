@@ -244,12 +244,13 @@ class SandboxEvals(EvalSuite[SandboxParams]):
 
 
 def _input(**overrides) -> AgentExperimentInput:
+    tasks = overrides.pop("tasks", [{"id": "alpha", "handler": "reply", "payload": {"text": "alpha"}}])
     return AgentExperimentInput.model_validate(
         {
             "agent": "ExperimentTestAgent",
             "agent_task_queue": "experiment-agents",
             "default_eval_suite": "ExperimentTestEvals",
-            "tasks": [{"id": "alpha", "handler": "reply", "payload": {"text": "alpha"}}],
+            "task_source": {"kind": "inline", "tasks": tasks},
             "variants": [{"id": "default"}],
             **overrides,
         }
@@ -618,7 +619,7 @@ def test_each_suite_runs_on_its_listed_queue_or_the_experiments(task_suite, expe
         ],
     )
 
-    assert request.eval_task_queue(request.tasks[0]) == expected
+    assert request.eval_task_queue(request.task_source.tasks[0]) == expected
 
 
 @pytest.mark.parametrize(
@@ -1093,7 +1094,7 @@ def test_equals_references_resolve_to_json_values():
         .build()
     )
 
-    [task] = request.tasks
+    [task] = request.task_source.tasks
     assert task.eval_params == {"as_of": "2026-05-01"}
     _, declaration = _suite_spec(DatedEvals)
     [(_, criterion)] = _resolve_suite_checks(declaration, DatedParams(as_of=date(2026, 5, 1))).values()
@@ -1249,9 +1250,13 @@ def test_builder_summary_names_effective_shared_suite():
 @pytest.mark.asyncio(loop_scope="module")
 async def test_invalid_wire_input_fails_experiment(experiment_env, invalid_fields, message):
     client = experiment_env
+    wire = _input().model_dump(mode="json")
+    invalid_fields = dict(invalid_fields)
+    if "tasks" in invalid_fields:
+        wire["task_source"]["tasks"] = invalid_fields.pop("tasks")
     handle = await client.start_workflow(
         "AgentExperiment",
-        _input().model_dump(mode="json") | invalid_fields,
+        wire | invalid_fields,
         id="invalid-experiment",
         task_queue="experiments",
         retry_policy=RetryPolicy(non_retryable_error_types=["ValidationError"]),

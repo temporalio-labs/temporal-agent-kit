@@ -288,7 +288,17 @@ export interface AgentExperimentInput {
   agent: string;
   agent_task_queue: string;
   default_eval_suite: string | null;
-  tasks: ExperimentTask[];
+  task_source:
+    | { kind: "inline"; tasks: ExperimentTask[] }
+    | {
+        kind: "dataset";
+        ref: { uri: string; digest: string | null };
+        handler: string;
+        instruction_field: string;
+        payload_schema: JsonRecord;
+        load_timeout_seconds: number;
+        workspace_startup_field: string | null;
+      };
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;

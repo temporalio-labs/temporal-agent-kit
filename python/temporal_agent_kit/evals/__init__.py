@@ -48,7 +48,10 @@ from temporal_agent_kit.evals.eval_workflow import (
     Equals,
     EvalSuiteResult,
 )
-from temporal_agent_kit.evals.experiment_builder import ExperimentBuilder
+from temporal_agent_kit.evals.dataset_folders import FolderDatasetLoader
+from temporal_agent_kit.evals.dataset_github import GitHubDatasetLoader
+from temporal_agent_kit.evals.datasets import DatasetLoader, DatasetRef, WorkspaceRequirements
+from temporal_agent_kit.evals.experiment_builder import DatasetExperimentBuilder, ExperimentBuilder
 from temporal_agent_kit.evals.evaluators import EvaluatorInput, EvaluatorResult
 from temporal_agent_kit.evals.suite_params import TRIAL_UUID, EvalSuiteParams, NoParams
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn
@@ -80,6 +83,12 @@ __all__ = [
     "CheckResult",
     "Criterion",
     "Custom",
+    "DatasetExperimentBuilder",
+    "DatasetLoader",
+    "DatasetRef",
+    "FolderDatasetLoader",
+    "GitHubDatasetLoader",
+    "WorkspaceRequirements",
     "CustomCriterion",
     "EvalSuite",
     "EvalSuiteInput",

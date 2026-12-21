@@ -8,7 +8,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import product
-from typing import Any, Self, cast
+from typing import Annotated, Any, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from temporalio import workflow
@@ -38,6 +38,7 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     TrialStopped,
     WorkflowExecution,
 )
+from temporal_agent_kit.evals.datasets import DatasetRef
 from temporal_agent_kit.evals.eval_workflow import (
     EvalSuiteInput,
     EvalSuiteResult,
@@ -96,6 +97,25 @@ class ExperimentTask(BaseModel):
     eval_params: dict[str, JsonValue] | None = None
 
 
+class InlineTaskSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["inline"] = "inline"
+    tasks: list[ExperimentTask] = Field(min_length=1)
+
+
+class DatasetTaskSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["dataset"] = "dataset"
+    ref: DatasetRef
+    handler: str = Field(min_length=1)
+    instruction_field: str = Field(min_length=1)
+    payload_schema: dict[str, JsonValue]
+    load_timeout_seconds: int = Field(default=300, ge=1)
+    workspace_startup_field: str | None = Field(default=None, min_length=1)
+
+
 class AgentExperimentInput(BaseModel):
     """Run every task, variant, and repetition using one agent and a suite per trial."""
 
@@ -115,7 +135,7 @@ class AgentExperimentInput(BaseModel):
         description="Task queues of other suites' workers, by suite workflow type. A suite not "
         "listed runs on the experiment's own task queue.",
     )
-    tasks: list[ExperimentTask] = Field(min_length=1)
+    task_source: Annotated[InlineTaskSource | DatasetTaskSource, Field(discriminator="kind")]
     variants: list[AgentVariant] = Field(min_length=1)
     repetitions: int = Field(default=1, ge=1)
     max_concurrency: int = Field(default=4, ge=1)
@@ -129,17 +149,25 @@ class AgentExperimentInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_matrix(self) -> Self:
-        if len({task.id for task in self.tasks}) != len(self.tasks):
-            raise ValueError("experiment task IDs must be unique")
         if len({variant.id for variant in self.variants}) != len(self.variants):
             raise ValueError("experiment variant IDs must be unique")
+        if isinstance(self.task_source, DatasetTaskSource):
+            if self.default_eval_suite or self.default_eval_task_queue or self.eval_task_queues:
+                raise ValueError("Dataset tasks resolve eval suites on the experiment worker")
+            field = self.task_source.workspace_startup_field
+            if field is not None and any(field in (variant.start_data or {}) for variant in self.variants):
+                raise ValueError(f"Dataset workspace startup field {field!r} is already supplied")
+            return self
+        tasks = self.task_source.tasks
+        if len({task.id for task in tasks}) != len(tasks):
+            raise ValueError("experiment task IDs must be unique")
         if self.default_eval_suite is None:
-            missing = [task.id for task in self.tasks if task.eval_suite is None]
+            missing = [task.id for task in tasks if task.eval_suite is None]
             if missing:
                 raise ValueError(f"tasks missing an eval suite: {', '.join(missing)}")
             if self.default_eval_task_queue is not None:
                 raise ValueError("default_eval_task_queue requires a default_eval_suite")
-        used = {task.eval_suite for task in self.tasks if task.eval_suite is not None}
+        used = {task.eval_suite for task in tasks if task.eval_suite is not None}
         unused = sorted(set(self.eval_task_queues) - used)
         if unused:
             raise ValueError(f"eval_task_queues names suites no task uses: {', '.join(unused)}")
@@ -166,12 +194,17 @@ class ExperimentSummary(BaseModel):
     repetitions: int
 
     @classmethod
-    def of(cls, request: AgentExperimentInput) -> ExperimentSummary:
-        suites = {task.eval_suite or request.default_eval_suite for task in request.tasks}
+    def of(
+        cls, request: AgentExperimentInput, tasks: list[ExperimentTask] | None = None
+    ) -> ExperimentSummary:
+        if tasks is None:
+            source = request.task_source
+            tasks = source.tasks if isinstance(source, InlineTaskSource) else []
+        suites = {task.eval_suite or request.default_eval_suite for task in tasks}
         return cls(
             agent=request.agent,
             eval_suite=next(iter(suites)) if len(suites) == 1 else None,
-            tasks=len(request.tasks),
+            tasks=len(tasks),
             variants=len(request.variants),
             repetitions=request.repetitions,
         )
@@ -232,7 +265,9 @@ class AgentExperiment:
         self._events: WorkflowTopicHandle[ExperimentEvent] = WorkflowStream().topic(
             EXPERIMENT_EVENTS_TOPIC, type=ExperimentEvent
         )
-        matrix = product(request.tasks, request.variants, range(1, request.repetitions + 1))
+        source = request.task_source
+        tasks = source.tasks if isinstance(source, InlineTaskSource) else []
+        matrix = product(tasks, request.variants, range(1, request.repetitions + 1))
         self._trials = [
             _Trial(
                 ref=TrialRef(
