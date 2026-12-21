@@ -74,6 +74,7 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 """The Update that stops an experiment: see ``AgentExperiment.stop_experiment``."""
 
 _CLOSE_GRACE_SECONDS = 5
+_WORKSPACE_CLEANUP_TIMEOUT = timedelta(seconds=30)
 _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 
 
@@ -120,6 +121,11 @@ class AgentExperimentInput(BaseModel):
     repetitions: int = Field(default=1, ge=1)
     max_concurrency: int = Field(default=4, ge=1)
     trial_timeout_seconds: int = Field(default=300, ge=1)
+    workspace_cleanup_activity: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Activity on the experiment worker that releases a trial workspace by UUID.",
+    )
     stream_model_deltas: bool = Field(
         default=False,
         description="Whether trial agents stream model text deltas. Off by default: nobody "
@@ -340,6 +346,7 @@ class AgentExperiment:
         trial.started = True
         timeout = timedelta(seconds=request.trial_timeout_seconds)
         handle: workflow.ChildWorkflowHandle[Any, Any] | None = None
+        suite: workflow.ChildWorkflowHandle[Any, Any] | None = None
         # How far the trial got: its agent once started, the same once its turn completed, its
         # suite once started, and the suite's result.
         agent: WorkflowExecution | None = None
@@ -353,6 +360,9 @@ class AgentExperiment:
                     AgentConfig(
                         close_after_idle=timedelta(milliseconds=100),
                         stream_model_deltas=request.stream_model_deltas,
+                        workspace_cleanup=(
+                            "caller" if request.workspace_cleanup_activity is not None else "agent"
+                        ),
                         initial_message=AgentMessage(
                             type=trial.task.handler, payload=trial.task.payload
                         ),
@@ -438,14 +448,42 @@ class AgentExperiment:
                     if agent is not None:
                         self._publish(TrialAgentEnded(trial=trial.ref, error=error))
         finally:
-            trial.done = True
-            if handle is not None and not handle.done():
-                await _close_agent(handle)
+            try:
+                if handle is not None and not handle.done():
+                    await _close_agent(handle)
+                if request.workspace_cleanup_activity is not None:
+                    # A child can still be closing after a timeout. Wait for it to exit before
+                    # releasing a workspace it may still be using.
+                    for child in (handle, suite):
+                        if child is not None and not child.done():
+                            child.cancel()
+                            await asyncio.gather(child, return_exceptions=True)
+                    await _release_trial_workspace(
+                        request.workspace_cleanup_activity, trial.ref.trial_uuid
+                    )
+            finally:
+                trial.done = True
         # TODO: automatic stop rules, such as "stop once more than 90% of the first 50 trials
         # fail" or "stop past $20", would be checked here, against each trial as it ends, and
         # stop the experiment through the same path as stop_experiment. See
         # docs/design/experiment-progress-stream.md.
         self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
+
+
+async def _release_trial_workspace(activity_name: str, trial_uuid: str) -> None:
+    """Release the workspace after the agent and evaluator have finished using it."""
+    try:
+        await workflow.execute_activity(
+            activity_name,
+            trial_uuid,
+            schedule_to_close_timeout=_WORKSPACE_CLEANUP_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+    except ActivityError as exc:
+        if is_cancelled_exception(exc):
+            raise
+        # The failed Activity is recorded in history. Keep the trial's grade or original error.
+        workflow.logger.warning("Workspace cleanup failed for trial %s: %s", trial_uuid, exc)
 
 
 def _failure_message(

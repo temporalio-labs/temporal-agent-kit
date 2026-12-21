@@ -1391,6 +1391,80 @@ async def test_stop_cancels_a_running_eval_suite_after_the_agent_completed(exper
     assert (await suite.describe()).status == WorkflowExecutionStatus.CANCELED
 
 
+@pytest.mark.parametrize(
+    "outcome", ["scored", "agent_failed", "eval_failed", "stopped", "cleanup_failed"]
+)
+@pytest.mark.asyncio(loop_scope="module")
+async def test_experiment_releases_workspace_by_trial_id(experiment_env, outcome):
+    released = []
+
+    @activity.defn
+    async def release_workspace(trial_uuid: str) -> None:
+        released.append(trial_uuid)
+        if outcome == "cleanup_failed":
+            raise ApplicationError("workspace unavailable", non_retryable=True)
+        if outcome == "scored" and activity.info().attempt == 1:
+            raise ApplicationError("temporary workspace error")
+
+    suite = {
+        "stopped": SlowExperimentEvals,
+        "eval_failed": RequiredEvals,
+    }.get(outcome, ExperimentTestEvals)
+    request = _input(
+        workspace_cleanup_activity=release_workspace.__name__,
+        default_eval_suite=suite.__name__,
+        variants=[
+            AgentVariant(id="default", start_data={} if outcome == "agent_failed" else None)
+        ],
+    )
+    workflow_id = f"workspace-cleanup-{outcome}"
+    async with Worker(
+        experiment_env,
+        task_queue=workflow_id,
+        workflows=[AgentExperiment, suite],
+        activities=[release_workspace],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ):
+        handle = await experiment_env.start_workflow(
+            AgentExperiment.run, request, id=workflow_id, task_queue=workflow_id
+        )
+        if outcome == "stopped":
+            await _read_events(experiment_env, workflow_id, until=1, of_type="trial_eval_started")
+            await handle.execute_update(
+                STOP_EXPERIMENT_UPDATE, StopExperimentRequest(), result_type=StopExperimentAck
+            )
+        async with asyncio.timeout(20):
+            [trial] = (await handle.result()).trials
+
+    assert trial.outcome.status == ("scored" if outcome == "cleanup_failed" else outcome)
+    assert released == [trial.trial.trial_uuid] * (2 if outcome == "scored" else 1)
+    history = await handle.fetch_history()
+    start = next(
+        event.start_child_workflow_execution_initiated_event_attributes
+        for event in history.events
+        if event.HasField("start_child_workflow_execution_initiated_event_attributes")
+    )
+    [config] = await experiment_env.data_converter.decode(
+        start.input.payloads[:1], type_hints=[AgentConfig]
+    )
+    assert config.workspace_cleanup == "caller"
+
+    scheduled = next(
+        event for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+        and event.activity_task_scheduled_event_attributes.activity_type.name == release_workspace.__name__
+    )
+    child_terminal_events = [
+        event.event_id for event in history.events
+        if any(
+            event.HasField(f"child_workflow_execution_{status}_event_attributes")
+            for status in ("completed", "failed", "canceled")
+        )
+    ]
+    assert len(child_terminal_events) == (1 if outcome == "agent_failed" else 2)
+    assert max(child_terminal_events) < scheduled.event_id
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_second_stop_keeps_the_first_reason(experiment_env):
     client = experiment_env
