@@ -3,8 +3,8 @@
 This example follows the Modal coding-agent trial described in
 [#389](https://github.com/temporalio-labs/temporal-agent-kit/pull/389).
 The agent writes `/root/slugify.py`, a Python helper that turns page titles
-into URL slugs. The evaluator runs its tests in the same sandbox before the
-experiment calls an Activity to terminate it.
+into URL slugs. The evaluator runs its tests in the same sandbox after the
+agent closes.
 
 ## Run the experiment
 
@@ -25,13 +25,5 @@ and empty input. For example, `slugify("Nightly Build #42")` should return
 `"nightly-build-42"`. A missing file, invalid Python, or incorrect result fails
 the check.
 
-In Workflow history, the eval child completes before
-`release_modal_trial_workspace` is scheduled. The release Activity treats an
-already-absent sandbox as a success. The sandbox also has a ten-minute lifetime
-as a bound if the experiment cannot run cleanup.
-
-The agent generates a sandbox name when startup data is omitted. By default,
-the agent's teardown terminates the sandbox. The experiment passes
-`{"sandbox_id": TRIAL_UUID, "workspace_cleanup": "caller"}` as the variant's
-startup data so the agent leaves the sandbox available for grading. The
-experiment uses `workspace_cleanup_activity` to terminate it after grading.
+The experiment uses the trial UUID as the sandbox name so the evaluator can
+find it. Modal expires the sandbox after ten minutes.

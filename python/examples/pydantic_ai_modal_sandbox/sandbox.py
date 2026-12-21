@@ -1,7 +1,7 @@
 """Modal operations used by the agent and its evaluator."""
 
 import modal
-from modal.exception import AlreadyExistsError, NotFoundError
+from modal.exception import AlreadyExistsError
 from temporalio import activity
 
 MODAL_APP = "temporal-agent-harness-sandbox"
@@ -19,14 +19,4 @@ async def create_workspace(sandbox_id: str) -> None:
     try:
         await modal.Sandbox.create.aio(app=app, name=sandbox_id, timeout=600, block_network=True)
     except AlreadyExistsError:
-        return
-
-
-@activity.defn
-async def release_modal_trial_workspace(sandbox_id: str) -> None:
-    """Terminate the workspace if it is still running."""
-    try:
-        workspace = await open_workspace(sandbox_id)
-        await workspace.terminate.aio(wait=True)
-    except NotFoundError:
         return

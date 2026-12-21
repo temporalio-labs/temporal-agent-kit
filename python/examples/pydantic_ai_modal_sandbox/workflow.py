@@ -1,7 +1,6 @@
 """A Pydantic AI agent that reads and writes files in a named Modal sandbox."""
 
 from datetime import timedelta
-from typing import Literal
 
 from temporalio import workflow
 from temporalio.contrib.workflow_streams import WorkflowStream
@@ -26,10 +25,9 @@ with workflow.unsafe.imports_passed_through():
 
 
 class SandboxSettings(BaseModel):
-    """The Modal sandbox name and who releases it after the agent closes."""
+    """A caller-supplied Modal sandbox name."""
 
     sandbox_id: str
-    workspace_cleanup: Literal["agent", "caller"] = "agent"
 
 
 class SandboxDeps(KitDeps):
@@ -69,10 +67,7 @@ class PydanticAIModalSandboxAgent:
 
     @agent.init
     def __init__(self, config: AgentConfig, settings: SandboxSettings | None = None) -> None:
-        if settings is None:
-            settings = SandboxSettings(sandbox_id=str(workflow.uuid4()))
-        self._sandbox_id = settings.sandbox_id
-        self._workspace_cleanup = settings.workspace_cleanup
+        self._sandbox_id = settings.sandbox_id if settings is not None else str(workflow.uuid4())
         self._runner = AgentWorkflowRunner(
             config,
             stream=WorkflowStream(),
@@ -99,13 +94,3 @@ class PydanticAIModalSandboxAgent:
         )
         self._history = result.all_messages()
         return TextReply(text=result.output)
-
-    @agent.teardown
-    async def teardown(self) -> None:
-        if self._workspace_cleanup == "agent":
-            await workflow.execute_activity(
-                sandbox.release_modal_trial_workspace,
-                self._sandbox_id,
-                schedule_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )

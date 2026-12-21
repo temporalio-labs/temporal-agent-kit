@@ -60,14 +60,8 @@ def build_modal_experiment(agent_task_queue: str) -> AgentExperimentInput:
             agent="PydanticAIModalSandboxAgent",
             agent_task_queue=agent_task_queue,
             default_eval_suite=ModalSandboxEvals,
-            workspace_cleanup_activity=sandbox.release_modal_trial_workspace.__name__,
         )
-        .variant(
-            AgentVariant(
-                id="baseline",
-                start_data={"sandbox_id": TRIAL_UUID, "workspace_cleanup": "caller"},
-            )
-        )
+        .variant(AgentVariant(id="baseline", start_data={"sandbox_id": TRIAL_UUID}))
         .task(
             "implement-slugify",
             handler="ask",

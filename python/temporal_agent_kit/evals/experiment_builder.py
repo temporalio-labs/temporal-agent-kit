@@ -42,7 +42,6 @@ class ExperimentBuilder(Generic[_D]):
         max_concurrency: int = 4,
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
-        workspace_cleanup_activity: str | None = None,
     ) -> None:
         self._agent = agent
         self._agent_task_queue = agent_task_queue
@@ -53,7 +52,6 @@ class ExperimentBuilder(Generic[_D]):
         self._max_concurrency = max_concurrency
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
-        self._workspace_cleanup_activity = workspace_cleanup_activity
         self._variants: list[AgentVariant] = []
         self._tasks: list[_Task] = []
 
@@ -169,5 +167,4 @@ class ExperimentBuilder(Generic[_D]):
             max_concurrency=self._max_concurrency,
             trial_timeout_seconds=self._trial_timeout_seconds,
             stream_model_deltas=self._stream_model_deltas,
-            workspace_cleanup_activity=self._workspace_cleanup_activity,
         )

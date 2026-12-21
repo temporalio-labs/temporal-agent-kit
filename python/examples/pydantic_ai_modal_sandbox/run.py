@@ -3,7 +3,6 @@
 import asyncio
 from uuid import uuid4
 
-from modal.exception import NotFoundError
 from pydantic_ai.durable_exec.temporal import AgentPlugin, PydanticAIPlugin
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -25,7 +24,7 @@ async def main() -> None:
         client,
         task_queue=workflow_id,
         workflows=[PydanticAIModalSandboxAgent, AgentExperiment, ModalSandboxEvals],
-        activities=[sandbox.create_workspace, sandbox.release_modal_trial_workspace],
+        activities=[sandbox.create_workspace],
         plugins=[AgentPlugin(modal_agent)],
     ):
         result = await client.execute_workflow(
@@ -38,11 +37,6 @@ async def main() -> None:
     [trial] = result.trials
     if trial.outcome.status != "scored" or trial.outcome.result.verdict != "pass":
         raise SystemExit("Expected slugify.py to pass its behavior checks")
-    try:
-        await sandbox.open_workspace(trial.trial.trial_uuid)
-    except NotFoundError:
-        return
-    raise SystemExit("Expected the experiment to terminate the trial sandbox")
 
 
 if __name__ == "__main__":
