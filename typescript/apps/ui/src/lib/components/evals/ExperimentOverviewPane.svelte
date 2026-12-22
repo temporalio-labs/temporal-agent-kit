@@ -162,7 +162,7 @@
           {#if variant.start_data}
             <JsonReply id={`variant-${i}`} json={variant.start_data} />
           {:else}
-            <p class="note">No init data: the agent starts with its defaults, as a new session does.</p>
+            <p class="note">{variant.config ? "No init data." : "No init data: the agent starts with its defaults, as a new session does."}</p>
           {/if}
         </div>
       {/each}

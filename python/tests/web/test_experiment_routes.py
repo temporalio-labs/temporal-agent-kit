@@ -272,6 +272,20 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_a_variants_config_is_passed_on_and_reported(env, task_queue) -> None:
+    config = {"approval_policy": {"auto_approve_tools": ["search"]}}
+    variants = [{"id": "default"}, {"id": "search-allowed", "config": config}]
+    async with _http(env, task_queue) as http:
+        started = await http.post("/api/experiments", json=_body(variants=variants))
+        assert started.status_code == 200, started.text
+        detail = await _closed(http, started.json()["workflow_id"])
+
+    default, configured = detail["input"]["variants"]
+    assert default == {"id": "default", "start_data": None}
+    assert configured["config"]["approval_policy"]["auto_approve_tools"] == ["search"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_an_experiment_the_server_did_not_start_is_listed_with_its_memo_summary(
     env, task_queue
 ) -> None:
@@ -366,8 +380,17 @@ async def test_retired_agents_and_suites_start_no_experiments(
         {"repetitions": 0},
         {"unexpected": True},
         {"default_eval_suite": None},
+        {"variants": [{"id": "deltas", "config": {"stream_model_deltas": True}}]},
+        {"variants": [{"id": "typo", "config": {"aproval_policy": {}}}]},
     ],
-    ids=["duplicate-task-ids", "zero-repetitions", "unknown-field", "no-suite-for-a-task"],
+    ids=[
+        "duplicate-task-ids",
+        "zero-repetitions",
+        "unknown-field",
+        "no-suite-for-a-task",
+        "config-the-experiment-controls",
+        "unknown-config-field",
+    ],
 )
 async def test_an_invalid_matrix_is_a_422(env, task_queue, fields) -> None:
     async with _http(env, task_queue) as http:

@@ -5,12 +5,21 @@ The events the experiment publishes are in ``agent_experiment_events``."""
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import product
 from typing import Any, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowTopicHandle
@@ -76,12 +85,48 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 _CLOSE_GRACE_SECONDS = 5
 _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 
+# The config settings a variant cannot have, and why.
+_NOT_FOR_VARIANTS = {
+    "agent_id": "it names one agent, and a variant starts one for each trial",
+    "close_after_idle": "the experiment closes each agent after its turn",
+    "stream_model_deltas": "it applies to every trial: set the experiment's stream_model_deltas",
+    "initial_message": "each task supplies its own",
+}
+
 
 class AgentVariant(BaseModel):
-    """An agent's complete initialization data for one variant."""
+    """An agent configuration to compare in an experiment.
+
+    ``start_data`` is the agent's own startup data, such as its model. ``config`` holds the settings
+    every agent shares, such as its approval policy; ``None`` for a setting leaves it to the agent.
+    An experiment rejects the ones it sets itself: ``agent_id``, ``close_after_idle``,
+    ``stream_model_deltas`` and ``initial_message``."""
 
     id: str = Field(min_length=1)
     start_data: dict[str, JsonValue] | None = None
+    config: AgentConfig | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("config", mode="before")
+    @classmethod
+    def _reject_unknown_settings(cls, value: Any) -> Any:
+        # AgentConfig ignores fields it does not know. Here a misspelled one would compare a
+        # variant that is no different from the others.
+        if isinstance(value, dict):
+            unknown = sorted(set(value) - set(AgentConfig.model_fields))
+            if unknown:
+                raise ValueError(f"unknown AgentConfig fields: {', '.join(unknown)}")
+        return value
+
+    def _disallowed_settings(self) -> list[str]:
+        """Why this variant's ``config`` cannot be used, one message for each setting."""
+        if self.config is None:
+            return []
+        settings = dict(self.config)
+        return [
+            f"variant {self.id!r} cannot set config.{name}: {reason}"
+            for name, reason in _NOT_FOR_VARIANTS.items()
+            if settings.get(name) is not None
+        ]
 
 
 class ExperimentTask(BaseModel):
@@ -133,6 +178,9 @@ class AgentExperimentInput(BaseModel):
             raise ValueError("experiment task IDs must be unique")
         if len({variant.id for variant in self.variants}) != len(self.variants):
             raise ValueError("experiment variant IDs must be unique")
+        disallowed = [error for variant in self.variants for error in variant._disallowed_settings()]
+        if disallowed:
+            raise ValueError("; ".join(disallowed))
         if self.default_eval_suite is None:
             missing = [task.id for task in self.tasks if task.eval_suite is None]
             if missing:
@@ -349,15 +397,7 @@ class AgentExperiment:
         deadline = asyncio.timeout(request.trial_timeout_seconds)
         try:
             async with deadline:
-                args: list[Any] = [
-                    AgentConfig(
-                        close_after_idle=timedelta(milliseconds=100),
-                        stream_model_deltas=request.stream_model_deltas,
-                        initial_message=AgentMessage(
-                            type=trial.task.handler, payload=trial.task.payload
-                        ),
-                    )
-                ]
+                args: list[Any] = [_agent_config(request, trial)]
                 if trial.variant.start_data is not None:
                     args.append(_fill_trial_uuid(trial.variant.start_data, trial.ref.trial_uuid))
                 handle = await workflow.start_child_workflow(
@@ -458,6 +498,26 @@ def _failure_message(
         return f"Trial exceeded its {request.trial_timeout_seconds}s timeout"
     cause = exc.cause
     return _error_message(cause) if cause is not None else exc.message
+
+
+def _agent_config(request: AgentExperimentInput, trial: _Trial) -> AgentConfig:
+    """What the trial's agent starts with: its variant's settings and the experiment's own. The two
+    never set the same field."""
+    config = _fill_config_trial_uuid(trial.variant.config or AgentConfig(), trial.ref.trial_uuid)
+    return config.model_copy(
+        update={
+            "close_after_idle": timedelta(milliseconds=100),
+            "stream_model_deltas": request.stream_model_deltas,
+            "initial_message": AgentMessage(type=trial.task.handler, payload=trial.task.payload),
+        }
+    )
+
+
+def _fill_config_trial_uuid(config: AgentConfig, trial_uuid: str) -> AgentConfig:
+    """``config`` with every ``TRIAL_UUID`` replaced by ``trial_uuid``."""
+    data: dict[str, JsonValue] = config.model_dump(mode="json", round_trip=True)
+    filled = _fill_trial_uuid(data, trial_uuid)
+    return config if filled == data else AgentConfig.model_validate_json(json.dumps(filled))
 
 
 async def _price_usage(evaluation: EvalSuiteResult) -> tuple[TrialUsage | None, str | None]:

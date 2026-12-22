@@ -11,10 +11,10 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 TRIAL_UUID = "{{AGENT_KIT_TRIAL_UUID}}"
 """A string value that an experiment replaces with the UUID it generates for each trial.
 
-Use it as a whole string value in a variant's ``start_data`` or in a task's eval suite params,
-including as a params field default, to give a trial's agent and its eval suite one shared ID,
-such as the name of the sandbox the agent works in. The suite's evaluators receive the same UUID
-as ``EvaluatorInput.trial_uuid``. A suite run outside an experiment generates its own."""
+Use it as a whole string value in a variant's ``start_data`` or ``config``, or in a task's eval
+suite params, including as a params field default, to give a trial's agent and its eval suite one
+shared ID, such as the name of the sandbox the agent works in. The suite's evaluators receive the
+same UUID as ``EvaluatorInput.trial_uuid``. A suite run outside an experiment generates its own."""
 
 class EvalSuiteParams(BaseModel):
     """Read-only, typed parameters published by an eval suite.

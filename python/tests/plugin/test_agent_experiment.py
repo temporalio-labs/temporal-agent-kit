@@ -22,6 +22,7 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit import AgentWorkflowRunner, agent
     from temporal_agent_kit.agent_protocol import (
         AgentConfig,
+        AutoApprovalCriteria,
         ModelInteractionEnded,
         ModelInteractionStarted,
         TokenUsage,
@@ -1009,6 +1010,136 @@ async def test_invalid_start_data_is_attributed_to_its_variant(experiment_env):
         "InvalidAgentInput: ExperimentTestAgent was started with an invalid Settings:"
     )
     assert "suffix" in invalid.error
+
+
+async def _agent_configs(client, result: AgentExperimentResult) -> list[AgentConfig]:
+    """The config each trial's agent was started with, in the matrix's order."""
+    configs = []
+    for trial in result.trials:
+        agent_id = f"agent-experiment/{result.experiment_run_id}/{trial.trial.index}/agent"
+        history = await client.get_workflow_handle(agent_id).fetch_history()
+        started = history.events[0].workflow_execution_started_event_attributes
+        [config, *_] = await client.data_converter.decode(started.input.payloads[:1], [AgentConfig])
+        configs.append(config)
+    return configs
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_each_variants_config_reaches_its_own_agents(experiment_env):
+    ask_first = ToolApprovalPolicy.always_require_human_approval()
+    allow_search = ToolApprovalPolicy.allow_tools(["search"])
+    request = _input(
+        variants=[
+            AgentVariant(id="default"),
+            AgentVariant(id="ask-first", config=AgentConfig(approval_policy=ask_first)),
+            AgentVariant(
+                id="search-allowed",
+                config=AgentConfig(approval_policy=allow_search),
+                start_data={"suffix": "?"},
+            ),
+        ],
+    )
+    result = await experiment_env.execute_workflow(
+        AgentExperiment.run, request, id="variant-configs", task_queue="experiments"
+    )
+    default, asks, searches = await _agent_configs(experiment_env, result)
+
+    # What the experiment sets itself is the same for every variant.
+    assert set(default.model_dump(exclude_none=True)) == {
+        "close_after_idle",
+        "stream_model_deltas",
+        "initial_message",
+    }
+    assert asks == default.model_copy(update={"approval_policy": ask_first})
+    assert searches == default.model_copy(update={"approval_policy": allow_search})
+    replies = []
+    for row in result.trials:
+        assert isinstance(row.outcome, TrialScored)
+        replies.append(row.outcome.result.observations["reply_text"].value)
+    assert replies == ["alpha!", "alpha!", "alpha?"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_trial_uuid_is_filled_in_a_variants_config(experiment_env):
+    config = AgentConfig(
+        approval_policy=ToolApprovalPolicy.allow_tools(["search"]),
+        auto_approval_criteria=AutoApprovalCriteria(context={"sandboxes": [TRIAL_UUID, "shared"]}),
+    )
+    request = _input(variants=[AgentVariant(id="own", config=config)], repetitions=2)
+    result = await experiment_env.execute_workflow(
+        AgentExperiment.run, request, id="variant-config-ids", task_queue="experiments"
+    )
+
+    assert len({trial.trial.trial_uuid for trial in result.trials}) == 2
+    configs = await _agent_configs(experiment_env, result)
+    for row, started in zip(result.trials, configs, strict=True):
+        assert started.approval_policy == config.approval_policy
+        assert started.auto_approval_criteria == AutoApprovalCriteria(
+            context={"sandboxes": [row.trial.trial_uuid, "shared"]}
+        )
+    # The recorded input keeps the placeholder.
+    assert config.auto_approval_criteria == AutoApprovalCriteria(
+        context={"sandboxes": [TRIAL_UUID, "shared"]}
+    )
+
+
+def test_a_variant_without_config_records_none():
+    policy = ToolApprovalPolicy.allow_tools(["search"])
+    variants = [
+        AgentVariant(id="default"),
+        AgentVariant(id="search-allowed", config=AgentConfig(approval_policy=policy)),
+    ]
+    default, configured = json.loads(_input(variants=variants).model_dump_json())["variants"]
+    assert default == {"id": "default", "start_data": None}
+    assert configured["config"]["approval_policy"]["auto_approve_tools"] == ["search"]
+    # Reading the input back, with its unset settings as nulls, gives the same variants.
+    assert _input(variants=[default, configured]).variants == variants
+
+
+@pytest.mark.parametrize(
+    ("config", "setting"),
+    [
+        ({"agent_id": "0a1b2c"}, "config.agent_id: it names one agent"),
+        ({"close_after_idle": 0}, "config.close_after_idle: the experiment closes each agent"),
+        ({"stream_model_deltas": False}, "config.stream_model_deltas: it applies to every trial"),
+        (
+            {"initial_message": {"type": "reply", "payload": {"text": "hi"}}},
+            "config.initial_message: each task supplies its own",
+        ),
+    ],
+    ids=lambda value: next(iter(value)) if isinstance(value, dict) else "",
+)
+def test_a_variant_cannot_set_what_the_experiment_controls(config, setting):
+    with pytest.raises(ValidationError) as error:
+        _input(variants=[{"id": "default"}, {"id": "custom", "config": config}])
+    assert f"variant 'custom' cannot set {setting}" in str(error.value)
+
+
+def test_every_setting_a_variant_cannot_have_is_reported_at_once():
+    one = AgentConfig(agent_id="0a1b2c", close_after_idle=timedelta(0))
+    builder = (
+        ExperimentBuilder(
+            agent="ExperimentTestAgent",
+            agent_task_queue="experiment-agents",
+            default_eval_suite=ExperimentTestEvals,
+        )
+        .variant(AgentVariant(id="one", config=one))
+        .variant(AgentVariant(id="two", config=AgentConfig(stream_model_deltas=True)))
+        .task("alpha", handler="reply", payload={"text": "alpha"})
+    )
+    with pytest.raises(ValidationError) as error:
+        builder.build()
+    for setting in (
+        "'one' cannot set config.agent_id",
+        "'one' cannot set config.close_after_idle",
+        "'two' cannot set config.stream_model_deltas",
+    ):
+        assert setting in str(error.value)
+
+
+def test_a_misspelled_setting_in_a_variants_config_is_an_error():
+    with pytest.raises(ValidationError, match="unknown AgentConfig fields: aproval_policy"):
+        _input(variants=[{"id": "custom", "config": {"aproval_policy": {}}}])
 
 
 @pytest.mark.parametrize("field_name", ["repetitions", "max_concurrency"])

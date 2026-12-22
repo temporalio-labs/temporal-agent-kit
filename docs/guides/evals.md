@@ -353,7 +353,8 @@ task queue. You can also register `AgentExperiment` yourself.
   for any other suite, once per suite.
 - `variants` lists the agent configurations to compare. Each variant has a unique ID and can
   supply the agent's full initialization data in `start_data`, such as a system prompt. Omit
-  `start_data` to use the agent's normal startup behavior.
+  `start_data` to use the agent's normal startup behavior. A variant can also set `config`, to
+  [compare settings every agent shares](#compare-agent-settings).
 - `repetitions` is the number of trials to run for each task and variant pair. It defaults to one.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
@@ -413,9 +414,40 @@ A stand-alone suite also takes `EvalSuiteInput`. Build it with `EvalSuiteInput.o
 
 Params models are frozen, strict, and forbid unknown fields. Params arrive as JSON, so a suite validates them as JSON: a `date` field accepts an ISO date string, but `true` or `"20"` never becomes the number 20.
 
+### Compare agent settings
+
+Set a variant's `config` to compare settings from `AgentConfig`, such as two approval policies.
+`start_data` stays for the agent's own settings, such as its model.
+
+```python
+from temporal_agent_kit.agent_protocol import AgentConfig, ToolApprovalPolicy
+from temporal_agent_kit.evals import AgentVariant
+
+AgentVariant(id="baseline")
+AgentVariant(
+    id="search-allowed",
+    config=AgentConfig(approval_policy=ToolApprovalPolicy.allow_tools(["search"])),
+    start_data={"model": "gpt-5"},
+)
+```
+
+A setting left out is the agent's default.
+
+A tool call that needs a person's approval waits for one. If nobody answers, the trial fails at its
+time limit.
+
+A variant cannot set what the experiment controls. The request is rejected, naming each variant and
+field:
+
+| Field | Instead |
+| --- | --- |
+| `stream_model_deltas` | Set it on the experiment. |
+| `initial_message` | Each task supplies it. |
+| `agent_id`, `close_after_idle` | Nothing to set. The experiment starts and closes each agent. |
+
 ### Share a per-trial ID between the agent and its suite
 
-Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data` or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
+Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data` or `config`, or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
 
 ```python
 from temporal_agent_kit.evals import TRIAL_UUID
