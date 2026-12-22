@@ -10,7 +10,8 @@ export type PassCriterion = { kind: "verdict" } | { kind: "check"; name: string 
 
 /** What a trial without a usable outcome does to the counts: an eval error is harness noise, left
     out of n, or a fail. An agent error is always a fail: the agent did not finish the task. A trial
-    the experiment stopped, or never ran, is never counted. */
+    the experiment stopped, or never ran, is never counted; one its agent cannot run is read as
+    never run. */
 export type EvalErrorPolicy = "exclude" | "fail";
 
 export type Outcome = "pass" | "fail" | "agentError" | "evalError" | "stopped" | "notRun";
@@ -31,6 +32,7 @@ export function outcomeOf(trial: ExperimentTrialResult, criterion: PassCriterion
     case "stopped":
       return "stopped";
     case "not_run":
+    case "unsupported":
       return "notRun";
   }
   const result = outcome.result;
@@ -81,8 +83,9 @@ export function meanOf(values: (number | null)[]): number | null {
   return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null;
 }
 
-/** The ids an experiment ran, in its own order: from its input when it was read, else in the
-    order the trials name them (which is the input's order too). */
+/** The ids an experiment ran, in its own order: from its input when that has them, else in the
+    order the trials name them (which is the input's order too). A dataset's tasks are not in the
+    input. */
 export interface Matrix {
   tasks: string[];
   variants: string[];
@@ -90,21 +93,13 @@ export interface Matrix {
 }
 
 export function matrixOf(result: AgentExperimentResult, input: AgentExperimentInput | null): Matrix {
-  if (input) return inputMatrix(input);
   const uniq = (ids: string[]) => [...new Set(ids)];
   return {
-    tasks: uniq(result.trials.map((t) => t.trial.task_id)),
-    variants: uniq(result.trials.map((t) => t.trial.variant_id)),
-    repetitions: Math.max(0, ...result.trials.map((t) => t.trial.repetition))
+    tasks: input?.tasks?.map((t) => t.id) ?? uniq(result.trials.map((t) => t.trial.task_id)),
+    variants: input?.variants.map((v) => v.id) ?? uniq(result.trials.map((t) => t.trial.variant_id)),
+    repetitions: input?.repetitions ?? Math.max(0, ...result.trials.map((t) => t.trial.repetition))
   };
 }
-
-/** The matrix an experiment's input asks for. */
-export const inputMatrix = (input: AgentExperimentInput): Matrix => ({
-  tasks: input.tasks.map((t) => t.id),
-  variants: input.variants.map((v) => v.id),
-  repetitions: input.repetitions
-});
 
 /** The checks the trials' results report, in the suite's order. */
 export function checksOf(result: AgentExperimentResult): string[] {
@@ -546,7 +541,7 @@ export interface VariantCost {
 export function variantCosts(result: AgentExperimentResult, matrix: Matrix, criterion: PassCriterion): VariantCost[] {
   return matrix.variants.map((variant) => {
     // A trial that never ran cost nothing; one the experiment stopped is counted at the mean.
-    const all = result.trials.filter((t) => t.trial.variant_id === variant && t.outcome.status !== "not_run").map(trialCost);
+    const all = result.trials.filter((t) => t.trial.variant_id === variant && outcomeOf(t, criterion) !== "notRun").map(trialCost);
     const measured = all.filter((t) => t.measured);
     const priced = measured.filter((t) => t.costUsd !== null);
     const mean = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);

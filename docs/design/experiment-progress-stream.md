@@ -264,7 +264,8 @@ its own. A timeout is an `error` like any other failure, with a message that say
 
 The console counts a scored trial by its verdict or a check, an agent failure as a fail, and an
 eval failure by its policy. It leaves stopped and not-run trials out of every rate and count;
-a stopped trial costs its variant's mean, and a trial that never ran costs nothing.
+a stopped trial costs its variant's mean, and a trial that never ran costs nothing. It reads an
+unsupported trial as not run.
 
 ### How a trial stops its agent
 

@@ -87,7 +87,7 @@
     const input = experiments.currentOpened?.detail?.input ?? null;
     if (run?.summary) return run.summary;
     if (!input) return null;
-    return { agent: input.agent, eval_suite: input.default_eval_suite, tasks: input.tasks.length, variants: input.variants.length, repetitions: input.repetitions };
+    return { agent: input.agent, eval_suite: input.default_eval_suite, tasks: input.tasks?.length ?? 0, variants: input.variants.length, repetitions: input.repetitions };
   });
 
   const view = $derived.by((): ExperimentView | null => {

@@ -1,7 +1,8 @@
 # Datasets for agent experiments
 
-> Status: **built** in the SDK and the experiment workflow. The console and `POST /api/experiments`
-> don't support dataset experiments yet; that is a follow-up. Builds on
+> Status: **built** in the SDK and the experiment workflow. The console opens a dataset experiment
+> and reads an unsupported trial as not run, but shows neither the dataset nor the reason. That, and
+> starting one from the console or `POST /api/experiments`, is a follow-up. Builds on
 > [`parameterized-eval-suites.md`](parameterized-eval-suites.md) and
 > [`experiment-progress-stream.md`](experiment-progress-stream.md).
 
