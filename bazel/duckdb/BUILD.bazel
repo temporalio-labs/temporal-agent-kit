@@ -1,0 +1,27 @@
+# DuckDB extensions pinned for tests (version and checksums in MODULE.bazel), resolved for the
+# platform the test runs on. python/tests/conftest.py installs them, so the event sink finds them
+# installed and downloads nothing.
+
+# The DuckLake extension, behind every DuckLakeEventSink.
+alias(
+    name = "ducklake",
+    actual = select({
+        "//bazel/temporal:darwin_amd64": "@duckdb_ducklake_osx_amd64//file",
+        "//bazel/temporal:darwin_arm64": "@duckdb_ducklake_osx_arm64//file",
+        "//bazel/temporal:linux_amd64": "@duckdb_ducklake_linux_amd64//file",
+        "//bazel/temporal:linux_arm64": "@duckdb_ducklake_linux_arm64//file",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+# The SQLite extension, behind the default lake's SQLite catalog.
+alias(
+    name = "sqlite_scanner",
+    actual = select({
+        "//bazel/temporal:darwin_amd64": "@duckdb_sqlite_scanner_osx_amd64//file",
+        "//bazel/temporal:darwin_arm64": "@duckdb_sqlite_scanner_osx_arm64//file",
+        "//bazel/temporal:linux_amd64": "@duckdb_sqlite_scanner_linux_amd64//file",
+        "//bazel/temporal:linux_arm64": "@duckdb_sqlite_scanner_linux_arm64//file",
+    }),
+    visibility = ["//visibility:public"],
+)

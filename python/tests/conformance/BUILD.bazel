@@ -14,6 +14,10 @@ py_library(
         "//python/temporal_agent_kit:agent_client",
         "//python/temporal_agent_kit:subagent_activities",
         "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:activity",
+        "//python/temporal_agent_kit/event_export:sink_schema",
+        "@pypi//duckdb",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],
@@ -35,13 +39,21 @@ py_library(
 agent_kit_module_binary(
     name = "goldens_update",
     srcs = ["goldens_update.py"],
-    data = ["//bazel/temporal:cli"],
-    env = {"TEMPORAL_CLI_PATH": "$(rootpath //bazel/temporal:cli)"},
+    data = [
+        "//bazel/duckdb:ducklake",
+        "//bazel/duckdb:sqlite_scanner",
+        "//bazel/temporal:cli",
+    ],
+    env = {
+        "DUCKDB_EXTENSIONS": "$(rootpath //bazel/duckdb:ducklake) $(rootpath //bazel/duckdb:sqlite_scanner)",
+        "TEMPORAL_CLI_PATH": "$(rootpath //bazel/temporal:cli)",
+    },
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
         ":driver",
         ":goldens",
+        "//python/tests:duckdb_extensions",
     ],
 )
 

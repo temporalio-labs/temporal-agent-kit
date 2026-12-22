@@ -180,3 +180,47 @@ TEMPORAL_TEST_SERVER_SHA256 = {
     )
     for platform, sha256 in TEMPORAL_TEST_SERVER_SHA256.items()
 ]
+
+# ---------------------------------------------------------------------------------------------
+# DuckDB extensions for tests, pinned so the event sink never downloads them at runtime: DuckDB
+# installs `ducklake` and `sqlite_scanner` (the default lake's SQLite catalog) on first use. An
+# extension build matches one DuckDB release, so DUCKDB_VERSION follows duckdb in uv.lock.
+# //bazel/duckdb picks the files for the host platform.
+# ---------------------------------------------------------------------------------------------
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+DUCKDB_VERSION = "2.0.1"
+
+DUCKDB_EXTENSION_SHA256 = {
+    "ducklake": {
+        "linux_amd64": "3c8d4b154527efd2ccf07e2f0294003cfcfd7087543ba667faafd9ae41c3f704",
+        "linux_arm64": "ee394c449de66f72ab5b4133dda390f3e6d65511a4acff6d5ca1f8f797b143a2",
+        "osx_amd64": "1a9ba793d089448206327429ee0c7b89740abb0e23f711674edac6def8870362",
+        "osx_arm64": "0dc62b9d7b6c84ae1f2e69d5bf005a0579ce7af859d0ce3bbdaac00ed8b11b77",
+    },
+    "sqlite_scanner": {
+        "linux_amd64": "20f413e16c630fc20c3317877babcd43affaf0c80d6808f96919f29dcd924a3c",
+        "linux_arm64": "2f9dfc6bdb5d444c0dddd79a069e37eb9b3f3007119af07d84d74f9f33b905ce",
+        "osx_amd64": "cf9829d03f84e23231a6aa8b34c65caf486734b43e6356780e6b2e517e7d4f94",
+        "osx_arm64": "6cd6e6971755bd5f3dcd72b0e6b4334f4d54895c4c0f888f7b92c75c06a23e07",
+    },
+}
+
+[
+    http_file(
+        name = "duckdb_{e}_{p}".format(
+            e = extension,
+            p = platform,
+        ),
+        # DuckDB installs an extension under its file's name.
+        downloaded_file_path = extension + ".duckdb_extension.gz",
+        sha256 = sha256,
+        url = "https://extensions.duckdb.org/v{v}/{p}/{e}.duckdb_extension.gz".format(
+            e = extension,
+            p = platform,
+            v = DUCKDB_VERSION,
+        ),
+    )
+    for extension, platforms in DUCKDB_EXTENSION_SHA256.items()
+    for platform, sha256 in platforms.items()
+]

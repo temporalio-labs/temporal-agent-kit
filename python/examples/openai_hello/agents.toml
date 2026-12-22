@@ -22,3 +22,6 @@ schema = "OpenAIHelloEvals.schema.json"
 description = """
 Judges one turn of an OpenAI Hello session. Checks that the reply uses earlier context and
 stays within 40 words; observes failed tool calls, input tokens, and the request's type."""
+
+[metrics]
+task_queue = "openai-hello"

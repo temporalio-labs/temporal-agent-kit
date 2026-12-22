@@ -22,6 +22,8 @@ from temporal_agent_kit.evals.trajectory_activities import (
     TrajectoryActivities,
 )
 from temporal_agent_kit.subagent_activities import SubagentActivities
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 from temporalio import activity, workflow
 from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.common import RetryPolicy
@@ -62,7 +64,11 @@ async def worker():
             env.client,
             task_queue="trajectory-tests",
             workflows=[ScriptedAgent, CaptureTrajectory],
-            activities=[trajectory.capture_trajectory, subagents.run_subagent_turn],
+            activities=[
+                trajectory.capture_trajectory,
+                subagents.run_subagent_turn,
+                EventExportActivities(env.client, NullEventSink()).export_events,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             yield env.client

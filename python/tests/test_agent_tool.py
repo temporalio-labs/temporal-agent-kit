@@ -48,6 +48,8 @@ from temporal_agent_kit.agent_protocol import (
 )
 from temporal_agent_kit.agent import Injected
 from temporal_agent_kit.agent_workflow import _current_runner, _injected_param_names
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 
 # ---------------------------------------------------------------------------
@@ -242,22 +244,23 @@ async def client_and_queue():
         data_converter=pydantic_data_converter
     )
     task_queue = f"agent-tool-test-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[ToolProbeAgent],
-        activities=[
-            agent.tool_activity(echo_activity_tool),
-            agent.tool_activity(issue_receipt),
-            agent.tool_activity(activity_until_cancelled),
-            agent.tool_activity(activity_never_reporting_back),
-        ],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[ToolProbeAgent],
+            activities=[
+                agent.tool_activity(echo_activity_tool),
+                EventExportActivities(env.client, NullEventSink()).export_events,
+                agent.tool_activity(issue_receipt),
+                agent.tool_activity(activity_until_cancelled),
+                agent.tool_activity(activity_never_reporting_back),
+            ],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _collect_until_turn_end(

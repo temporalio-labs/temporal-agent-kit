@@ -99,6 +99,22 @@
       ],
       "title": "EvalSuiteRegistryEntry",
       "type": "object"
+    },
+    "MetricsRegistryEntry": {
+      "description": "The ``[metrics]`` table of an ``agents.toml`` registry: where the console reads the\ndeployment's metrics.",
+      "properties": {
+        "task_queue": {
+          "description": "The task queue whose workers read the metrics from the event sink their AgentKitPlugin exports to. An agent's own queue will do.",
+          "minLength": 1,
+          "title": "Task Queue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_queue"
+      ],
+      "title": "MetricsRegistryEntry",
+      "type": "object"
     }
   },
   "anyOf": [
@@ -138,6 +154,10 @@
       },
       "title": "Eval Suites",
       "type": "array"
+    },
+    "metrics": {
+      "$ref": "#/$defs/MetricsRegistryEntry",
+      "title": "Metrics"
     }
   },
   "title": "AgentRegistryFile",

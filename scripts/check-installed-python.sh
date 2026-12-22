@@ -113,7 +113,7 @@ PROBE
 # relative to the repository root, so run them from there.
 echo "The conformance scenarios run against the installed package"
 mkdir -p "$work/tests/conformance"
-cp python/tests/__init__.py python/tests/conftest.py "$work/tests/"
+cp python/tests/__init__.py python/tests/conftest.py python/tests/duckdb_extensions.py "$work/tests/"
 cp python/tests/conformance/*.py "$work/tests/conformance/"
 location="$(PYTHONPATH="$work" "$venv/python" -c 'import temporal_agent_kit; print(temporal_agent_kit.__file__)')"
 # Python reports the resolved path; macOS's mktemp hands out one through a symlink.

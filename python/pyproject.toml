@@ -30,6 +30,7 @@ dependencies = [
     "pydantic>=2.12",
     "typing-extensions>=4.12",
     "pyyaml>=6.0",  # reading and writing OKF bundles (code_mode.okf)
+    "duckdb>=2.0.1",  # the default event sink, a local DuckLake (event_export)
 ]
 
 [project.urls]
@@ -164,6 +165,9 @@ dev = [
     "setuptools>=83.0.0",  # Bazel builds the wheel and sdist with it (bazel/python_dists.py)
     "moto[server]>=5.2.1",  # threaded S3 mock for the utils/large_payload S3-driver test
     "temporalio[aioboto3]>=1.35.0",  # S3 storage driver under test (mirrors the `s3` extra)
+    # The event sink (mirrors the core dependency, which nothing else here pulls in; Bazel's
+    # @pypi hub holds only the dependency groups).
+    "duckdb>=2.0.1",
     # The Claude Agent SDK integration (mirrors the `claude-agent-sdk` extra).
     "claude-agent-sdk>=0.2.163,<0.2.169",
     "temporalio-claude-agent-sdk>=0.0.4,<0.0.5",
@@ -197,6 +201,7 @@ include = ["temporal_agent_kit*"]
 [tool.setuptools.package-data]
 "temporal_agent_kit" = ["skills/**/*.md", "skills/**/*.yaml", "skills/**/*.tmpl"]
 "temporal_agent_kit.ai_sdks.claude_agent_sdk" = ["LICENSE", "py.typed"]
+"temporal_agent_kit.event_export" = ["views.sql"]
 "temporal_agent_kit.ui" = [
     "dist/*",
     "dist/assets/*",

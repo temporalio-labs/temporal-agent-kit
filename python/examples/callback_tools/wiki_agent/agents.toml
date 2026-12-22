@@ -13,3 +13,6 @@ things to remember or ask it to tidy up; an LLM decides when to create, append t
 notes and calls read_file / write_file / ls / tree / delete_file / grep. Those are CALLBACK
 tools: the agent has no disk of its own, so a thin client on your machine executes each call
 against a local wiki directory and returns the result."""
+
+[metrics]
+task_queue = "wiki-agent"

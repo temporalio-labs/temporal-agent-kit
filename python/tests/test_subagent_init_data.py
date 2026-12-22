@@ -33,6 +33,8 @@ from temporal_agent_kit.agent_protocol import (
     TextReply,
     ToolApprovalPolicy,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 
 class Trip(BaseModel):
@@ -185,16 +187,17 @@ class PlannerParent:
 async def client_and_queue():
     env = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
     task_queue = f"subagent-init-data-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[PlannerParent, TripPlannerChild, RequiredTripPlannerChild],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[PlannerParent, TripPlannerChild, RequiredTripPlannerChild],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _child_traveler(client: Client, parent: WorkflowHandle) -> str | None:

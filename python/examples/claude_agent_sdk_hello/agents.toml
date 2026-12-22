@@ -9,3 +9,6 @@ label = "Claude Agent SDK Hello"
 schema = "ClaudeAgentSDKHello.schema.json"
 description = """
 Chat with Claude Code and watch the reply stream in the console."""
+
+[metrics]
+task_queue = "claude-agent-sdk-hello"

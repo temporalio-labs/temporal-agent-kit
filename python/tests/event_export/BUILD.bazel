@@ -1,0 +1,55 @@
+load("//bazel:pytest.bzl", "agent_kit_pytest_test")
+
+agent_kit_pytest_test(
+    name = "test_ducklake_sink",
+    srcs = ["test_ducklake_sink.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:sink_schema",
+        "//python/tests:conftest",
+        "@pypi//duckdb",
+        "@pypi//pytest",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_export_events",
+    srcs = ["test_export_events.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit:__init__",
+        "//python/temporal_agent_kit:agent",
+        "//python/temporal_agent_kit:plugin",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:activity",
+        "//python/temporal_agent_kit/event_export:exporter",
+        "//python/temporal_agent_kit/event_export:workflow_stream_reader",
+        "//python/temporal_agent_kit/state:__init__",
+        "//python/tests:conftest",
+        "@pypi//pydantic",
+        "@pypi//pytest",
+        "@pypi//pytest_asyncio",
+        "@pypi//temporalio",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_ducklake_metrics",
+    srcs = ["test_ducklake_metrics.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:ducklake",
+        "//python/temporal_agent_kit/event_export:ducklake_metrics",
+        "//python/temporal_agent_kit/event_export:metrics",
+        "//python/tests:conftest",
+        "//python/tests/web:seed_metrics_lake",
+        "@pypi//duckdb",
+        "@pypi//genai_prices",
+        "@pypi//pytest",
+    ],
+)

@@ -7,16 +7,19 @@ import asyncio
 import sys
 
 from tests.conformance.driver import normalize, timestamps_never_decrease
+from tests.duckdb_extensions import install_pinned_duckdb_extensions
 from tests.conformance.goldens import (
     GOLDENS,
     events_golden,
     integration_mismatches,
     record_all,
+    rows_golden,
     sends_golden,
 )
 
 
 def main() -> int:
+    install_pinned_duckdb_extensions()
     recordings = asyncio.run(record_all())
     problems = [
         f"{name}: {problem}"
@@ -34,6 +37,7 @@ def main() -> int:
         normalized = normalize(recording)
         events_golden(name).write_text(normalized.events_jsonl())
         sends_golden(name).write_text(normalized.sends_jsonl())
+        rows_golden(name).write_text(normalized.rows_jsonl())
     print(f"Wrote {len(recordings)} scenarios' goldens to {GOLDENS}/")
     return 0
 

@@ -1,7 +1,8 @@
 # ABOUTME: The conformance driver: plays scenarios against a worker hosting the scripted agent
 # (Python's, in this process, or another SDK's worker program), as a client would (sending
 # messages, approving tools, answering callbacks when given events arrive), records each agent's
-# turn_events stream, and normalizes the recording into the form conformance/goldens/ holds.
+# turn_events stream and, when the worker exports to a lake, the rows the agents exported, and
+# normalizes the recording into the form conformance/goldens/ holds.
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from temporalio.api.enums.v1 import TaskQueueType
@@ -37,6 +38,15 @@ from temporal_agent_kit.agent_protocol import (
     AgentEventType,
     MessageDisposition,
 )
+from temporal_agent_kit.event_export import (
+    DuckLakeEventSink,
+    EventSink,
+    ExportedStream,
+    NullEventSink,
+    StreamItem,
+)
+from temporal_agent_kit.event_export.activity import EventExportActivities
+from temporal_agent_kit.event_export.sink_schema import ENVELOPE_COLUMNS, SqlType, sink_schema
 from temporal_agent_kit.subagent_activities import SubagentActivities
 from tests.conformance.script import Handler, Script
 from tests.conformance.scripted_agent import ScriptedAgent, add, lookup
@@ -119,25 +129,57 @@ class SendResult(BaseModel):
     error: str | None = None
 
 
+ExportedRow = dict[str, JsonValue]
+"""One row an agent exported: its table's columns, and ``table``."""
+
+
 @dataclass
 class Recording:
-    """One scenario's raw output: every agent's stream, root first, and each send's result."""
+    """One scenario's raw output: every agent's stream, root first, each send's result, and,
+    when the worker exported to a lake, the rows of every agent's events (``None`` otherwise)."""
 
     streams: list[list[AgentEvent]]
     sends: list[SendResult]
+    rows: list[ExportedRow] | None = None
 
 
 def load_scenario(path: Path) -> Scenario:
     return Scenario.model_validate_json(path.read_text())
 
 
+class Lake(EventSink):
+    """A DuckLake in ``directory`` that agents export to, which knows how far each one has got."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self._sink = DuckLakeEventSink.local(directory)
+        self._stored: dict[str, int] = {}
+
+    async def append(
+        self, stream: ExportedStream, first_seq: int, items: Sequence[StreamItem]
+    ) -> None:
+        await self._sink.append(stream, first_seq, items)
+        self._stored[stream.key.workflow_id] = first_seq + len(items)
+
+    async def wait_until_stored(self, workflow_id: str, events: int) -> None:
+        """Wait until the first ``events`` events of ``workflow_id``'s stream are stored."""
+        async with asyncio.timeout(TIMEOUT.total_seconds()):
+            while self._stored.get(workflow_id, 0) < events:
+                await asyncio.sleep(0.05)
+
+    def close(self) -> None:
+        self._sink.close()
+
+
 @asynccontextmanager
-async def scripted_worker() -> AsyncIterator[tuple[Client, str]]:
-    """A local Temporal server and a worker hosting the scripted agent."""
+async def scripted_worker(lake: Lake | None = None) -> AsyncIterator[tuple[Client, str]]:
+    """A local Temporal server and a worker hosting the scripted agent, exporting to ``lake``
+    (or nowhere)."""
     env = await WorkflowEnvironment.start_local(
         data_converter=pydantic_data_converter,
         dev_server_existing_path=os.environ.get("TEMPORAL_CLI_PATH"),
     )
+    sink: EventSink = NullEventSink() if lake is None else lake
     try:
         task_queue = f"conformance-{uuid.uuid4()}"
         async with Worker(
@@ -148,12 +190,15 @@ async def scripted_worker() -> AsyncIterator[tuple[Client, str]]:
                 agent.tool_activity(add),
                 agent.tool_activity(lookup),
                 SubagentActivities(env.client).run_subagent_turn,
+                EventExportActivities(env.client, sink).export_events,
             ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             yield env.client, task_queue
     finally:
         await env.shutdown()
+        if lake is not None:
+            lake.close()
 
 
 @asynccontextmanager
@@ -284,8 +329,11 @@ class _StreamReader:
                 pass
 
 
-async def record(client: Client, task_queue: str, scenario: Scenario) -> Recording:
-    """Play ``scenario`` against a new scripted agent and record what it publishes."""
+async def record(
+    client: Client, task_queue: str, scenario: Scenario, *, lake: Lake | None = None
+) -> Recording:
+    """Play ``scenario`` against a new scripted agent and record what it publishes, and what
+    its agents exported to ``lake``, if the worker exports to one."""
     workflow_id = f"conformance-{uuid.uuid4()}"
     await client.start_workflow(
         ScriptedAgent.run, scenario.config, id=workflow_id, task_queue=task_queue
@@ -339,13 +387,83 @@ async def record(client: Client, task_queue: str, scenario: Scenario) -> Recordi
                     await client.get_workflow_handle(workflow_id).signal("close")
         await _wait_until_idle(agent_client, client, workflow_id, root)
         streams = [list(root.events)]
+        workflow_ids = [workflow_id]
         for child_id, turns in _turns_sent_to_subagents(root.events).items():
             child = root.children[child_id]
             await child.wait_until(lambda events: _turn_ends(events) >= turns)
             streams.append(_through_nth_turn_end(child.events, turns))
+            workflow_ids.append(child_id)
+        rows = None
+        if lake is not None:
+            recorded = list(zip(workflow_ids, map(len, streams)))
+            for exported_id, events in recorded:
+                await lake.wait_until_stored(exported_id, events)
+            rows = _exported_rows(lake.directory, recorded)
     finally:
         await root.stop()
-    return Recording(streams=streams, sends=sends)
+    return Recording(streams=streams, sends=sends, rows=rows)
+
+
+_NOT_RECORDED_COLUMNS = {"ts", "exported_at"}
+
+
+def _exported_rows(lake: Path, streams: list[tuple[str, int]]) -> list[ExportedRow]:
+    """Each stream's rows through its recorded events, stream by stream: every event's row in its
+    type's table by seq, then the stream's links to the subagent turns it dispatched."""
+    import duckdb
+
+    schema = sink_schema()
+    rows: list[ExportedRow] = []
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH 'ducklake:sqlite:{lake / 'catalog.sqlite'}' AS lake (READ_ONLY)")
+        con.execute("USE lake")
+
+        def select(table_name: str, where: str, order: str, params: list[object]) -> list[ExportedRow]:
+            table = next(t for t in schema.tables if t.name == table_name)
+            types = {c.name: c.type for c in table.columns}
+            cursor = con.execute(f"SELECT * FROM {table_name} WHERE {where} ORDER BY {order}", params)
+            names = [d[0] for d in cursor.description]
+            selected: list[ExportedRow] = []
+            for values in cursor.fetchall():
+                row: ExportedRow = {"table": table_name}
+                for name, value in zip(names, values):
+                    if name in _NOT_RECORDED_COLUMNS:
+                        continue
+                    if types[name] is SqlType.JSON and value is not None:
+                        value = json.loads(value)
+                    row[name] = value
+                selected.append(row)
+            return selected
+
+        for workflow_id, recorded in streams:
+            per_event: list[ExportedRow] = []
+            for table in schema.event_tables:
+                per_event += select(
+                    table.name, "workflow_id = ? AND seq < ?", "seq", [workflow_id, recorded]
+                )
+            per_event.sort(key=lambda row: cast(int, row["seq"]))
+            # `events` holds each event's envelope and type: what the type tables hold, less
+            # the payload.
+            envelope = [c.name for c in ENVELOPE_COLUMNS if c.name not in _NOT_RECORDED_COLUMNS]
+            expected_events = [
+                {"table": "events", **{c: row[c] for c in envelope}, "type": row["table"]}
+                for row in per_event
+            ]
+            events = select("events", "workflow_id = ? AND seq < ?", "seq", [workflow_id, recorded])
+            if events != expected_events:
+                raise AssertionError(
+                    f"the events table of {workflow_id} disagrees with its event tables:\n"
+                    f"  events: {events}\n  event tables: {expected_events}"
+                )
+            rows += per_event
+            rows += select(
+                schema.turn_links.name,
+                "parent_workflow_id = ? AND parent_seq < ?",
+                "parent_seq",
+                [workflow_id, recorded],
+            )
+    return rows
+
 
 
 def _matcher(action: Await, message_ids: dict[int, str]) -> Callable[[AgentEvent], bool]:
@@ -412,6 +530,17 @@ _ID_FIELDS = {
     "steering_id": "steering",
 }
 _ID_LIST_FIELDS = {"steering_ids": "steering"}
+# The columns of exported rows that hold minted ids, besides those named as in the events.
+_ROW_ID_FIELDS = {
+    "subagent_workflow_id": "workflow",
+    "child_workflow_id": "workflow",
+    "parent_workflow_id": "workflow",
+    "child_agent_id": "agent",
+    "parent_agent_id": "agent",
+    "parent_turn_id": "turn",
+    "first_execution_run_id": "run",
+    "parent_first_execution_run_id": "run",
+}
 
 
 class _Ids:
@@ -433,8 +562,9 @@ class _Ids:
         return {key: self._replace_field(key, value) for key, value in obj.items()}
 
     def _replace_field(self, key: str, value: JsonValue) -> JsonValue:
-        if key in _ID_FIELDS and isinstance(value, str) and value:
-            return self.name(_ID_FIELDS[key], value)
+        kind = _ID_FIELDS.get(key) or _ROW_ID_FIELDS.get(key)
+        if kind is not None and isinstance(value, str) and value:
+            return self.name(kind, value)
         if key in _ID_LIST_FIELDS and isinstance(value, list):
             return [
                 self.name(_ID_LIST_FIELDS[key], v) if isinstance(v, str) else v for v in value
@@ -446,6 +576,7 @@ class _Ids:
 class Normalized:
     events: list[dict[str, JsonValue]]
     sends: list[dict[str, JsonValue]]
+    rows: list[dict[str, JsonValue]] | None
 
     def events_jsonl(self) -> str:
         return "".join(json.dumps(e, sort_keys=True) + "\n" for e in self.events)
@@ -453,9 +584,14 @@ class Normalized:
     def sends_jsonl(self) -> str:
         return "".join(json.dumps(s, sort_keys=True) + "\n" for s in self.sends)
 
+    def rows_jsonl(self) -> str:
+        assert self.rows is not None, "the recording exported nothing"
+        return "".join(json.dumps(r, sort_keys=True) + "\n" for r in self.rows)
+
 
 def normalize(recording: Recording) -> Normalized:
-    """Ids by first appearance (streams root first, then sends), timestamps dropped."""
+    """Ids by first appearance (streams root first, then sends, then exported rows),
+    timestamps dropped."""
     ids = _Ids()
     events: list[dict[str, JsonValue]] = []
     for stream in recording.streams:
@@ -464,7 +600,8 @@ def normalize(recording: Recording) -> Normalized:
             envelope["event"] = ids.replace(event.event.model_dump(mode="json"))
             events.append(envelope)
     sends = [ids.replace(s.model_dump(mode="json", exclude_none=True)) for s in recording.sends]
-    return Normalized(events=events, sends=sends)
+    rows = None if recording.rows is None else [ids.replace(row) for row in recording.rows]
+    return Normalized(events=events, sends=sends, rows=rows)
 
 
 def timestamps_never_decrease(recording: Recording) -> bool:

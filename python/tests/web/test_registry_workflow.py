@@ -22,6 +22,7 @@ from temporal_agent_kit.web.registry_changes import change_registry, registered
 from temporal_agent_kit.web.registry_store import (
     RegisteredAgent,
     RegisteredEvalSuite,
+    RegisteredMetrics,
     RegistrySnapshot,
     StaleRegistry,
     VersionedSnapshot,
@@ -206,7 +207,9 @@ async def test_record_the_current_revisions_history(
         await store.write(RegistrySnapshot.of([_agent("a")]), 0)
         await store.write(
             RegistrySnapshot(
-                agents={"a": _agent("a"), "b": _agent("b")}, eval_suites={"s": _suite("s")}
+                agents={"a": _agent("a"), "b": _agent("b")},
+                eval_suites={"s": _suite("s")},
+                metrics=RegisteredMetrics(task_queue="metrics"),
             ),
             1,
         )

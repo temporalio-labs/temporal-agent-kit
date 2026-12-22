@@ -19,6 +19,7 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":ClaudeAgentSDKHello"],
+    metrics_task_queue = "claude-agent-sdk-hello",
 )
 
 py_library(

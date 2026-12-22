@@ -105,6 +105,8 @@ async def _replay(handle: WorkflowHandle[Any, Any]) -> None:
     history = await handle.fetch_history()
     await Replayer(
         workflows=[CodeModeE2EParentWorkflow],
+        # The agent's event export names its namespace, so replay in the one it ran in.
+        namespace=(await handle.describe()).namespace,
         data_converter=pydantic_data_converter,
         interceptors=[_RecordScheduledActivities()],
     ).replay_workflow(history)

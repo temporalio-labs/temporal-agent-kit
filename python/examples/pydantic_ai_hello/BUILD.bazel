@@ -59,5 +59,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":PydanticAIHelloAgent"],
+    metrics_task_queue = "pydantic-ai-hello",
     visibility = ["//python/tests/web:__pkg__"],
 )

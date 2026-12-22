@@ -32,6 +32,7 @@ from temporal_agent_kit.agent_client import (
 )
 from temporal_agent_kit.agent_protocol import AgentEvent, AgentStatus
 from temporal_agent_kit.evals import ExperimentEvent, StopExperimentRequest
+from temporal_agent_kit.event_export.metrics import MetricsWindow
 from temporal_agent_kit.plugin import AgentKitPlugin
 from temporal_agent_kit.ui import packaged_ui_dist
 from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
@@ -66,6 +67,7 @@ from temporal_agent_kit.web.file_view import (
     okf_graph,
     view_file,
 )
+from temporal_agent_kit.web.metrics import MetricsAnswer, read_metrics
 from temporal_agent_kit.web.nexus_registry_store import RegistryStoreError
 from temporal_agent_kit.web.registry import (
     AgentDescriptor,
@@ -246,7 +248,7 @@ def create_agent_kit_app(
 
         async with registry_store(app.state.temporal) as store:
             app.state.registry_store = store
-            if startup_agents or startup_suites:
+            if startup_agents or startup_suites or startup.metrics:
                 await change_registry(store, register_at_startup)
             yield
 
@@ -256,7 +258,10 @@ def create_agent_kit_app(
     startup_suites = [registered_eval_suite(registration) for registration in startup.eval_suites]
 
     def register_at_startup(snapshot: RegistrySnapshot) -> RegistrySnapshot:
-        return registered_eval_suites(registered(snapshot, startup_agents), startup_suites)
+        snapshot = registered_eval_suites(registered(snapshot, startup_agents), startup_suites)
+        if startup.metrics is None:
+            return snapshot
+        return snapshot.model_copy(update={"metrics": startup.metrics})
 
     register_at_startup(RegistrySnapshot())
 
@@ -554,6 +559,19 @@ def create_agent_kit_app(
             raise HTTPException(status_code=404, detail=f"No experiment {workflow_id!r}.")
         return JSONResponse(
             content=detail.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+        )
+
+    @app.get("/api/metrics")
+    async def metrics_route(window: MetricsWindow = MetricsWindow.WEEK):
+        """Deployment metrics over ``window`` (1h, 24h, 7d or 30d): sessions, turns, tokens
+        and cost over time, and by model, tool and agent type. A worker on the registry's metrics
+        task queue reads them from its event sink; otherwise the answer's ``status`` says why
+        there are none."""
+        task_queue = (await current_registry()).metrics_task_queue
+        answer = await read_metrics(app.state.temporal, task_queue, window)
+        return JSONResponse(
+            content=_METRICS_ANSWER.dump_python(answer, mode="json"),
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/sessions")
@@ -884,6 +902,9 @@ def create_agent_kit_app(
         )
 
     return app
+
+
+_METRICS_ANSWER: TypeAdapter[MetricsAnswer] = TypeAdapter(MetricsAnswer)
 
 
 def _agent_content(agent: AgentDescriptor) -> dict[str, object]:

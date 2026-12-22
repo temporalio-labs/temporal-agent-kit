@@ -1,5 +1,5 @@
 // ABOUTME: Asserts the top bar's trail: Temporal Agent Kit, then the place, then its section, then the
-// open thing's ID. On Home both places are offered; in a place each menu segment switches siblings.
+// open thing's ID. On Home every place is offered; in a place each menu segment switches siblings.
 
 import assert from "node:assert/strict";
 import { render } from "svelte/server";
@@ -10,10 +10,10 @@ import Breadcrumbs from "./Breadcrumbs.svelte";
 const html = (props) => render(Breadcrumbs, { props: { onPlace() {}, ...props } }).body;
 
 describe("the breadcrumbs", () => {
-  it("offers both places from Home, and marks Home as where the reader is", () => {
+  it("offers every place from Home, and marks Home as where the reader is", () => {
     const body = html({ place: "home" });
     assert.match(body, /aria-current="page"[^>]*>\s*Temporal Agent Kit/);
-    assert.match(body, />agents<\/button>[\s\S]*>evals<\/button>/);
+    assert.match(body, />agents<\/button>[\s\S]*>evals<\/button>[\s\S]*>metrics<\/button>/);
     assert.doesNotMatch(body, /role="menu"/, "nothing to switch from on Home");
   });
 
@@ -22,6 +22,12 @@ describe("the breadcrumbs", () => {
     assert.match(body, /class="crumb crumb-place[^"]*"[^>]*aria-haspopup="menu"[\s\S]*?evals/);
     assert.match(body, /role="menuitemradio" aria-checked="false"[^>]*>agents<\/button>[\s\S]*role="menuitemradio" aria-checked="true"[^>]*>evals<\/button>/);
     assert.match(body, /class="crumb crumb-id mono[^"]*" aria-current="page"[^>]*>eval-1234<\/span>/);
+  });
+
+  it("names metrics as a place, with nothing open in it", () => {
+    const body = html({ place: "metrics" });
+    assert.match(body, /class="crumb crumb-place[^"]*"[^>]*aria-current="page"[\s\S]*?metrics/);
+    assert.match(body, /role="menuitemradio" aria-checked="true"[^>]*>metrics<\/button>/);
   });
 
   it("marks the place as current when nothing is open in it", () => {

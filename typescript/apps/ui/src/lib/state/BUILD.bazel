@@ -1158,6 +1158,31 @@ vitest_test(
 )
 
 js_library(
+    name = "metrics.svelte",
+    srcs = ["metrics.svelte.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = ["//typescript/apps/ui:node_modules/svelte"],
+)
+
+js_library(
+    name = "metricsView",
+    srcs = ["metricsView.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)
+
+vitest_test(
+    name = "metricsView_test",
+    src = "metricsView.test.mjs",
+    deps = [":metricsView"],
+)
+
+vitest_test(
+    name = "metrics_test",
+    src = "metrics.test.mjs",
+    deps = [":metrics.svelte"],
+)
+
+js_library(
     name = "experiments.svelte",
     srcs = ["experiments.svelte.ts"],
     visibility = ["//typescript/apps/ui:__subpackages__"],

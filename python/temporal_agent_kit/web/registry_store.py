@@ -67,11 +67,21 @@ class RegisteredEvalSuite(BaseModel):
     retired: bool = False
 
 
+class RegisteredMetrics(BaseModel):
+    """Where the deployment's metrics are read."""
+
+    # The one task queue whose workers read them. Without TASK_QUEUE_PREFIX, as for an agent.
+    task_queue: str
+
+
 class RegistrySnapshot(BaseModel):
-    """The whole registry: every agent type and every eval suite, each by key."""
+    """The whole registry: every agent type and every eval suite, each by key, and where the
+    deployment's metrics are read."""
 
     agents: dict[str, RegisteredAgent] = Field(default_factory=dict)
     eval_suites: dict[str, RegisteredEvalSuite] = Field(default_factory=dict)
+    # ``None`` until a registry file names one: the console then has no metrics page to show.
+    metrics: RegisteredMetrics | None = None
 
     @classmethod
     def of(cls, agents: Iterable[RegisteredAgent]) -> RegistrySnapshot:

@@ -24,3 +24,6 @@ Same conversational travel-booking experience as Monty (Conversational), but ins
 of running its Python scripts inline it drives the barebones Monty (Dynamic) agent as
 a SUBAGENT — starting a script-runner instance and sending it each script over the
 harness subagent toolset. The first end-to-end demo of agents-as-subagents."""
+
+[metrics]
+task_queue = "monty-dynamic-agent"

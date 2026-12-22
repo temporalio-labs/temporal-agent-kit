@@ -42,6 +42,8 @@ from temporal_agent_kit.agent_protocol import (
     ToolApprovalPolicy,
 )
 from temporal_agent_kit.agent_workflow import AgentWorkflowRunner
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 CALL_ID = "call_pick_city"
 
@@ -107,7 +109,12 @@ async def test_steering_rides_the_serialized_tool_result_to_the_model():
     )
     try:
         task_queue = f"pydantic-ai-steering-{uuid.uuid4()}"
-        async with Worker(env.client, task_queue=task_queue, workflows=[SteeredPydanticAgent]):
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[SteeredPydanticAgent],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+        ):
             handle = await env.client.start_workflow(
                 SteeredPydanticAgent.run,  # type: ignore[attr-defined]  # added by @agent.defn
                 AgentConfig(),

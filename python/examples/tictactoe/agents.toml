@@ -13,3 +13,6 @@ TypeSafe System One call (jev) answering three typed questions over the board â€
 over the empty cells, a Noul on whether you threaten to win, a Score on the outlook â€” and
 it acts on the Choice through a workflow tool that mutates the observable board state.
 Send `new_game` to start, then `play` with a cell number 1-9."""
+
+[metrics]
+task_queue = "tictactoe-agent"

@@ -72,5 +72,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":WikiAgent"],
+    metrics_task_queue = "wiki-agent",
     visibility = ["//python/tests/web:__pkg__"],
 )

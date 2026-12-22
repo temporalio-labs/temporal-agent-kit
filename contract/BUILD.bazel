@@ -24,6 +24,27 @@ committed_files(
     ],
 )
 
+# The tables an event sink writes, generated from the event protocol: `temporal-agent-kit schema
+# --event-sink`. The span views over them, event-sink-views.sql, are written by hand.
+agent_kit_schema(
+    name = "event_sink_schema",
+    args = [
+        "schema",
+        "--event-sink",
+    ],
+)
+
+committed_files(
+    name = "event_sink",
+    srcs = ["event-sink.sql"],
+    generated = {"event-sink.sql": ":event_sink_schema"},
+)
+
+exports_files(
+    ["event-sink-views.sql"],
+    visibility = ["//python/temporal_agent_kit/event_export:__pkg__"],
+)
+
 # The agents.toml format, which every SDK's `serve` reads: `temporal-agent-kit schema
 # --registry`.
 agent_kit_schema(

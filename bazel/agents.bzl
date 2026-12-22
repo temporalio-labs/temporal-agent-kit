@@ -317,6 +317,7 @@ def _registry_rule_impl(ctx):
             }
             for target, suite in zip(ctx.attr.eval_suites, suites)
         ],
+        "metrics_task_queue": ctx.attr.metrics_task_queue,
         "registry": ctx.attr.registry,
         "update": ctx.attr.update,
     }))
@@ -336,19 +337,21 @@ _registry_rule = rule(
     attrs = {
         "agents": attr.label_list(providers = [AgentInfo]),
         "eval_suites": attr.label_list(providers = [EvalSuiteInfo]),
+        "metrics_task_queue": attr.string(),
         "registry": attr.string(mandatory = True),
         "update": attr.string(mandatory = True),
         "_writer": attr.label(default = "//bazel:agents_toml", executable = True, cfg = "exec"),
     },
 )
 
-def _agent_kit_agent_registry_impl(name, visibility, agents, eval_suites, srcs):
+def _agent_kit_agent_registry_impl(name, visibility, agents, eval_suites, metrics_task_queue, srcs):
     if not agents and not eval_suites:
         fail("agent_kit_agent_registry: list at least one agent or eval suite")
     _registry_rule(
         name = name + "_toml",
         agents = agents,
         eval_suites = eval_suites,
+        metrics_task_queue = metrics_task_queue,
         registry = "//%s:%s" % (native.package_name(), name),
         update = "//%s:%s_update" % (native.package_name(), name),
     )
@@ -378,6 +381,7 @@ agent_kit_agent_registry = macro(
     attrs = {
         "agents": attr.label_list(configurable = False, doc = "agent_kit_agent or agent_kit_ts_agent targets, in the order of their entries."),
         "eval_suites": attr.label_list(configurable = False, doc = "agent_kit_eval_suite targets, in the order of their entries."),
+        "metrics_task_queue": attr.string(configurable = False, doc = "The task queue whose workers read the console's metrics, as the registry's `[metrics]` table."),
         "srcs": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "The committed agents.toml and each agent's schema document."),
     },
 )

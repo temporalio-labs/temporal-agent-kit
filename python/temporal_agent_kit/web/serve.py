@@ -19,9 +19,26 @@ from typing import TYPE_CHECKING
 from temporal_agent_kit.ui import packaged_ui_dist
 from temporal_agent_kit.web.client import verify_temporal_reachable
 from temporal_agent_kit.web.registry import Registrations, load_registrations
+from temporal_agent_kit.web.registry_store import RegisteredMetrics
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+
+
+def _metrics_of(paths: tuple[Path, ...], loaded: list[Registrations]) -> RegisteredMetrics | None:
+    """The first file's ``[metrics]``, saying so when a later one names another queue."""
+    named = [(path, file.metrics) for path, file in zip(paths, loaded) if file.metrics is not None]
+    if not named:
+        return None
+    first, metrics = named[0]
+    ignored = [f"{m.task_queue!r} ({path})" for path, m in named[1:] if m != metrics]
+    if ignored:
+        print(
+            f"Metrics are read on task queue {metrics.task_queue!r} ({first}), "
+            f"not {', '.join(ignored)}: the first file that names one sets it.",
+            file=sys.stderr,
+        )
+    return metrics
 
 
 def create_app(*registry_paths: Path, registry_store_endpoint: str | None = None) -> "FastAPI":
@@ -44,6 +61,7 @@ def create_app(*registry_paths: Path, registry_store_endpoint: str | None = None
     registrations = Registrations(
         agents=[agent for file in loaded for agent in file.agents],
         eval_suites=[suite for file in loaded for suite in file.eval_suites],
+        metrics=_metrics_of(registry_paths, loaded),
     )
     return create_agent_kit_app(
         registrations=registrations,

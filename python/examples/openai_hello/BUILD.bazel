@@ -69,6 +69,7 @@ agent_kit_agent_registry(
     ],
     agents = [":OpenAIHelloAgent"],
     eval_suites = [":OpenAIHelloEvals"],
+    metrics_task_queue = "openai-hello",
     visibility = ["//python/tests/web:__pkg__"],
 )
 

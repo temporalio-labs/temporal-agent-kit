@@ -52,6 +52,7 @@ from temporalio.contrib.workflow_streams import (
 from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
 from temporalio.workflow import ActivityConfig
 
+from temporal_agent_kit.event_export.exporter import EventExporter
 from temporal_agent_kit.state import StateRef
 from temporal_agent_kit.state.decl import declared_states, state_ref
 from temporal_agent_kit.state.events import StateEvent, StateSnapshot
@@ -1141,14 +1142,9 @@ def _generated_run(
         runner = _runner_of(self)
         if setup_name is not None:
             await getattr(self, setup_name)()
-        try:
-            await runner.run(self)
-        except asyncio.CancelledError:
-            if teardown_name is not None:
-                await getattr(self, teardown_name)()
-            raise
-        if teardown_name is not None:
-            await getattr(self, teardown_name)()
+        await runner.run(
+            self, teardown=None if teardown_name is None else getattr(self, teardown_name)
+        )
 
     init_params = [p for p in inspect.signature(cls.__init__).parameters if p != "self"]
     run.__qualname__ = f"{cls.__qualname__}.run"
@@ -2099,6 +2095,10 @@ class AgentWorkflowRunner:
         self._stream = stream
         self._events: WorkflowTopicHandle[AgentEvent] = stream.topic(
             TURN_EVENTS_TOPIC, type=AgentEvent
+        )
+        # Copies the stream to the worker's event sink; started by ``run``.
+        self._exporter = EventExporter(
+            stream_offset=stream._on_offset, busy=lambda: self._status.turn_active
         )
         _assert_async_auto_mode_evaluator(auto_mode_evaluator)
         _assert_auto_mode_has_an_evaluator(approval_policy, auto_mode_evaluator)
@@ -3121,10 +3121,13 @@ class AgentWorkflowRunner:
 
     # -- Turn loop ----------------------------------------------------------
 
-    async def run(self, agent: object) -> None:
-        """Drive the agent's turn loop to completion. The ``run`` that :func:`defn` generates
-        calls it between the agent's ``@agent.setup`` and ``@agent.teardown`` hooks; only an
-        agent declared with a bare ``@workflow.defn`` calls it directly.
+    async def run(
+        self, agent: object, *, teardown: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
+        """Drive the agent's turn loop to completion, then await ``teardown``. The ``run`` that
+        :func:`defn` generates calls it after the agent's ``@agent.setup`` hook, with its
+        ``@agent.teardown`` hook; only an agent declared with a bare ``@workflow.defn`` calls it
+        directly.
 
         This is the EXECUTION half of dispatch; admission is
         :meth:`_handle_send_agent_message`, which only records intent and returns. This loop
@@ -3146,7 +3149,29 @@ class AgentWorkflowRunner:
 
         On close, the loop waits for in-flight participants to finish before returning, so a
         joined handler's work is never silently discarded.
+
+        Throughout, the agent exports its stream to the worker's event sink in the background:
+        after every turn, while a long turn runs, and, waiting a bounded time, before it returns.
+        It waits only after ``teardown``, so an unreachable sink never delays releasing what the
+        agent holds, and what ``teardown`` publishes is exported too.
         """
+
+        async def finish() -> None:
+            # Exports the end of the session while ``teardown`` runs, however long that takes.
+            self._exporter.request()
+            if teardown is not None:
+                await teardown()
+            await self._exporter.finish()
+
+        self._exporter.start()
+        try:
+            await self._run_turns(agent)
+        except asyncio.CancelledError:
+            await finish()
+            raise
+        await finish()
+
+    async def _run_turns(self, agent: object) -> None:
         while not self._closed:
             await self._wait_for_work()
             if self._closed:
@@ -3275,6 +3300,7 @@ class AgentWorkflowRunner:
                     turn_id, turn_number, SteeringDropped(steering_ids=dropped), message_id=None
                 )
             self._pub(turn_id, turn_number, TurnEnded(), message_id=None)
+            self._exporter.request()
 
     async def _dispatch_turn(
         self, agent: object, admitted: _Admission, *, joined: bool

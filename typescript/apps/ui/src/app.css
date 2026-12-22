@@ -97,6 +97,15 @@
   --retry: #ff8c42;
   --queue: #ff6bff;
   --error: #fca5a5;
+  /* Named things a chart tells apart, such as models, in this order and never cycled: a sixth
+     folds into "Other". Checked as a set on --surface-1 for lightness, chroma, colour-blind
+     separation and contrast. None is a semantic hue (--tool, --reasoning, the statuses), so a
+     model never reads as a tool or an outcome. */
+  --series-1: var(--accent);
+  --series-2: #d5763a;
+  --series-3: #1fb39e;
+  --series-4: var(--code-violet);
+  --series-5: #8aad2f;
 
   /* --- Code / markdown violet layer ---------------------------------------- */
   --code-violet: #b362ff;

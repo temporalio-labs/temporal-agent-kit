@@ -156,6 +156,7 @@ agent_kit_agent_registry(
         ":MontyChatAgent",
         ":MontyChatSubagentAgent",
     ],
+    metrics_task_queue = "monty-dynamic-agent",
     visibility = ["//python/tests/web:__pkg__"],
 )
 

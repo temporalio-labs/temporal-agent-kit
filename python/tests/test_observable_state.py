@@ -51,6 +51,8 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit.agent_client import AgentClient
     from temporal_agent_kit.agent_workflow import AgentWorkflowRunner
+    from temporal_agent_kit.event_export import NullEventSink
+    from temporal_agent_kit.event_export.activity import EventExportActivities
     from temporal_agent_kit.state import AgentState, StateRef
     from temporal_agent_kit.state import drafts as _drafts
 
@@ -140,16 +142,17 @@ async def client_and_queue():
         data_converter=pydantic_data_converter
     )
     task_queue = f"observable-state-test-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[StateProbeAgent, EarlyStateProbeAgent],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[StateProbeAgent, EarlyStateProbeAgent],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _run_turn(
@@ -434,11 +437,16 @@ async def sandboxed_queue():
         data_converter=pydantic_data_converter
     )
     task_queue = f"sandboxed-state-test-{uuid.uuid4()}"
-    async with Worker(env.client, task_queue=task_queue, workflows=[SandboxStateProbe]):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[SandboxStateProbe],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _run_sandboxed(client: Client, task_queue: str, goal: str) -> dict[str, Any]:
@@ -542,7 +550,12 @@ async def test_the_draft_class_cache_does_not_grow_per_workflow_instance():
 
         runs = 10
         task_queue = f"sandboxed-state-test-{uuid.uuid4()}"
-        async with Worker(env.client, task_queue=task_queue, workflows=[SandboxStateProbe]):
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[SandboxStateProbe],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+        ):
             for _ in range(runs):
                 await _run_sandboxed(env.client, task_queue, "again")
 

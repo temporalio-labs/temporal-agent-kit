@@ -908,3 +908,203 @@ export function isClientSideStreamError(
 ): event is ClientSideStreamErrorEvent {
   return "kind" in event && !("type" in event);
 }
+
+/** How far back `GET /api/metrics` looks. */
+export type MetricsWindow = "1h" | "24h" | "7d" | "30d";
+
+/** Tokens of completed model calls, by what they were billed as. Input is uncached + cached. */
+export interface MetricsTokenCounts {
+  uncached: number;
+  cached: number;
+  /** As reported, reasoning included where the provider counts it in output. */
+  output: number;
+  /** Reasoning the provider reported apart from output, billed on top of it. */
+  reasoning: number;
+}
+
+/** A duration's distribution, in seconds. */
+export interface MetricsPercentiles {
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+/** One model's calls that started in a bucket. */
+export interface MetricsBucketModel {
+  model: string | null;
+  calls: number;
+  /** Every token of its completed calls: input with cached, output with billed reasoning. */
+  tokens: number;
+  cost_usd: number | null;
+}
+
+/** One agent type's turns that started in a bucket and have ended. */
+export interface MetricsBucketTurns {
+  agent_type: string;
+  turns: number;
+  /** From the first message that opened the turn (its wait in the queue included) to its end. */
+  duration: MetricsPercentiles;
+}
+
+/** What started in one stretch of the window: `bucket_seconds` from `start`. */
+export interface MetricsActivityBucket {
+  start: UnixEpochSeconds;
+  sessions: number;
+  /** Root agents' turns: a subagent's turns are part of the turn that dispatched them. */
+  turns: number;
+  model_calls: number;
+  tool_calls: number;
+  tool_errors: number;
+  tokens: MetricsTokenCounts;
+  /** Null when none of the bucket's tokens could be priced. */
+  cost_usd: number | null;
+  /** The bucket's model calls by model; a model it had no call to is absent. */
+  models: MetricsBucketModel[];
+  /** How long the bucket's turns took, by agent type (subagents' included). */
+  turn_durations: MetricsBucketTurns[];
+}
+
+export interface MetricsApprovals {
+  requested: number;
+  approved: number;
+  denied: number;
+  cancelled: number;
+  /** Still waiting for a decision. */
+  waiting: number;
+  wait: MetricsPercentiles | null;
+}
+
+export interface MetricsTotals {
+  /** Sessions that did anything in the window, whenever they started. */
+  sessions: number;
+  /** Root agents' turns that started in the window. */
+  turns: number;
+  /** Of `turns`, those that have not ended. */
+  running_turns: number;
+  subagent_turns: number;
+  messages: number;
+  message_errors: number;
+  model_calls: number;
+  /** Calls that ended without reporting their token usage. */
+  unreported_calls: number;
+  tokens: MetricsTokenCounts;
+  tool_calls: number;
+  tool_errors: number;
+  tool_cancelled: number;
+  /** What the priced models cost; null when no model could be priced. */
+  cost_usd: number | null;
+  turn_duration: MetricsPercentiles | null;
+  /** The deepest subagent nesting: 0 when no session used a subagent. */
+  max_depth: number;
+  approvals: MetricsApprovals;
+}
+
+export interface MetricsModel {
+  /** Null for calls no event named a model for. */
+  model: string | null;
+  calls: number;
+  unreported_calls: number;
+  tokens: MetricsTokenCounts;
+  latency: MetricsPercentiles | null;
+  cost_usd: number | null;
+  /** Why the model's tokens could not be priced. */
+  price_error: string | null;
+}
+
+export interface MetricsTool {
+  tool_name: string;
+  /** Every call, including those denied or still waiting, which are neither ok nor an error. */
+  calls: number;
+  ok: number;
+  errors: number;
+  cancelled: number;
+  latency: MetricsPercentiles | null;
+  /** The error this tool raised most often. */
+  top_error: string | null;
+}
+
+export interface MetricsAgent {
+  agent_type: string;
+  /** Sessions it was the root agent of that did anything in the window. */
+  sessions: number;
+  /** Subagent workflows it ran as in the window. */
+  subagent_runs: number;
+  /** Turns that started in the window. */
+  turns: number;
+  turn_duration: MetricsPercentiles | null;
+  messages: number;
+  message_errors: number;
+  model_calls: number;
+  tokens: number;
+  tool_calls: number;
+  tool_errors: number;
+}
+
+/** Root turns that took at most `upper_seconds`, and more than the bin before's. */
+export interface MetricsDurationBin {
+  /** Null for the last, open bin. */
+  upper_seconds: number | null;
+  turns: number;
+}
+
+/** One session's work in the window, its subagents' included. */
+export interface MetricsSession {
+  workflow_id: WorkflowId;
+  agent_type: string;
+  /** When the first turn it worked on in the window started, which can be before the window. */
+  started_at: UnixEpochSeconds;
+  /** When the last one started. */
+  last_at: UnixEpochSeconds;
+  /** The root agent's turns it worked on in the window. */
+  turns: number;
+  subagents: number;
+  model_calls: number;
+  tokens: number;
+  tool_calls: number;
+  tool_errors: number;
+  cost_usd: number | null;
+}
+
+/** One root turn, with the work of every subagent turn it dispatched. */
+export interface MetricsTurn {
+  workflow_id: WorkflowId;
+  agent_type: string;
+  turn_number: number;
+  started_at: UnixEpochSeconds;
+  duration_seconds: number;
+  subagent_turns: number;
+  model_calls: number;
+  tool_calls: number;
+}
+
+export interface MetricsReady {
+  status: "ready";
+  window: MetricsWindow;
+  since: UnixEpochSeconds;
+  until: UnixEpochSeconds;
+  bucket_seconds: number;
+  /** The pricing data's source; null when genai-prices is not installed on the worker. */
+  pricing: string | null;
+  totals: MetricsTotals;
+  activity: MetricsActivityBucket[];
+  models: MetricsModel[];
+  tools: MetricsTool[];
+  agents: MetricsAgent[];
+  turn_durations: MetricsDurationBin[];
+  /** The sessions that used the most tokens, most first. */
+  top_sessions: MetricsSession[];
+  slowest_turns: MetricsTurn[];
+}
+
+/** `GET /api/metrics`: the report, or why there is none. */
+export type MetricsReport =
+  | MetricsReady
+  | { status: "no_events"; source: string }
+  | { status: "schema_mismatch"; source: string; stored_version: string; worker_version: string }
+  | { status: "unreadable"; source: string; error: string }
+  /** The worker's event sink has no metrics to give. */
+  | { status: "unsupported"; source: string }
+  /** The registry names no task queue to read them on. */
+  | { status: "not_configured" }
+  /** No worker on the registry's metrics task queue answered. */
+  | { status: "no_worker"; task_queue: string };

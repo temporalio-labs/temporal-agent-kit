@@ -4,6 +4,7 @@ import type {
   AgentSseFrame,
   AgentSseEventMap,
   FileCitationAnnotation,
+  MetricsReport,
   OKFGraph,
   Session,
   TokenUsage
@@ -32,6 +33,8 @@ export interface MockScenario {
   prefs?: OperatorPrefs;
   /** Why `createSession` fails, for every start; starts succeed when absent. */
   createError?: string;
+  /** What `metrics` answers; a month of made-up deployment when absent. */
+  metrics?: MetricsReport;
 }
 
 const startedAt = 1_789_126_400;

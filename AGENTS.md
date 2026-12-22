@@ -67,7 +67,8 @@ Do not fix an out-of-date generated-file test by editing the generated file dire
 | --- | --- |
 | Example agent declaration or init schema | `bazel run //python/examples/<example>:agents_update` |
 | Example client schema (where a client SDK is declared) | `bazel run //python/examples/<example>:client_sdk_update` |
-| Event protocol | `bazel run //contract:protocol_update` then `bazel run //typescript/packages/client/src:protocol_codegen_update` |
+| Event protocol | `bazel run //contract:protocol_update` then `bazel run //typescript/packages/client/src:protocol_codegen_update` and `bazel run //contract:event_sink_update` |
+| Event sink span views (`contract/event-sink-views.sql`) | `bazel run //python/temporal_agent_kit/event_export:views_update` |
 | Registry format | `bazel run //contract:registry_update` |
 | Shared skill API, verification, or starter resources (`docs/`) | `bazel run //python/temporal_agent_kit:shared_skill_files_update` then `bazel run //typescript/packages/core:shared_skill_files_update` |
 | Root license (codegen package copy) | `bazel run //typescript/packages/codegen:license_update` |

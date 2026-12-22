@@ -44,6 +44,8 @@ from temporal_agent_kit.web.sessions import (
     sessions_query,
     start_session,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 T = TypeVar("T")
 
@@ -91,6 +93,7 @@ async def registry(env: WorkflowEnvironment) -> AsyncIterator[AgentRegistry]:
         env.client,
         task_queue=task_queue,
         workflows=[ListedAgent, ListedAgentParent],
+        activities=[EventExportActivities(env.client, NullEventSink()).export_events],
         workflow_runner=UnsandboxedWorkflowRunner(),
     ):
         yield AgentRegistry(

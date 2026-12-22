@@ -1,5 +1,5 @@
 # Pinned Temporal servers for tests (versions and checksums in MODULE.bazel), resolved for the
-# platform the test runs on.
+# platform the test runs on. //bazel/duckdb resolves its pinned files with the same settings.
 
 config_setting(
     name = "darwin_amd64",
@@ -7,6 +7,7 @@ config_setting(
         "@platforms//os:macos",
         "@platforms//cpu:x86_64",
     ],
+    visibility = ["//bazel:__subpackages__"],
 )
 
 config_setting(
@@ -15,6 +16,7 @@ config_setting(
         "@platforms//os:macos",
         "@platforms//cpu:aarch64",
     ],
+    visibility = ["//bazel:__subpackages__"],
 )
 
 config_setting(
@@ -23,6 +25,7 @@ config_setting(
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
+    visibility = ["//bazel:__subpackages__"],
 )
 
 config_setting(
@@ -31,6 +34,7 @@ config_setting(
         "@platforms//os:linux",
         "@platforms//cpu:aarch64",
     ],
+    visibility = ["//bazel:__subpackages__"],
 )
 
 # The `temporal` CLI; WorkflowEnvironment.start_local runs its dev server.

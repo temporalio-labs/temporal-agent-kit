@@ -10,7 +10,14 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from temporal_agent_kit.web.registry import load_agent_registry
+from temporal_agent_kit.web.registry import (
+    Registrations,
+    load_agent_registry,
+    load_registrations,
+    registry_view,
+)
+from temporal_agent_kit.web.registry_store import RegisteredMetrics, RegistrySnapshot
+from temporal_agent_kit.web.serve import _metrics_of
 
 # Relative to the runfiles root the test starts in.
 REGISTRY_SCHEMA = json.loads(Path("contract/registry.schema.json").read_text())
@@ -136,3 +143,34 @@ def test_an_eval_suite_cannot_share_an_agents_workflow_type(tmp_path: Path) -> N
 
     with pytest.raises(ValueError, match="already registered as the agent 'hello'"):
         load_agent_registry(_registry(tmp_path, text))
+
+
+def test_a_registry_names_the_one_queue_metrics_are_read_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TASK_QUEUE_PREFIX", "mine")
+    text = ENTRY + '\n[metrics]\ntask_queue = "metrics"\n'
+    metrics = load_registrations(_registry(tmp_path, text)).metrics
+    assert metrics is not None and metrics.task_queue == "metrics"
+    view = registry_view(RegistrySnapshot(metrics=metrics))
+    assert view.metrics_task_queue == "mine-metrics"
+    assert registry_view(RegistrySnapshot()).metrics_task_queue is None
+
+
+def test_the_first_file_that_names_a_metrics_queue_sets_it_and_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def named(*queues: str | None) -> str | None:
+        files = [
+            Registrations(metrics=None if q is None else RegisteredMetrics(task_queue=q))
+            for q in queues
+        ]
+        paths = tuple(Path(f"{i}.toml") for i in range(len(files)))
+        metrics = _metrics_of(paths, files)
+        return None if metrics is None else metrics.task_queue
+
+    assert named(None) is None
+    assert named(None, "a", "a") == "a"
+    assert capsys.readouterr().err == ""
+    assert named("a", "b") == "a"
+    assert "'b' (1.toml)" in capsys.readouterr().err
