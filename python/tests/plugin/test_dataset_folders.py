@@ -4,8 +4,8 @@ from datetime import timedelta
 
 import pytest
 
-from temporal_agent_kit.evals.datasets import DatasetRef
-from temporal_agent_kit.evals.datasets.local_loader import FolderDatasetLoader
+from temporal_agent_kit.evals.datasets import DatasetRef, UnsupportedTask
+from temporal_agent_kit.evals.datasets.folder_loader import FolderDatasetLoader
 
 
 def _task(root, relative_path, instruction="Give me food options.\n", settings=None):
@@ -86,6 +86,7 @@ rules = ["../scripts/lint/rules"]
     [
         ("[dataset]\nname = 123\n", "name"),
         ("[eval]\ndefault_suite = false\n", "default_eval_suite"),
+        ("[eval]\nsuite = 'SupportEvals'\n", "suite"),
         ("tasks = []\n", "dataset.toml"),
     ],
 )
@@ -127,7 +128,7 @@ environment_mode = "shared"
     assert task.eval_suite == "SandboxEvals"
     assert task.eval_params == {"expected": "paris"}
     assert task.agent_timeout == timedelta(seconds=60.5)
-    assert task.verifier_timeout == timedelta(seconds=30)
+    assert task.eval_timeout == timedelta(seconds=30)
     sandbox = task.sandbox
     assert sandbox is not None
     assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
@@ -143,8 +144,9 @@ environment_mode = "shared"
     [
         ("eval = false\n", "must be tables"),
         ("[environment]\ngpus = -1\n", "sandbox.gpus"),
+        ('[agent]\ntimeout_sec = "30"\n', "timeout_sec must be a number"),
         ("[eval]\nsuite = false\n", "eval_suite"),
-        ("[verifier.environment]\ncpus = 1\n", "verifier.environment"),
+        ("[eval]\ndefault_suite = 'SupportEvals'\n", "default_suite"),
     ],
 )
 async def test_invalid_task_fields_report_their_location(tmp_path, settings, field):
@@ -154,14 +156,16 @@ async def test_invalid_task_fields_report_their_location(tmp_path, settings, fie
         await _load_only_task(tmp_path)
 
 
-async def test_verifier_environment_mode_does_not_change_the_task(tmp_path):
-    verifier = "[verifier]\ntimeout_sec = 30\n"
-    _task(tmp_path, "sandbox", settings=verifier)
-    task = await _load_only_task(tmp_path)
+@pytest.mark.parametrize(
+    "settings",
+    ['[verifier]\nenvironment_mode = "separate"\n', "[verifier.environment]\ncpus = 1\n"],
+    ids=["mode", "environment"],
+)
+async def test_a_task_with_a_separate_verifier_environment_is_unsupported(tmp_path, settings):
+    _task(tmp_path, "food", settings=settings)
 
-    _task(tmp_path, "sandbox", settings=verifier + 'environment_mode = "separate"\n')
-
-    assert await _load_only_task(tmp_path) == task
+    with pytest.raises(UnsupportedTask, match="needs a separate verifier environment"):
+        await _load_only_task(tmp_path)
 
 
 async def test_a_manifest_path_outside_the_dataset_is_rejected(tmp_path):

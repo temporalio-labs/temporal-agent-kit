@@ -30,6 +30,7 @@ py_library(
     deps = [
         "//python/temporal_agent_kit:sandbox",
         "@pypi//pydantic",
+        "@pypi//temporalio",
         "@pypi//typing_extensions",
     ],
 )
@@ -55,8 +56,8 @@ py_library(
 )
 
 py_library(
-    name = "local_loader",
-    srcs = ["local_loader.py"],
+    name = "folder_loader",
+    srcs = ["folder_loader.py"],
     imports = ["../../.."],
     visibility = ["//python:__subpackages__"],
     deps = [

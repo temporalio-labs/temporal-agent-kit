@@ -213,6 +213,7 @@ def _body(handler: str = "reply", **fields: Any) -> dict[str, Any]:
 
 _SUMMARY = {
     "agent": _AGENT_TYPE,
+    "dataset": None,
     "eval_suite": _SUITE_TYPE,
     "tasks": 1,
     "variants": 2,
@@ -255,6 +256,7 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
     assert detail["result"] == {
         "experiment_id": experiment["workflow_id"],
         "experiment_run_id": experiment["run_id"],
+        "dataset": None,
         "trials": [],
         "stop": None,
     }
@@ -275,18 +277,15 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_experiment_detail_uses_the_console_missing_input_state(env, task_queue):
+async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run(env, task_queue):
     handle = await env.client.start_workflow(
         StandInExperiment.run,
         AgentExperimentInput.model_validate(
             {
                 "agent": _AGENT_TYPE,
                 "agent_task_queue": _AGENT_QUEUE,
-                "dataset": {
-                    "ref": {"uri": "file:///srv/evals/support"},
-                    "handler": "solve",
-                    "instruction_field": "text",
-                },
+                "dataset": {"uri": "file:///srv/evals/support"},
+                "task_input": {"handler": "solve", "instruction_field": "text"},
                 "variants": [{"id": "baseline"}],
             }
         ),
@@ -296,7 +295,13 @@ async def test_dataset_experiment_detail_uses_the_console_missing_input_state(en
     async with _http(env, task_queue) as http:
         detail = await _closed(http, handle.id)
 
-    assert detail["input"] is None
+    assert detail["input"]["dataset"] == {"uri": "file:///srv/evals/support"}
+    assert detail["input"]["task_input"] == {
+        "handler": "solve",
+        "instruction_field": "text",
+        "accepts_sandbox": False,
+    }
+    assert "tasks" not in detail["input"]
     assert detail["result"]["experiment_id"] == handle.id
 
 

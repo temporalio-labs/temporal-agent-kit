@@ -8,6 +8,7 @@ from temporal_agent_kit.evals.agent_experiment import (
     AgentExperiment,
     AgentExperimentResult,
     AgentVariant,
+    DatasetIdentity,
     ExperimentSummary,
     StopExperimentAck,
     StopExperimentRequest,
@@ -16,6 +17,7 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     EXPERIMENT_EVENTS_TOPIC,
     ExperimentEnded,
     ExperimentEvent,
+    ExperimentPreparing,
     ExperimentStarted,
     ExperimentStop,
     ExperimentStopping,
@@ -31,9 +33,12 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     TrialRef,
     TrialScored,
     TrialStopped,
-    TrialTaskLoadFailed,
+    TrialUnsupported,
     WorkflowExecution,
 )
+from temporal_agent_kit.evals.datasets import DatasetLoader, DatasetRef
+from temporal_agent_kit.evals.datasets.folder_loader import FolderDatasetLoader
+from temporal_agent_kit.evals.datasets.github_loader import GitHubDatasetLoader
 from temporal_agent_kit.evals.eval_workflow import (
     EVAL_SOURCE_MEMO,
     EVAL_VERDICT_MEMO,
@@ -49,12 +54,6 @@ from temporal_agent_kit.evals.eval_workflow import (
     Equals,
     EvalSuiteResult,
 )
-from temporal_agent_kit.evals.datasets import (
-    DatasetLoader,
-    DatasetRef,
-)
-from temporal_agent_kit.evals.datasets.github_loader import GitHubDatasetLoader
-from temporal_agent_kit.evals.datasets.local_loader import FolderDatasetLoader
 from temporal_agent_kit.evals.experiment_builder import DatasetExperimentBuilder, ExperimentBuilder
 from temporal_agent_kit.evals.evaluators import EvaluatorInput, EvaluatorResult
 from temporal_agent_kit.evals.suite_params import TRIAL_UUID, EvalSuiteParams, NoParams
@@ -87,12 +86,11 @@ __all__ = [
     "CheckResult",
     "Criterion",
     "Custom",
+    "CustomCriterion",
     "DatasetExperimentBuilder",
+    "DatasetIdentity",
     "DatasetLoader",
     "DatasetRef",
-    "FolderDatasetLoader",
-    "GitHubDatasetLoader",
-    "CustomCriterion",
     "EvalSuite",
     "EvalSuiteInput",
     "EvalSuiteParams",
@@ -104,11 +102,14 @@ __all__ = [
     "ExperimentBuilder",
     "ExperimentEnded",
     "ExperimentEvent",
+    "ExperimentPreparing",
     "ExperimentStarted",
     "ExperimentStop",
     "ExperimentStopping",
     "ExperimentSummary",
     "ExperimentTrialResult",
+    "FolderDatasetLoader",
+    "GitHubDatasetLoader",
     "ModelPriceRef",
     "ModelTokens",
     "ModelUsage",
@@ -125,7 +126,7 @@ __all__ = [
     "TrialRef",
     "TrialScored",
     "TrialStopped",
-    "TrialTaskLoadFailed",
+    "TrialUnsupported",
     "TrialUsage",
     "WorkflowExecution",
     "model_tokens",

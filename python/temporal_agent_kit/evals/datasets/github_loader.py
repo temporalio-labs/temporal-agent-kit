@@ -17,7 +17,7 @@ from temporal_agent_kit.evals.datasets.dataset_format import parse_manifest, par
 
 _OWNER = re.compile(r"[A-Za-z0-9-]+")
 _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
-
+_REQUEST_TIMEOUT_SECONDS = 30
 
 # The names a dataset or task is read from; a listing keeps only these entries.
 _LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment"}
@@ -53,11 +53,12 @@ class GitHubDatasetLoader:
         return await asyncio.to_thread(_load_task, ref)
 
 
-def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
+def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
+    """The ``owner/repo``, commit SHA, and path that ``uri`` names."""
     location = urlsplit(uri)
-    repository_part, _, path = unquote(location.path.removeprefix("/")).partition("/")
+    repository_part, _, path_part = unquote(location.path.removeprefix("/")).partition("/")
     match = _REPOSITORY.fullmatch(repository_part)
-    root = PurePosixPath(path)
+    path = PurePosixPath(path_part)
     if (
         location.scheme != "github"
         or not _OWNER.fullmatch(location.netloc)
@@ -65,12 +66,15 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
         or match[1] in {".", ".."}
         or location.query
         or location.fragment
-        or root.is_absolute()
-        or ".." in root.parts
+        or path.is_absolute()
+        or ".." in path.parts
     ):
-        raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
-    repository = f"{location.netloc}/{match[1]}"
-    revision = match[2].lower()
+        raise ValueError(f"Expected github://owner/repo@<full commit SHA>/path, got {uri!r}")
+    return f"{location.netloc}/{match[1]}", match[2].lower(), path
+
+
+def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
+    repository, revision, root = _parse_uri(uri)
     if root.name == "dataset.toml":
         root = root.parent
     default_name = root.name or repository.rsplit("/", 1)[-1]
@@ -79,7 +83,7 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
         f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(manifest_path.as_posix())}"
     )
     try:
-        with urlopen(manifest_url, timeout=30) as response:
+        with urlopen(manifest_url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             raw = response.read()
     except HTTPError as exc:
         if exc.code != 404:
@@ -130,23 +134,7 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
 
 
 def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
-    location = urlsplit(ref.uri)
-    repository_part, _, path = unquote(location.path.removeprefix("/")).partition("/")
-    match = _REPOSITORY.fullmatch(repository_part)
-    folder = PurePosixPath(path)
-    if (
-        location.scheme != "github"
-        or not _OWNER.fullmatch(location.netloc)
-        or match is None
-        or match[1] in {".", ".."}
-        or location.query
-        or location.fragment
-        or folder.is_absolute()
-        or ".." in folder.parts
-    ):
-        raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
-    repository = f"{location.netloc}/{match[1]}"
-    revision = match[2].lower()
+    repository, revision, folder = _parse_uri(ref.uri)
     files = ref.loader_data
     if files.instruction is None:
         raise ValueError("instruction.md is missing")
@@ -171,7 +159,7 @@ def _list_folder(
     tree = f"{revision}:{quote(root.as_posix())}" if root.parts else revision
     url = f"https://api.github.com/repos/{repository}/git/trees/{tree}?recursive=1"
     try:
-        with urlopen(url, timeout=30) as response:
+        with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             body = json.load(response)
     except HTTPError as exc:
         # 422 is a path that names a file.
@@ -197,7 +185,7 @@ def _read_file(
         raise ValueError(f"{path} must be a regular file")
     if data is None:
         url = f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
-        with urlopen(url, timeout=30) as response:
+        with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             data = response.read()
     if hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest() != entry.sha:
         raise ValueError(f"{path} differs from the pinned commit")

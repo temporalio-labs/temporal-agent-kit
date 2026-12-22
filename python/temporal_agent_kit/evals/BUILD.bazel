@@ -16,8 +16,8 @@ py_library(
         ":trajectory_activities",
         ":trial_usage",
         "//python/temporal_agent_kit/evals/datasets:__init__",
+        "//python/temporal_agent_kit/evals/datasets:folder_loader",
         "//python/temporal_agent_kit/evals/datasets:github_loader",
-        "//python/temporal_agent_kit/evals/datasets:local_loader",
     ],
 )
 
@@ -106,6 +106,7 @@ py_library(
     deps = [
         ":eval_workflow",
         ":trial_usage",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
     ],
 )
@@ -154,7 +155,7 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
-        ":agent_experiment",
+        ":eval_workflow",
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",

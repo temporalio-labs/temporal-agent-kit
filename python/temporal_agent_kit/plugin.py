@@ -194,9 +194,9 @@ class AgentKitPlugin(SimplePlugin):
       Activity bodies of Activity-backed evaluators declared in ``evaluators``.
     * **Experiment workflow** — ``AgentExperiment``, on every worker that registers an
       ``@agent.eval_suite_defn`` suite, unless the worker registers it already.
-    * **Experiment activities** — the Activity that validates a dataset task's eval suite, on
-      every worker that registers a suite or ``AgentExperiment``, and the ones that read a
-      dataset and load its tasks through ``dataset_loader``, on every worker that runs
+    * **Experiment activities** — on every worker that registers a suite or ``AgentExperiment``,
+      the one that checks the params a dataset's tasks give a suite. With a ``dataset_loader``,
+      also the ones that read a dataset and load its tasks, on every worker that runs
       ``AgentExperiment``.
 
     Args:
@@ -296,7 +296,9 @@ class AgentKitPlugin(SimplePlugin):
                 activities.append(fn)
         runs_experiments = AgentExperiment in workflows
         if runs_experiments or runs_suites:
-            activities = _merge_activities(activities, [EvalSuiteActivities(suites).validate, price_usage])
+            activities = _merge_activities(
+                activities, [EvalSuiteActivities(suites).validate, price_usage]
+            )
         if runs_experiments and self._dataset_loader is not None:
             dataset = DatasetActivities(self._dataset_loader)
             activities = _merge_activities(activities, [dataset.read, dataset.load_task])

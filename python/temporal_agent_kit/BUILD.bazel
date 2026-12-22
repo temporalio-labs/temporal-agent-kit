@@ -206,5 +206,8 @@ py_library(
     srcs = ["sandbox.py"],
     imports = [".."],
     visibility = ["//python:__subpackages__"],
-    deps = ["@pypi//pydantic"],
+    deps = [
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
 )

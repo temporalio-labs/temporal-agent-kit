@@ -12,7 +12,6 @@ from urllib.parse import unquote, urlsplit
 import pytest
 import pytest_asyncio
 from pydantic import (
-    AliasChoices,
     AliasPath,
     BaseModel,
     ConfigDict,
@@ -49,6 +48,10 @@ with workflow.unsafe.imports_passed_through():
         EvalSuiteInput,
         EvalSuiteParams,
         ExperimentBuilder,
+        DatasetExperimentBuilder,
+        DatasetIdentity,
+        DatasetRef,
+        FolderDatasetLoader,
         EVAL_SOURCE_MEMO,
         EXPERIMENT_EVENTS_TOPIC,
         EXPERIMENT_MEMO,
@@ -75,7 +78,7 @@ with workflow.unsafe.imports_passed_through():
         TrialNotRun,
         TrialScored,
         TrialStopped,
-        TrialTaskLoadFailed,
+        TrialUnsupported,
         TrialUsage,
     )
     from temporal_agent_kit import plugin as plugin_module
@@ -84,11 +87,9 @@ with workflow.unsafe.imports_passed_through():
         LOAD_DATASET_TASK_ACTIVITY,
         READ_DATASET_ACTIVITY,
         DatasetManifest,
-        DatasetRef,
         Task,
         TaskRef,
     )
-    from temporal_agent_kit.evals.datasets.local_loader import FolderDatasetLoader
     from temporal_agent_kit.evals.eval_workflow import (
         VALIDATE_EVAL_SUITE_ACTIVITY,
         _resolve_suite_checks,
@@ -96,7 +97,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
-    from temporal_agent_kit.sandbox import SandboxConfig
+    from temporal_agent_kit.sandbox import SandboxConfig, UnsupportedSandbox
     from temporal_agent_kit.plugin import AgentKitPlugin
 
 
@@ -138,15 +139,17 @@ class NestedPrompt(BaseModel):
 
 
 class AliasedPrompt(BaseModel):
-    """A prompt supplied through a message envelope or a top-level alias."""
+    """A prompt supplied under another key."""
 
-    text: str = Field(validation_alias=AliasChoices(AliasPath("message", "text"), "instruction"))
+    text: str = Field(validation_alias="instruction")
 
 
-class NamedPrompt(NestedPrompt):
-    """A prompt that also accepts the field name."""
+class NamedPrompt(BaseModel):
+    """A prompt supplied under its field name only, whatever its alias."""
 
-    model_config = ConfigDict(validate_by_name=True)
+    model_config = ConfigDict(validate_by_name=True, validate_by_alias=False)
+
+    text: str = Field(validation_alias="instruction")
 
 
 @activity.defn
@@ -155,11 +158,7 @@ async def validate_test_sandbox(sandbox: SandboxConfig) -> None:
         return
     uri = urlsplit(sandbox.sandbox_files_uri)
     if uri.scheme == "file" and (Path(unquote(uri.path)) / "compose.yaml").is_file():
-        raise ApplicationError(
-            "This agent cannot provision GPUs with Compose",
-            type="UnsupportedSandboxConfig",
-            non_retryable=True,
-        )
+        raise UnsupportedSandbox("needs a GPU in a Compose service")
 
 
 @agent.defn
@@ -177,6 +176,8 @@ class ExperimentTestAgent:
     async def setup(self) -> None:
         sandbox = self._settings.sandbox
         if sandbox is not None:
+            if sandbox.memory_mb is not None and sandbox.memory_mb > 8192:
+                raise UnsupportedSandbox("needs more than 8 GB of memory")
             await workflow.execute_activity(
                 validate_test_sandbox, sandbox, start_to_close_timeout=timedelta(seconds=5)
             )
@@ -211,12 +212,12 @@ class ExperimentTestAgent:
 
     @agent.accepts
     async def reply_to_aliased_prompt(self, request: AliasedPrompt) -> Reply:
-        """Reply to a prompt with a top-level alias."""
+        """Reply to a prompt supplied under another key."""
         return await self.reply(Request(text=request.text))
 
     @agent.accepts
     async def reply_to_named_prompt(self, request: NamedPrompt) -> Reply:
-        """Reply to a prompt that accepts the field name."""
+        """Reply to a prompt supplied under its field name."""
         return await self.reply(Request(text=request.text))
 
 
@@ -1318,13 +1319,30 @@ def test_builder_summary_names_effective_shared_suite():
         ({"tasks": None}, "Specify exactly one of tasks or dataset"),
         (
             {
-                "dataset": {
-                    "ref": {"uri": "file:///srv/evals/support"},
-                    "handler": "reply_to_prompt",
-                    "instruction_field": "text",
-                },
+                "dataset": {"uri": "file:///srv/evals/support"},
+                "task_input": {"handler": "reply_to_prompt", "instruction_field": "text"},
             },
             "Specify exactly one of tasks or dataset",
+        ),
+        (
+            {"task_input": {"handler": "reply_to_prompt", "instruction_field": "text"}},
+            "task_input is required with a dataset, and only with one",
+        ),
+        (
+            {
+                "tasks": None,
+                "default_eval_suite": None,
+                "dataset": {"uri": "file:///srv/evals/support"},
+            },
+            "task_input is required with a dataset, and only with one",
+        ),
+        (
+            {
+                "tasks": None,
+                "dataset": {"uri": "file:///srv/evals/support"},
+                "task_input": {"handler": "reply_to_prompt", "instruction_field": "text"},
+            },
+            "Set the default eval suite in the dataset",
         ),
         ({"trial_timeout_seconds": 0}, "trial_timeout_seconds"),
         (
@@ -1361,6 +1379,9 @@ def test_builder_summary_names_effective_shared_suite():
         "empty-tasks",
         "neither-tasks-nor-dataset",
         "both-tasks-and-dataset",
+        "task-input-without-dataset",
+        "dataset-without-task-input",
+        "default-suite-with-dataset",
         "zero-timeout",
         "duplicate-task-ids",
         "duplicate-variant-ids",
@@ -1560,14 +1581,72 @@ async def test_cancelling_the_experiment_still_ends_it_without_a_result(experime
     assert (await handle.describe()).status == WorkflowExecutionStatus.CANCELED
 
 
-def test_dataset_builder_rejects_a_nested_only_validation_alias():
-    with pytest.raises(ValueError, match=r"NestedPrompt\.text must accept .* at a top-level key"):
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri="file:///tasks"),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_nested_prompt,
-            agent_task_queue="experiment-agents",
+def _dataset_request(
+    uri: str, *variants: AgentVariant, agent=None, handler=None, **settings
+) -> AgentExperimentInput:
+    builder = DatasetExperimentBuilder(
+        DatasetRef(uri=uri),
+        agent=agent or ExperimentTestAgent,
+        handler=handler or ExperimentTestAgent.reply_to_prompt,
+        agent_task_queue="experiment-agents",
+        **settings,
+    )
+    for variant in variants or (AgentVariant(id="baseline", start_data={"suffix": "!"}),):
+        builder.variant(variant)
+    return builder.build()
+
+
+def _dataset_worker(client, queue: str, *suites: type, loader=None, activities=()) -> Worker:
+    return Worker(
+        client,
+        task_queue=queue,
+        workflows=[AgentExperiment, *suites],
+        activities=list(activities),
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=loader or FolderDatasetLoader())],
+    )
+
+
+def _write_dataset(root: Path, tasks: dict[str, tuple[str, str]], suite: str | None) -> None:
+    """Write each task's instruction and ``task.toml``, by ID, with ``suite`` as the default."""
+    default = f'default_suite = "{suite}"\n' if suite else ""
+    (root / "dataset.toml").write_text(f"[eval]\n{default}", encoding="utf-8")
+    for task_id, (instruction, settings) in tasks.items():
+        (root / task_id).mkdir()
+        (root / task_id / "instruction.md").write_text(instruction, encoding="utf-8")
+        (root / task_id / "task.toml").write_text(settings, encoding="utf-8")
+
+
+async def _run_dataset(client, request: AgentExperimentInput, queue: str) -> AgentExperimentResult:
+    async with asyncio.timeout(20):
+        return await client.execute_workflow(
+            AgentExperiment.run, request, id=queue, task_queue=queue
         )
+
+
+async def _preparation_failure(client, request: AgentExperimentInput, queue: str) -> str:
+    """The message the experiment fails with before it starts any trial."""
+    with pytest.raises(WorkflowFailureError) as error:
+        await _run_dataset(client, request, queue)
+    cause = error.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "DatasetPreparationFailed"
+    history = await client.get_workflow_handle(queue).fetch_history()
+    assert not any(
+        event.HasField("start_child_workflow_execution_initiated_event_attributes")
+        for event in history.events
+    )
+    return cause.message
+
+
+def test_dataset_builder_rejects_a_field_not_read_from_one_key():
+    with pytest.raises(ValueError, match=r"NestedPrompt\.text must take .* under one name"):
+        _dataset_request("file:///tasks", handler=ExperimentTestAgent.reply_to_nested_prompt)
+
+
+def test_dataset_builder_rejects_an_input_with_more_than_one_field():
+    with pytest.raises(ValueError, match="Request must have exactly one field, a string"):
+        _dataset_request("file:///tasks", handler=ExperimentTestAgent.reply)
 
 
 @pytest.mark.parametrize(
@@ -1577,27 +1656,13 @@ def test_dataset_builder_rejects_a_nested_only_validation_alias():
         (ExperimentTestAgent.reply_to_named_prompt, NamedPrompt, "text"),
     ],
 )
-def test_dataset_builder_selects_an_accepted_top_level_key(handler, model, key):
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri="file:///tasks"),
-            agent=ExperimentTestAgent,
-            handler=handler,
-            agent_task_queue="experiment-agents",
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
-    )
-    assert request.dataset is not None
-    assert request.dataset.instruction_field == key
-    assert model.model_validate({request.dataset.instruction_field: "hello"}).text == "hello"
-
-
-class OtherHandlerModels:
-    class Reply(BaseModel):
-        """The character count for a request."""
-
-        count: int
+def test_dataset_builder_sends_the_instruction_under_the_key_the_field_is_read_from(
+    handler, model, key
+):
+    task_input = _dataset_request("file:///tasks", handler=handler).task_input
+    assert task_input is not None
+    assert task_input.instruction_field == key
+    assert model.model_validate({key: "hello"}).text == "hello"
 
 
 @agent.defn(name="RegisteredDatasetAgent")
@@ -1611,177 +1676,190 @@ class DatasetBuilderAgent:
         """Reply to the task prompt."""
         return Reply(text=request.text)
 
-    @agent.accepts
-    async def other(self, request: Request) -> OtherHandlerModels.Reply:
-        """Count the characters in a separate request."""
-        return OtherHandlerModels.Reply(count=len(request.text))
 
-
-def test_dataset_builder_uses_the_registered_workflow_type():
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri="file:///tasks"),
-            agent=DatasetBuilderAgent,
-            handler=DatasetBuilderAgent.ask,
-            agent_task_queue="experiment-agents",
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
+def test_dataset_builder_reads_the_workflow_type_and_sandbox_support_from_the_agent():
+    without = _dataset_request(
+        "file:///tasks", agent=DatasetBuilderAgent, handler=DatasetBuilderAgent.ask
     )
+    assert without.agent == "RegisteredDatasetAgent"
+    assert without.task_input is not None and not without.task_input.accepts_sandbox
 
-    assert request.agent == "RegisteredDatasetAgent"
+    with_sandbox = _dataset_request("file:///tasks")
+    assert with_sandbox.agent == "ExperimentTestAgent"
+    assert with_sandbox.task_input is not None and with_sandbox.task_input.accepts_sandbox
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, tmp_path):
-    (tmp_path / "dataset.toml").write_text(
-        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
-    )
-    for task_id, instruction in (
-        ("short", "no"),
-        ("gpu-compose", "alpha"),
-        ("valid", "alpha"),
-        ("invalid", "alpha"),
-        ("combined-timeout", "alpha"),
-        ("shutdown-grace-timeout", "alpha"),
-        ("sandbox-build-timeout", "alpha"),
-    ):
-        folder = tmp_path / task_id
-        folder.mkdir()
-        (folder / "instruction.md").write_text(instruction, encoding="utf-8")
-    (tmp_path / "combined-timeout" / "task.toml").write_text(
-        "[agent]\ntimeout_sec = 50_000_000_000_000\n[verifier]\ntimeout_sec = 50_000_000_000_000\n",
-        encoding="utf-8",
-    )
+async def test_every_broken_task_is_reported_before_the_first_trial(experiment_env, tmp_path):
     max_seconds = timedelta.max // timedelta(seconds=1)
-    (tmp_path / "shutdown-grace-timeout" / "task.toml").write_text(
-        f"[agent]\ntimeout_sec = {max_seconds - 2}\n[verifier]\ntimeout_sec = 1\n",
-        encoding="utf-8",
+    _write_dataset(
+        tmp_path,
+        {
+            "bad-params": (
+                "alpha",
+                '[eval]\nsuite = "ParameterizedEvals"\nparams = { max_replies = "many" }\n',
+            ),
+            "both-timeouts": (
+                "alpha",
+                '[eval]\nsuite = "ExperimentTestEvals"\n'
+                "[agent]\ntimeout_sec = 50_000_000_000_000\n"
+                "[verifier]\ntimeout_sec = 50_000_000_000_000\n",
+            ),
+            "grace-timeout": (
+                "alpha",
+                '[eval]\nsuite = "ExperimentTestEvals"\n'
+                f"[agent]\ntimeout_sec = {max_seconds - 2}\n",
+            ),
+            "no-suite": ("alpha", ""),
+            "unregistered-1": ("alpha", '[eval]\nsuite = "MissingEvals"\n'),
+            "unregistered-2": ("alpha", '[eval]\nsuite = "MissingEvals"\n'),
+            "valid": ("alpha", '[eval]\nsuite = "ExperimentTestEvals"\n'),
+        },
+        suite=None,
     )
-    (tmp_path / "sandbox-build-timeout" / "task.toml").write_text(
-        f"[environment]\nbuild_timeout_sec = {max_seconds + 1}\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "invalid" / "task.toml").write_text(
-        '[eval]\nsuite = "MissingEvals"\n', encoding="utf-8"
-    )
-    unreadable = tmp_path / "missing-instruction"
-    unreadable.mkdir()
-    (unreadable / "task.toml").touch()
-    gpu_compose = tmp_path / "gpu-compose"
-    (gpu_compose / "task.toml").write_text("[environment]\ngpus = 1\n", encoding="utf-8")
-    environment = gpu_compose / "environment"
-    environment.mkdir()
-    (environment / "compose.yaml").write_text(
-        "services:\n  app:\n    image: alpine\n", encoding="utf-8"
-    )
-
-    queue = "dataset-validation"
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
+    (tmp_path / "no-instruction").mkdir()
+    (tmp_path / "no-instruction" / "task.toml").touch()
+    queue = "dataset-broken-tasks"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, ParameterizedEvals):
+        message = await _preparation_failure(
+            experiment_env, _dataset_request(tmp_path.as_uri()), queue
         )
-        .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
-        .build()
-    )
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
-    ):
-        async with asyncio.timeout(20):
-            result = await experiment_env.execute_workflow(
-                AgentExperiment.run, request, id="dataset-validation", task_queue=queue
-            )
-        events = await _read_events(experiment_env, "dataset-validation")
+        events = await _read_events(experiment_env, queue)
 
-    outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
-    invalid = outcomes["invalid"]
-    assert isinstance(invalid, TrialTaskLoadFailed)
-    assert invalid.error == (
-        "Task 'invalid': eval suite 'MissingEvals' on queue 'dataset-validation': "
+    header, *lines = message.split("\n")
+    assert header == "7 of 8 tasks cannot run"
+    assert len(lines) == 5
+    problems = dict(line.split(": ", 1) for line in lines)
+    assert problems["Task 'bad-params'"].startswith("eval suite 'ParameterizedEvals': max_replies: ")
+    assert problems["Tasks 'both-timeouts', 'grace-timeout'"] == (
+        "its timeouts add up to more than the supported duration"
+    )
+    assert "instruction.md is missing" in problems["Task 'no-instruction'"]
+    assert problems["Task 'no-suite'"] == (
+        "names no eval suite, and the dataset has no default suite"
+    )
+    assert problems["Tasks 'unregistered-1', 'unregistered-2'"] == (
+        "eval suite 'MissingEvals': cannot run on queue 'dataset-broken-tasks': "
         "EvalSuiteNotRegistered: Eval suite is not registered on this worker"
     )
-    missing_instruction = outcomes["missing-instruction"]
-    assert isinstance(missing_instruction, TrialTaskLoadFailed)
-    assert "instruction.md is missing" in missing_instruction.error
-    load_failures = {"invalid": invalid, "missing-instruction": missing_instruction}
-    for task_id in ("combined-timeout", "shutdown-grace-timeout", "sandbox-build-timeout"):
-        overflow = outcomes[task_id]
-        assert isinstance(overflow, TrialTaskLoadFailed)
-        assert f"Task {task_id!r}: combined timeouts exceed the supported duration" in overflow.error
-        load_failures[task_id] = overflow
-    failure = outcomes["short"]
-    assert isinstance(failure, TrialAgentFailed)
-    assert failure.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
-    assert "String should have at least 5 characters" in failure.error
-    unsupported = outcomes["gpu-compose"]
-    assert isinstance(unsupported, TrialAgentFailed)
-    assert unsupported.error == (
-        "UnsupportedSandboxConfig: This agent cannot provision GPUs with Compose"
+    assert _types(events) == [("experiment_preparing", None)]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_task_and_a_variant_cannot_both_set_the_sandbox(experiment_env, tmp_path):
+    _write_dataset(
+        tmp_path,
+        {"plain": ("alpha", ""), "sandboxed": ("alpha", "[environment]\ncpus = 2\n")},
+        suite="ExperimentTestEvals",
     )
+    request = _dataset_request(
+        tmp_path.as_uri(),
+        AgentVariant(id="baseline"),
+        AgentVariant(id="large", start_data={"suffix": "!", "sandbox": {"cpus": 8}}),
+    )
+    queue = "dataset-two-sandboxes"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
+        message = await _preparation_failure(experiment_env, request, queue)
+
+    assert message == (
+        "1 of 2 tasks cannot run\n"
+        "Task 'sandboxed': sets a sandbox, but the start_data of these variants sets one too: "
+        "'large'"
+    )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_tasks_the_agent_cannot_run_are_unsupported_and_the_others_run(
+    experiment_env, tmp_path
+):
+    _write_dataset(
+        tmp_path,
+        {
+            "gpu": ("alpha", "[environment]\ngpus = 1\n"),
+            "memory": ("alpha", "[environment]\nmemory_mb = 16384\n"),
+            "separate-verifier": ("alpha", "[verifier.environment]\ncpus = 1\n"),
+            "short": ("no", ""),
+            "valid": ("alpha", ""),
+        },
+        suite="ExperimentTestEvals",
+    )
+    (tmp_path / "gpu" / "environment").mkdir()
+    (tmp_path / "gpu" / "environment" / "compose.yaml").write_text(
+        "services:\n  app:\n    image: alpine\n", encoding="utf-8"
+    )
+    queue = "dataset-unsupported"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
+        result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
+        events = await _read_events(experiment_env, queue)
+
+    outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
+    for task_id, reason in (
+        ("gpu", "needs a GPU in a Compose service"),
+        ("memory", "needs more than 8 GB of memory"),
+    ):
+        refused = outcomes[task_id]
+        assert isinstance(refused, TrialUnsupported)
+        assert refused.agent is not None
+        assert refused.reason == reason
+    assert outcomes["separate-verifier"] == TrialUnsupported(
+        agent=None,
+        reason="needs a separate verifier environment, but evaluators use the agent's sandbox",
+    )
+    short = outcomes["short"]
+    assert isinstance(short, TrialAgentFailed)
+    assert short.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
     assert isinstance(outcomes["valid"], TrialScored)
 
-    trial_events = [item.event for item in events]
+    ended = [event.event for event in events if event.event.type == "trial_ended"]
+    assert {event.trial.task_id: event.outcome for event in ended} == outcomes
     assert {
-        event.trial.task_id: event.outcome
-        for event in trial_events
-        if event.type == "trial_ended" and isinstance(event.outcome, TrialTaskLoadFailed)
-    } == load_failures
-    assert {
-        event.trial.task_id for event in trial_events if event.type == "trial_agent_started"
-    }.isdisjoint(load_failures)
+        event.event.trial.task_id for event in events if event.event.type == "trial_agent_ended"
+    } == {"short", "valid"}
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_agent_without_a_sandbox_runs_only_the_tasks_that_need_none(
+    experiment_env, tmp_path
+):
+    _write_dataset(
+        tmp_path,
+        {"plain": ("alpha", ""), "sandboxed": ("alpha", "[environment]\ncpus = 2\n")},
+        suite="ExperimentTestEvals",
+    )
+    request = _dataset_request(tmp_path.as_uri())
+    assert request.task_input is not None
+    request.task_input.accepts_sandbox = False
+    queue = "dataset-no-sandbox"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
+        result = await _run_dataset(experiment_env, request, queue)
+
+    plain, sandboxed = (trial.outcome for trial in result.trials)
+    assert isinstance(plain, TrialScored)
+    assert sandboxed == TrialUnsupported(
+        agent=None, reason="needs a sandbox, but ExperimentTestAgent does not accept one"
+    )
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_env, tmp_path):
-    (tmp_path / "dataset.toml").write_text(
-        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
+    _write_dataset(
+        tmp_path,
+        {
+            "agent": ("stall", "[agent]\ntimeout_sec = 2.5\n"),
+            "agent-and-build": (
+                "stall",
+                "[agent]\ntimeout_sec = 2\n[environment]\nbuild_timeout_sec = 3\n",
+            ),
+            "suite": (
+                "alpha",
+                '[eval]\nsuite = "SlowExperimentEvals"\n[verifier]\ntimeout_sec = 4\n',
+            ),
+        },
+        suite="ExperimentTestEvals",
     )
-    for task_id, instruction, settings in (
-        ("agent", "stall", "[agent]\ntimeout_sec = 2.5\n"),
-        (
-            "agent-and-build",
-            "stall",
-            "[agent]\ntimeout_sec = 2\n[environment]\nbuild_timeout_sec = 3\n",
-        ),
-        (
-            "suite",
-            "alpha",
-            '[eval]\nsuite = "SlowExperimentEvals"\n[verifier]\ntimeout_sec = 4\n',
-        ),
-    ):
-        folder = tmp_path / task_id
-        folder.mkdir()
-        (folder / "instruction.md").write_text(instruction, encoding="utf-8")
-        (folder / "task.toml").write_text(settings, encoding="utf-8")
     queue = "dataset-timeouts"
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-        )
-        .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
-        .build()
-    )
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals, SlowExperimentEvals],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
-    ):
-        async with asyncio.timeout(20):
-            result = await experiment_env.execute_workflow(
-                AgentExperiment.run, request, id=queue, task_queue=queue
-            )
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, SlowExperimentEvals):
+        result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
 
     outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
     assert isinstance(outcomes["agent"], TrialAgentFailed)
@@ -1797,42 +1875,22 @@ async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_en
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_validates_and_runs_suites_on_the_selected_queue(experiment_env, tmp_path):
-    (tmp_path / "dataset.toml").write_text(
-        '[eval]\ndefault_suite = "ParameterizedEvals"\n', encoding="utf-8"
-    )
-    for task_id, settings in (
-        ("valid", ""),
-        ("bad-params", '[eval.params]\nmax_replies = "invalid"\n'),
-        ("wrong-suite", '[eval]\nsuite = "RemoteQueueEvals"\n'),
-    ):
-        folder = tmp_path / task_id
-        folder.mkdir()
-        (folder / "instruction.md").write_text("alpha", encoding="utf-8")
-        (folder / "task.toml").write_text(settings, encoding="utf-8")
-
-    experiment_queue = "dataset-coordinator"
-    eval_queue = "dataset-remote-evals"
+async def test_dataset_checks_and_runs_a_suite_on_the_queue_it_is_given(experiment_env, tmp_path):
+    _write_dataset(tmp_path, {"valid": ("alpha", "")}, suite="ParameterizedEvals")
+    queue, eval_queue = "dataset-coordinator", "dataset-remote-evals"
     request = (
-        ExperimentBuilder.from_dataset(
+        DatasetExperimentBuilder(
             DatasetRef(uri=tmp_path.as_uri()),
             agent=ExperimentTestAgent,
             handler=ExperimentTestAgent.reply_to_prompt,
             agent_task_queue="experiment-agents",
         )
         .eval_suite(ParameterizedEvals, task_queue=eval_queue)
-        .eval_suite(RemoteQueueEvals, task_queue=eval_queue)
         .variant(AgentVariant(id="baseline"))
         .build()
     )
     async with (
-        Worker(
-            experiment_env,
-            task_queue=experiment_queue,
-            workflows=[AgentExperiment],
-            workflow_runner=UnsandboxedWorkflowRunner(),
-            plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
-        ),
+        _dataset_worker(experiment_env, queue),
         Worker(
             experiment_env,
             task_queue=eval_queue,
@@ -1840,32 +1898,16 @@ async def test_dataset_validates_and_runs_suites_on_the_selected_queue(experimen
             workflow_runner=UnsandboxedWorkflowRunner(),
         ),
     ):
-        async with asyncio.timeout(20):
-            result = await experiment_env.execute_workflow(
-                AgentExperiment.run, request, id="dataset-remote-suite", task_queue=experiment_queue
-            )
-        events = await _read_events(experiment_env, "dataset-remote-suite")
+        result = await _run_dataset(experiment_env, request, queue)
 
-    outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
-    valid = outcomes["valid"]
-    assert isinstance(valid, TrialScored)
-    assert valid.usage is not None
+    [trial] = result.trials
+    assert isinstance(trial.outcome, TrialScored)
+    assert trial.outcome.usage is not None
     evaluation = await experiment_env.get_workflow_handle(
-        valid.eval.workflow_id, run_id=valid.eval.run_id
+        trial.outcome.eval.workflow_id, run_id=trial.outcome.eval.run_id
     ).describe()
     assert evaluation.task_queue == eval_queue
     assert evaluation.workflow_type == "ParameterizedEvals"
-    for task_id, suite, cause in (
-        ("bad-params", "ParameterizedEvals", "InvalidEvalSuiteParams"),
-        ("wrong-suite", "RemoteQueueEvals", "EvalSuiteNotRegistered"),
-    ):
-        failure = outcomes[task_id]
-        assert isinstance(failure, TrialTaskLoadFailed)
-        assert f"eval suite {suite!r} on queue {eval_queue!r}: {cause}" in failure.error
-    assert "max_replies" in outcomes["bad-params"].error
-    assert [
-        item.event.trial.task_id for item in events if item.event.type == "trial_agent_started"
-    ] == ["valid"]
 
 
 class TableRow(BaseModel):
@@ -1905,42 +1947,29 @@ class MismatchedLoader(TableLoader):
 
 
 @pytest.mark.asyncio(loop_scope="module")
-@pytest.mark.parametrize("loader_type", [TableLoader, MismatchedLoader])
-async def test_a_loader_gets_its_recorded_data_back_as_the_type_it_declares(
-    experiment_env, loader_type
-):
-    loader = loader_type()
-    queue = f"dataset-{loader_type.__name__}"
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri="table:support"),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
-    )
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=loader)],
-    ):
-        async with asyncio.timeout(20):
-            result = await experiment_env.execute_workflow(
-                AgentExperiment.run, request, id=queue, task_queue=queue
-            )
+async def test_a_loader_gets_its_recorded_data_back_as_the_type_it_declares(experiment_env):
+    loader = TableLoader()
+    queue = "dataset-table"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, loader=loader):
+        result = await _run_dataset(experiment_env, _dataset_request("table:support"), queue)
 
     [trial] = result.trials
-    if loader_type is MismatchedLoader:
-        assert isinstance(trial.outcome, TrialTaskLoadFailed)
-        assert "loader_data.text" in trial.outcome.error
-        return
     assert isinstance(trial.outcome, TrialScored)
     [ref] = loader.received
     assert ref.loader_data == TableRow(row=3, added=date(2026, 5, 1))
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_loader_is_not_called_with_data_of_another_type(experiment_env):
+    queue = "dataset-mismatched-table"
+    async with _dataset_worker(
+        experiment_env, queue, ExperimentTestEvals, loader=MismatchedLoader()
+    ):
+        message = await _preparation_failure(
+            experiment_env, _dataset_request("table:support"), queue
+        )
+
+    assert "Task 'refund': InvalidExperimentTask: loader_data.text: Field required" in message
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1966,28 +1995,11 @@ async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp
             return await super().load_task(ref)
 
     queue = "dataset-stuck-loads"
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-            load_timeout_seconds=6,
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
-    )
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=StuckOnceLoader())],
+    request = _dataset_request(tmp_path.as_uri(), load_timeout_seconds=6)
+    async with _dataset_worker(
+        experiment_env, queue, ExperimentTestEvals, loader=StuckOnceLoader()
     ):
-        async with asyncio.timeout(20):
-            result = await experiment_env.execute_workflow(
-                AgentExperiment.run, request, id=queue, task_queue=queue
-            )
+        result = await _run_dataset(experiment_env, request, queue)
 
     assert calls == ["read", "read", "load", "load"]
     [trial] = result.trials
@@ -1995,66 +2007,59 @@ async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_unreadable_dataset_fails_preparation(experiment_env, tmp_path):
+async def test_an_unreadable_dataset_fails_preparation(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text("[eval\n", encoding="utf-8")
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
-    )
     queue = "dataset-preparation-failure"
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
-    ):
-        async with asyncio.timeout(20):
-            with pytest.raises(WorkflowFailureError) as error:
-                await experiment_env.execute_workflow(
-                    AgentExperiment.run, request, id=queue, task_queue=queue
-                )
+    async with _dataset_worker(experiment_env, queue):
+        message = await _preparation_failure(
+            experiment_env, _dataset_request(tmp_path.as_uri()), queue
+        )
 
-    cause = error.value.cause
-    assert isinstance(cause, ApplicationError)
-    assert cause.type == "DatasetPreparationFailed"
-    assert "dataset.toml" in cause.message
+    assert "dataset.toml" in message
+
+
+class RepeatingLoader(TableLoader):
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[TableRow]:
+        manifest = await super().read_dataset(ref)
+        return manifest.model_copy(update={"tasks": manifest.tasks * 2})
+
+
+class EmptyLoader(TableLoader):
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[TableRow]:
+        return (await super().read_dataset(ref)).model_copy(update={"tasks": ()})
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize(
+    ("loader", "message"),
+    [
+        (RepeatingLoader(), "table:support repeats task IDs: refund"),
+        (EmptyLoader(), "table:support has no tasks"),
+    ],
+    ids=["repeated-id", "empty"],
+)
+async def test_a_dataset_needs_tasks_with_unique_ids(experiment_env, loader, message):
+    queue = f"dataset-{type(loader).__name__}"
+    async with _dataset_worker(experiment_env, queue, loader=loader):
+        failure = await _preparation_failure(
+            experiment_env, _dataset_request("table:support"), queue
+        )
+
+    assert failure == f"InvalidExperimentDataset: {message}"
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_stop_at_start_cancels_dataset_preparation(experiment_env, tmp_path):
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     queue = "stop-dataset-at-start"
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
-    )
     start = WithStartWorkflowOperation(
         AgentExperiment.run,
-        request,
+        _dataset_request(tmp_path.as_uri()),
         id=queue,
         task_queue=queue,
         id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
     )
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
-    ):
+    async with _dataset_worker(experiment_env, queue):
         async with asyncio.timeout(20):
             ack = await experiment_env.execute_update_with_start_workflow(
                 AgentExperiment.stop_experiment,
@@ -2070,17 +2075,10 @@ async def test_stop_at_start_cancels_dataset_preparation(experiment_env, tmp_pat
 
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("phase", ["load", "validation"])
-async def test_stopping_during_task_preparation_leaves_queued_tasks_unread(
-    experiment_env, tmp_path, phase
-):
-    (tmp_path / "dataset.toml").write_text(
-        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
+async def test_a_stop_while_tasks_are_prepared_starts_no_trial(experiment_env, tmp_path, phase):
+    _write_dataset(
+        tmp_path, {"first": ("alpha", ""), "second": ("alpha", "")}, suite="ExperimentTestEvals"
     )
-    for task_id in ("first", "second"):
-        folder = tmp_path / task_id
-        folder.mkdir()
-        (folder / "instruction.md").write_text("alpha", encoding="utf-8")
-
     reads = []
     preparing = asyncio.Event()
 
@@ -2093,47 +2091,48 @@ async def test_stopping_during_task_preparation_leaves_queued_tasks_unread(
             return await super().load_task(ref)
 
     @activity.defn(name=VALIDATE_EVAL_SUITE_ACTIVITY)
-    async def block_validation(_suite: str, _params: dict[str, JsonValue] | None) -> None:
+    async def block_validation(
+        _suite: str, _params: dict[str, dict[str, JsonValue] | None]
+    ) -> dict[str, str]:
         preparing.set()
-        await asyncio.Future()
+        return await asyncio.Future()
 
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-            max_concurrency=1,
-        )
-        .variant(AgentVariant(id="baseline"))
-        .build()
-    )
     queue = f"stop-dataset-{phase}"
-    async with Worker(
+    async with _dataset_worker(
         experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals],
+        queue,
+        ExperimentTestEvals,
+        loader=BlockingLoader(),
         activities=[block_validation] if phase == "validation" else [],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=BlockingLoader())],
     ):
         async with asyncio.timeout(20):
             handle = await experiment_env.start_workflow(
-                AgentExperiment.run, request, id=queue, task_queue=queue
+                AgentExperiment.run,
+                _dataset_request(tmp_path.as_uri(), max_concurrency=1),
+                id=queue,
+                task_queue=queue,
             )
             await preparing.wait()
             ack = await handle.execute_update(
                 STOP_EXPERIMENT_UPDATE, StopExperimentRequest(), result_type=StopExperimentAck
             )
             result = await handle.result()
+        events = await _read_events(experiment_env, queue)
 
-    assert ack == StopExperimentAck(already_stopping=False, in_flight=1, not_started=1)
-    assert reads == ["first"]
-    assert [trial.outcome for trial in result.trials] == [TrialNotRun(), TrialNotRun()]
+    assert ack == StopExperimentAck(already_stopping=False, in_flight=0, not_started=0)
+    assert reads == (["first"] if phase == "load" else ["first", "second"])
+    assert result.trials == []
+    assert result.stop is not None
+    assert result.dataset is not None and result.dataset.uri == tmp_path.as_uri()
+    assert _types(events) == [
+        ("experiment_preparing", None),
+        ("experiment_stopping", None),
+        ("experiment_ended", None),
+    ]
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(experiment_env, tmp_path):
+async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text(
         '[eval]\ndefault_suite = "SandboxEvals"\n', encoding="utf-8"
     )
@@ -2150,29 +2149,30 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
     (tmp_path / "environment").mkdir()
     (tmp_path / "environment" / "Dockerfile").write_text("FROM alpine\n", encoding="utf-8")
     queue = "dataset-experiment"
-    request = (
-        ExperimentBuilder.from_dataset(
-            DatasetRef(uri=tmp_path.as_uri()),
-            agent=ExperimentTestAgent,
-            handler=ExperimentTestAgent.reply_to_prompt,
-            agent_task_queue="experiment-agents",
-            repetitions=2,
-        )
-        .variant(AgentVariant(id="baseline", start_data={"suffix": "!"}))
-        .build()
-    )
-    async with Worker(
-        experiment_env,
-        task_queue=queue,
-        workflows=[AgentExperiment, ExperimentTestEvals, SandboxEvals],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
-    ):
+    request = _dataset_request(tmp_path.as_uri(), repetitions=2)
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, SandboxEvals):
         handle = await experiment_env.start_workflow(
-            AgentExperiment.run, request, id="prepared-dataset", task_queue=queue
+            AgentExperiment.run, request, id=queue, task_queue=queue
         )
         async with asyncio.timeout(20):
             result = await handle.result()
+        events = await _read_events(experiment_env, queue)
+    identity = DatasetIdentity(
+        uri=tmp_path.as_uri(), name=tmp_path.name, version=None, source_revision=None
+    )
+    assert result.dataset == identity
+    summary = await (await handle.describe()).memo_value(
+        EXPERIMENT_MEMO, type_hint=ExperimentSummary
+    )
+    assert summary == ExperimentSummary(
+        agent="ExperimentTestAgent",
+        dataset=identity,
+        eval_suite="ExperimentTestEvals",
+        tasks=1,
+        variants=1,
+        repetitions=2,
+    )
+    assert _types(events)[:2] == [("experiment_preparing", None), ("experiment_started", None)]
     assert len(result.trials) == 2
     for trial in result.trials:
         assert isinstance(trial.outcome, TrialScored)
@@ -2199,7 +2199,7 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
         history[0].workflow_execution_started_event_attributes.input.payloads
     )
     assert "tasks" not in input_payload
-    assert input_payload["dataset"]["ref"]["uri"] == tmp_path.as_uri()
+    assert input_payload["dataset"] == {"uri": tmp_path.as_uri()}
     scheduled = {
         name: [
             event.event_id
@@ -2225,9 +2225,9 @@ async def test_manifest_and_lazy_task_load_are_recorded_once_for_shared_trials(e
     [loaded] = await experiment_env.data_converter.decode(
         completed[load_task].activity_task_completed_event_attributes.result.payloads
     )
-    assert loaded["task"]["payload"] == {"text": "alpha"}
-    assert loaded["task"]["eval_suite"] == "ExperimentTestEvals"
-    sandbox = loaded["settings"]["sandbox"]
+    assert loaded["instruction"] == "alpha"
+    assert loaded["eval_suite"] == "ExperimentTestEvals"
+    sandbox = loaded["sandbox"]
     assert sandbox["sandbox_id"] is None
     assert sandbox["sandbox_files_uri"] == (tmp_path.resolve() / "environment").as_uri()
     assert completed[read_manifest].event_id < load_task

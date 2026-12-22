@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from temporal_agent_kit.evals.datasets import DatasetRef
 from temporal_agent_kit.evals.eval_workflow import EvalSuiteResult
 from temporal_agent_kit.evals.trial_usage import TrialUsage
 
@@ -15,6 +16,7 @@ __all__ = [
     "EXPERIMENT_EVENTS_TOPIC",
     "ExperimentEnded",
     "ExperimentEvent",
+    "ExperimentPreparing",
     "ExperimentStarted",
     "ExperimentStop",
     "ExperimentStopping",
@@ -24,13 +26,13 @@ __all__ = [
     "TrialEnded",
     "TrialEvalStarted",
     "TrialAgentFailed",
-    "TrialTaskLoadFailed",
     "TrialEvalFailed",
     "TrialNotRun",
     "TrialOutcome",
     "TrialRef",
     "TrialScored",
     "TrialStopped",
+    "TrialUnsupported",
     "WorkflowExecution",
 ]
 
@@ -59,20 +61,23 @@ class TrialRef(BaseModel):
 
 
 class TrialNotRun(BaseModel):
-    """The trial's agent had not started when the experiment stopped."""
+    """The trial had not started when the experiment stopped."""
 
     status: Literal["not_run"] = "not_run"
 
 
-class TrialTaskLoadFailed(BaseModel):
-    """The dataset task could not be loaded before the agent started."""
+class TrialUnsupported(BaseModel):
+    """The agent cannot run this task, so nothing was scored and the trial counts neither as a
+    pass nor as a failure."""
 
-    status: Literal["task_load_failed"] = "task_load_failed"
-    error: str
+    status: Literal["unsupported"] = "unsupported"
+    # The agent that refused its sandbox. ``None`` when none was started.
+    agent: WorkflowExecution | None
+    reason: str
 
 
 class TrialAgentFailed(BaseModel):
-    """The agent failed or exceeded the trial's timeout."""
+    """The agent failed or ran past the trial's timeout, so nothing was scored."""
 
     status: Literal["agent_failed"] = "agent_failed"
     # ``None`` when the agent never started.
@@ -114,7 +119,7 @@ class TrialStopped(BaseModel):
 
 
 TrialOutcome = Annotated[
-    TrialNotRun | TrialTaskLoadFailed | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped,
+    TrialNotRun | TrialUnsupported | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped,
     Field(discriminator="status"),
 ]
 """How a trial ended, by ``status``."""
@@ -134,6 +139,14 @@ class ExperimentStop(BaseModel):
     requested_at: datetime
 
 
+class ExperimentPreparing(BaseModel):
+    """The experiment is loading and checking its dataset's tasks. ``experiment_started`` follows
+    once every one is ready."""
+
+    type: Literal["experiment_preparing"] = "experiment_preparing"
+    dataset: DatasetRef
+
+
 class ExperimentStarted(BaseModel):
     type: Literal["experiment_started"] = "experiment_started"
     trials: int
@@ -147,8 +160,8 @@ class TrialAgentStarted(BaseModel):
 
 
 class TrialAgentEnded(BaseModel):
-    """The trial's agent completed its turn, or failed. A stopped agent publishes none: its
-    trial's ``trial_ended`` says it stopped."""
+    """The trial's agent completed its turn, or failed. An agent that was stopped, or that cannot
+    run the task, publishes none: its trial's ``trial_ended`` says so."""
 
     type: Literal["trial_agent_ended"] = "trial_agent_ended"
     trial: TrialRef
@@ -188,7 +201,8 @@ class ExperimentEvent(BaseModel):
     # The experiment's workflow time when it published the event.
     timestamp: datetime
     event: Annotated[
-        ExperimentStarted
+        ExperimentPreparing
+        | ExperimentStarted
         | TrialAgentStarted
         | TrialAgentEnded
         | TrialEvalStarted

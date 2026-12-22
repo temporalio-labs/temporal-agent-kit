@@ -1,4 +1,4 @@
-"""Load experiment datasets from absolute file URIs."""
+"""Load experiment datasets from folders, named by absolute file URIs."""
 
 import asyncio
 from pathlib import Path, PurePosixPath
@@ -18,11 +18,22 @@ class FolderDatasetLoader:
         return await asyncio.to_thread(_load_task, ref)
 
 
-def _read_dataset(address: str) -> DatasetManifest:
-    uri = urlsplit(address)
-    path = Path(unquote(uri.path))
-    if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment or not path.is_absolute():
-        raise ValueError("Dataset reference must be an absolute file URI")
+def _path(uri: str) -> Path:
+    location = urlsplit(uri)
+    path = Path(unquote(location.path))
+    if (
+        location.scheme != "file"
+        or location.netloc
+        or location.query
+        or location.fragment
+        or not path.is_absolute()
+    ):
+        raise ValueError(f"Expected an absolute file URI, got {uri!r}")
+    return path
+
+
+def _read_dataset(uri: str) -> DatasetManifest:
+    path = _path(uri)
     if path.name == "dataset.toml" and path.is_file():
         path = path.parent
     root = path.resolve(strict=True)
@@ -54,10 +65,7 @@ def _read_dataset(address: str) -> DatasetManifest:
 
 
 def _load_task(ref: TaskRef) -> Task:
-    uri = urlsplit(ref.uri)
-    folder = Path(unquote(uri.path))
-    if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment or not folder.is_absolute():
-        raise ValueError("Task reference must be an absolute file URI")
+    folder = _path(ref.uri)
     if not folder.is_dir():
         raise ValueError(f"{folder} must be a task directory")
     instruction = folder / "instruction.md"

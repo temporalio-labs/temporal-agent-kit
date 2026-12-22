@@ -7,7 +7,12 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task, TaskRef
+from temporal_agent_kit.evals.datasets.models import (
+    DatasetManifest,
+    Task,
+    TaskRef,
+    UnsupportedTask,
+)
 
 
 class _TaskEntry(BaseModel):
@@ -28,6 +33,7 @@ def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifes
         evaluation = data.get("eval", {})
         if not isinstance(dataset, dict) or not isinstance(evaluation, dict):
             raise ValueError("[dataset] and [eval] must be tables")
+        _reject_unknown_eval_fields(evaluation, {"default_suite"})
         entries = _TASK_ENTRIES.validate_python(data["tasks"]) if "tasks" in data else ()
         tasks = []
         seen_ids: set[str] = set()
@@ -59,6 +65,8 @@ def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifes
 def parse_task(
     task_id: str, instruction: bytes, settings_toml: bytes, *, sandbox_files_uri: str | None
 ) -> Task:
+    """Read a task from its ``instruction.md`` and ``task.toml``. ``sandbox_files_uri`` names its
+    ``environment`` folder, or is ``None`` without one."""
     text = instruction.decode("utf-8")
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
@@ -74,8 +82,7 @@ def parse_task(
         or not isinstance(verifier, dict)
     ):
         raise ValueError("[eval], [environment], [agent], and [verifier] must be tables")
-    if "environment" in verifier:
-        raise ValueError("[verifier.environment] is unsupported")
+    _reject_unknown_eval_fields(evaluation, {"suite", "params"})
     if reserved := environment.keys() & {"sandbox_id", "sandbox_files_uri"}:
         raise ValueError(f"Reserved fields in [environment]: {', '.join(sorted(reserved))}")
     sandbox = (
@@ -83,20 +90,36 @@ def parse_task(
         if environment or sandbox_files_uri is not None
         else None
     )
-    agent_timeout_sec = agent.get("timeout_sec")
-    verifier_timeout_sec = verifier.get("timeout_sec")
-    return Task.model_validate(
+    task = Task.model_validate(
         {
             "id": task_id,
             "instruction": text,
             "eval_suite": evaluation.get("suite"),
             "eval_params": evaluation.get("params"),
             "sandbox": sandbox,
-            "agent_timeout": (
-                timedelta(seconds=agent_timeout_sec) if agent_timeout_sec is not None else None
-            ),
-            "verifier_timeout": (
-                timedelta(seconds=verifier_timeout_sec) if verifier_timeout_sec is not None else None
-            ),
+            "agent_timeout": _timeout(agent),
+            "eval_timeout": _timeout(verifier),
         }
     )
+    # Checked last, so a task that is also invalid is reported as invalid.
+    if "environment" in verifier or verifier.get("environment_mode") == "separate":
+        raise UnsupportedTask(
+            "needs a separate verifier environment, but evaluators use the agent's sandbox"
+        )
+    return task
+
+
+def _reject_unknown_eval_fields(evaluation: dict[str, object], known: set[str]) -> None:
+    """Refuse a misspelled field in ``[eval]``, which would otherwise score a task with the wrong
+    suite or params. Other tables carry fields for other tools, so theirs are ignored."""
+    if unknown := evaluation.keys() - known:
+        raise ValueError(f"Unknown fields in [eval]: {', '.join(sorted(unknown))}")
+
+
+def _timeout(table: dict[str, object]) -> timedelta | None:
+    seconds = table.get("timeout_sec")
+    if seconds is None:
+        return None
+    if isinstance(seconds, bool) or not isinstance(seconds, int | float):
+        raise ValueError(f"timeout_sec must be a number of seconds, not {seconds!r}")
+    return timedelta(seconds=seconds)

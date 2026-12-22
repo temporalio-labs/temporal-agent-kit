@@ -29,6 +29,7 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     EXPERIMENT_EVENTS_TOPIC,
     ExperimentEnded,
     ExperimentEvent,
+    ExperimentPreparing,
     ExperimentStarted,
     ExperimentStop,
     ExperimentStopping,
@@ -44,14 +45,16 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     TrialRef,
     TrialScored,
     TrialStopped,
-    TrialTaskLoadFailed,
+    TrialUnsupported,
     WorkflowExecution,
 )
 from temporal_agent_kit.evals.datasets import (
     LOAD_DATASET_TASK_ACTIVITY,
     READ_DATASET_ACTIVITY,
+    UNSUPPORTED_TASK_ERROR,
     DatasetManifest,
     DatasetRef,
+    Task,
     TaskRef,
 )
 from temporal_agent_kit.evals.eval_workflow import (
@@ -63,7 +66,7 @@ from temporal_agent_kit.evals.eval_workflow import (
 from temporal_agent_kit.evals.suite_params import _fill_trial_uuid
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn
 from temporal_agent_kit.evals.trial_usage import TrialUsage, price_usage
-from temporal_agent_kit.sandbox import SandboxConfig
+from temporal_agent_kit.sandbox import UNSUPPORTED_SANDBOX_ERROR, SandboxConfig
 
 __all__ = [
     "EXPERIMENT_MEMO",
@@ -72,8 +75,9 @@ __all__ = [
     "AgentExperiment",
     "AgentExperimentInput",
     "AgentExperimentResult",
+    "AgentTaskInput",
     "AgentVariant",
-    "ExperimentDataset",
+    "DatasetIdentity",
     "ExperimentSummary",
     "ExperimentTask",
     "StopExperimentAck",
@@ -97,6 +101,7 @@ _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 # Each attempt to read a dataset or load a task gets an equal share of the load timeout, so one
 # lost with its worker leaves time to retry.
 _LOAD_ATTEMPTS = 3
+_LOAD_RETRY = RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS)
 # The experiment passes each loader's data through as JSON; its load Activity gives it a type.
 _Manifest = DatasetManifest[JsonValue]
 
@@ -120,24 +125,18 @@ class ExperimentTask(BaseModel):
     eval_params: dict[str, JsonValue] | None = None
 
 
-class ExperimentDataset(BaseModel):
+class AgentTaskInput(BaseModel):
+    """How an experiment's agent receives a dataset's tasks. The dataset itself names no agent, so
+    the same one runs with any."""
+
     model_config = ConfigDict(extra="forbid")
 
-    ref: DatasetRef
     handler: str = Field(min_length=1)
+    # The field of the handler's input that takes the task's instruction.
     instruction_field: str = Field(min_length=1)
-    load_timeout_seconds: int = Field(default=300, ge=1)
-
-
-class TrialSettings(BaseModel):
-    sandbox: SandboxConfig | None = None
-    agent_timeout: timedelta | None = None
-    verifier_timeout: timedelta | None = None
-
-
-class LoadedTask(BaseModel):
-    task: ExperimentTask
-    settings: TrialSettings
+    # Whether the agent's init data has a ``sandbox`` field. When it has none, a task that needs a
+    # sandbox is reported as unsupported.
+    accepts_sandbox: bool = False
 
 
 class AgentExperimentInput(BaseModel):
@@ -162,7 +161,22 @@ class AgentExperimentInput(BaseModel):
     tasks: list[ExperimentTask] | None = Field(
         default=None, min_length=1, exclude_if=lambda value: value is None
     )
-    dataset: ExperimentDataset | None = Field(default=None, exclude_if=lambda value: value is None)
+    dataset: DatasetRef | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The dataset to run, instead of tasks.",
+    )
+    task_input: AgentTaskInput | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="How the agent receives the dataset's tasks. Required with a dataset.",
+    )
+    load_timeout_seconds: int = Field(
+        default=300,
+        ge=1,
+        description="The time limit for reading the dataset, for loading each of its tasks, and "
+        "for checking each eval suite's params. Unused without a dataset.",
+    )
     variants: list[AgentVariant] = Field(min_length=1)
     repetitions: int = Field(default=1, ge=1)
     max_concurrency: int = Field(default=4, ge=1)
@@ -180,18 +194,18 @@ class AgentExperimentInput(BaseModel):
             raise ValueError("experiment variant IDs must be unique")
         if any(not queue for queue in self.eval_task_queues.values()):
             raise ValueError("eval_task_queues requires non-empty task queues")
+        if (self.tasks is None) == (self.dataset is None):
+            raise ValueError("Specify exactly one of tasks or dataset")
+        if (self.dataset is None) != (self.task_input is None):
+            raise ValueError("task_input is required with a dataset, and only with one")
         tasks = self.tasks
-        dataset = self.dataset
-        if dataset is not None:
-            if tasks is not None:
-                raise ValueError("Specify exactly one of tasks or dataset")
+        if tasks is None:
             if self.default_eval_suite or self.default_eval_task_queue:
                 raise ValueError(
-                    "Set the default eval suite in the dataset and route it by name in eval_task_queues"
+                    "Set the default eval suite in the dataset and route it by name in "
+                    "eval_task_queues"
                 )
             return self
-        if tasks is None:
-            raise ValueError("Specify exactly one of tasks or dataset")
         if len({task.id for task in tasks}) != len(tasks):
             raise ValueError("experiment task IDs must be unique")
         if self.default_eval_suite is None:
@@ -215,11 +229,26 @@ class AgentExperimentInput(BaseModel):
         return None
 
 
+class DatasetIdentity(BaseModel):
+    """The dataset an experiment ran."""
+
+    uri: str
+    name: str
+    # The version the dataset's author gave it.
+    version: str | None
+    # The exact revision read, such as a commit SHA. ``None`` for a folder, whose files can change
+    # between experiments.
+    source_revision: str | None
+
+
 class ExperimentSummary(BaseModel):
-    """An experiment's agent, shared eval suite if set, and matrix dimensions."""
+    """An experiment's agent, dataset, shared eval suite if set, and matrix dimensions."""
 
     agent: str
+    # ``None`` for an experiment with inline tasks, or one stopped before it read its dataset.
+    dataset: DatasetIdentity | None = None
     eval_suite: str | None
+    # 0 until the dataset's tasks are loaded.
     tasks: int
     variants: int
     repetitions: int
@@ -242,6 +271,8 @@ class AgentExperimentResult(BaseModel):
 
     experiment_id: str
     experiment_run_id: str
+    # ``None`` for an experiment with inline tasks, or one stopped before it read its dataset.
+    dataset: DatasetIdentity | None = None
     trials: list[ExperimentTrialResult]
     # ``None`` when the experiment ran every trial.
     stop: ExperimentStop | None = None
@@ -263,10 +294,76 @@ class StopExperimentAck(BaseModel):
     not_started: int
 
 
+@dataclass(frozen=True)
+class _TrialTimeouts:
+    """How long each part of a trial may run.
+
+    A task that sets none of its own limits shares the trial timeout between its agent and suite.
+    One that sets any gives each part a limit of its own, and the agent or suite it sets none for
+    gets the trial timeout."""
+
+    sandbox_build: timedelta
+    agent: timedelta
+    eval: timedelta
+    trial: timedelta
+    # The agent's execution timeout: its build, its run, and the grace period it has to close.
+    agent_execution: timedelta
+
+    @classmethod
+    def of(cls, trial_timeout_seconds: int, task: Task | None = None) -> _TrialTimeouts:
+        """The limits for ``task``, or for an inline task. Raises ``OverflowError`` when they add
+        up to more than a ``timedelta`` holds."""
+        trial = timedelta(seconds=trial_timeout_seconds)
+        build_seconds = task.sandbox.build_timeout_sec if task and task.sandbox else None
+        agent_timeout = task.agent_timeout if task else None
+        eval_timeout = task.eval_timeout if task else None
+        sandbox_build = timedelta(seconds=build_seconds or 0)
+        agent = agent_timeout or trial
+        evaluation = eval_timeout or trial
+        if build_seconds or agent_timeout or eval_timeout:
+            trial = sandbox_build + agent + evaluation
+        return cls(
+            sandbox_build=sandbox_build,
+            agent=agent,
+            eval=evaluation,
+            trial=trial,
+            agent_execution=sandbox_build + agent + timedelta(seconds=_CLOSE_GRACE_SECONDS),
+        )
+
+    def agent_exceeded(self) -> str:
+        parts = [
+            f"{_seconds(self.agent)} to run",
+            f"{_CLOSE_GRACE_SECONDS}s shutdown grace",
+        ]
+        if self.sandbox_build:
+            parts.insert(0, f"{_seconds(self.sandbox_build)} to build its sandbox")
+        breakdown = f"{', '.join(parts[:-1])} and {parts[-1]}"
+        return (
+            f"Agent exceeded its {_seconds(self.agent_execution)} execution timeout ({breakdown})"
+        )
+
+
+@dataclass(frozen=True)
+class _RunnableTask:
+    data: ExperimentTask
+    timeouts: _TrialTimeouts
+    sandbox: SandboxConfig | None = None
+
+    @property
+    def id(self) -> str:
+        return self.data.id
+
+
+@dataclass(frozen=True)
+class _UnsupportedTask:
+    id: str
+    reason: str
+
+
 @dataclass
 class _Trial:
     ref: TrialRef
-    task: ExperimentTask | TaskRef[JsonValue]
+    task: _RunnableTask | _UnsupportedTask
     variant: AgentVariant
     outcome: TrialOutcome = field(default_factory=TrialNotRun)
     started: bool = False
@@ -285,7 +382,11 @@ class AgentExperiment:
 
     Publishes its progress as ``ExperimentEvent``s on ``EXPERIMENT_EVENTS_TOPIC``, and stops on
     the ``stop_experiment`` Update. Trials start repetition first, then task, then variant, so
-    the trials finished at any point cover the tasks evenly and the variants advance together."""
+    the trials finished at any point cover the tasks evenly and the variants advance together.
+
+    A dataset's tasks are all loaded and checked before the first trial. Any mistake in them fails
+    the experiment then, naming every task at fault. A task the agent cannot run is not a mistake:
+    its trials are reported as unsupported and the others run."""
 
     @workflow.init
     def __init__(self, request: AgentExperimentInput) -> None:
@@ -293,26 +394,19 @@ class AgentExperiment:
             EXPERIMENT_EVENTS_TOPIC, type=ExperimentEvent
         )
         self._stop: ExperimentStop | None = None
-        self._preparation: workflow.ActivityHandle[_Manifest] | None = None
-        self._task_loads: dict[str, asyncio.Task[LoadedTask | TrialTaskLoadFailed]] = {}
+        self._dataset: DatasetIdentity | None = None
         self._trials: list[_Trial] = []
+        # Whether the dataset's tasks are still to be loaded, so there is no matrix yet.
+        self._preparing = request.dataset is not None
+        self._preparation: asyncio.Task[list[_RunnableTask | _UnsupportedTask]] | None = None
         if request.tasks is not None:
-            self._build_matrix(request, request.tasks)
-        elif request.dataset is not None:
-            timeout = timedelta(seconds=request.dataset.load_timeout_seconds)
-            self._preparation = workflow.start_activity(
-                READ_DATASET_ACTIVITY,
-                request.dataset.ref,
-                result_type=_Manifest,
-                schedule_to_close_timeout=timeout,
-                start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
-                retry_policy=RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS),
-            )
+            timeouts = _TrialTimeouts.of(request.trial_timeout_seconds)
+            self._build_matrix(request, [_RunnableTask(task, timeouts) for task in request.tasks])
 
     def _build_matrix(
         self,
         request: AgentExperimentInput,
-        tasks: Sequence[ExperimentTask | TaskRef[JsonValue]],
+        tasks: Sequence[_RunnableTask | _UnsupportedTask],
     ) -> None:
         matrix = product(tasks, request.variants, range(1, request.repetitions + 1))
         self._trials = [
@@ -332,17 +426,21 @@ class AgentExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        manifest = None
         summary = ExperimentSummary.of(request)
-        if self._preparation is not None:
-            manifest = await self._read_dataset(self._preparation)
-            if manifest is not None:
-                self._build_matrix(request, manifest.tasks)
-                summary.tasks = len(manifest.tasks)
         workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
-        self._publish(
-            ExperimentStarted(trials=len(self._trials), max_concurrency=request.max_concurrency)
-        )
+        if request.dataset is not None and request.task_input is not None:
+            tasks = await self._prepare(request, request.dataset, request.task_input)
+            self._build_matrix(request, tasks)
+            self._preparing = False
+            suites = {task.data.eval_suite for task in tasks if isinstance(task, _RunnableTask)}
+            summary.dataset = self._dataset
+            summary.eval_suite = next(iter(suites)) if len(suites) == 1 else None
+            summary.tasks = len(tasks)
+            workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
+        if self._trials:
+            self._publish(
+                ExperimentStarted(trials=len(self._trials), max_concurrency=request.max_concurrency)
+            )
         slots = asyncio.Semaphore(request.max_concurrency)
         info = workflow.info()
 
@@ -350,21 +448,14 @@ class AgentExperiment:
             # The semaphore admits waiters in the order they arrived, which is launch order.
             async with slots:
                 if self._stop is None:
-                    trial_id = f"agent-experiment/{info.run_id}/{trial.ref.index}"
                     trial.started = True
-                    if isinstance(trial.task, TaskRef):
-                        assert manifest is not None
-                        loaded = await self._load_trial_task(trial, request, manifest.default_eval_suite)
-                        if loaded is None or isinstance(loaded, TrialTaskLoadFailed):
-                            trial.done = True
-                            if isinstance(loaded, TrialTaskLoadFailed):
-                                trial.outcome = loaded
-                                self._publish(TrialEnded(trial=trial.ref, outcome=loaded))
-                            return
-                        task, settings = loaded.task, loaded.settings
-                    else:
-                        task, settings = trial.task, TrialSettings()
-                    await self._run_trial(request, trial_id, trial, task, settings)
+                    if isinstance(trial.task, _UnsupportedTask):
+                        trial.outcome = TrialUnsupported(agent=None, reason=trial.task.reason)
+                        trial.done = True
+                        self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
+                        return
+                    trial_id = f"agent-experiment/{info.run_id}/{trial.ref.index}"
+                    await self._run_trial(request, trial_id, trial, trial.task)
 
         # Within a repetition, matrix order is task then variant.
         launch_order = sorted(self._trials, key=lambda trial: (trial.ref.repetition, trial.ref.index))
@@ -373,6 +464,7 @@ class AgentExperiment:
         return AgentExperimentResult(
             experiment_id=info.workflow_id,
             experiment_run_id=info.run_id,
+            dataset=self._dataset,
             trials=[
                 ExperimentTrialResult(trial=trial.ref, outcome=trial.outcome)
                 for trial in self._trials
@@ -380,87 +472,158 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _read_dataset(self, preparation: workflow.ActivityHandle[_Manifest]) -> _Manifest | None:
+    async def _prepare(
+        self, request: AgentExperimentInput, dataset: DatasetRef, task_input: AgentTaskInput
+    ) -> list[_RunnableTask | _UnsupportedTask]:
+        """The dataset's tasks once every one is ready, or none when a stop came first."""
+        if self._stop is not None:
+            return []
+        self._preparation = asyncio.create_task(self._load_dataset(request, dataset, task_input))
         try:
-            return await preparation
-        except (ActivityError, asyncio.CancelledError) as exc:
-            if self._stop is not None and (isinstance(exc, asyncio.CancelledError) or is_cancelled_exception(exc)):
-                return None
-            if isinstance(exc, asyncio.CancelledError) or is_cancelled_exception(exc):
+            return await self._preparation
+        except (FailureError, asyncio.CancelledError) as exc:
+            if self._stop is None or not is_cancelled_exception(exc):
                 raise
-            raise ApplicationError(
-                _error_message(exc.cause or exc),
-                type="DatasetPreparationFailed",
-                non_retryable=True,
-            ) from exc
-        finally:
-            self._preparation = None
+            return []
 
-    async def _load_trial_task(
-        self, trial: _Trial, request: AgentExperimentInput, default_suite: str | None
-    ) -> LoadedTask | TrialTaskLoadFailed | None:
-        ref = trial.task
-        assert isinstance(ref, TaskRef)
-        pending = self._task_loads.get(ref.id)
-        if pending is None:
-            pending = asyncio.create_task(self._load_and_validate_task(request, ref, default_suite))
-            self._task_loads[ref.id] = pending
+    async def _load_dataset(
+        self, request: AgentExperimentInput, dataset: DatasetRef, task_input: AgentTaskInput
+    ) -> list[_RunnableTask | _UnsupportedTask]:
+        """Load every task and check it against its eval suite and the agent. Raises one
+        ``DatasetPreparationFailed`` naming every task at fault."""
+        self._publish(ExperimentPreparing(dataset=dataset))
+        timeout = timedelta(seconds=request.load_timeout_seconds)
         try:
-            loaded = await asyncio.shield(pending)
-        except (ActivityError, asyncio.CancelledError) as exc:
-            if isinstance(exc, asyncio.CancelledError) or is_cancelled_exception(exc):
-                if not trial.stopped:
-                    raise
-                return None
-            return TrialTaskLoadFailed(error=_error_message(exc.cause or exc))
-        if trial.stopped and isinstance(loaded, LoadedTask):
-            return None
-        return loaded
-
-    async def _load_and_validate_task(
-        self, request: AgentExperimentInput, ref: TaskRef[JsonValue], default_suite: str | None
-    ) -> LoadedTask | TrialTaskLoadFailed:
-        dataset = request.dataset
-        assert dataset is not None
-        timeout = timedelta(seconds=dataset.load_timeout_seconds)
-        loaded = await workflow.execute_activity(
-            LOAD_DATASET_TASK_ACTIVITY,
-            args=[dataset, ref, default_suite],
-            result_type=LoadedTask,
-            schedule_to_close_timeout=timeout,
-            start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
-            retry_policy=RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS),
-        )
-        suite = loaded.task.eval_suite
-        assert suite is not None
-        queue = request.eval_task_queue(loaded.task) or workflow.info().task_queue
-        try:
-            await workflow.execute_activity(
-                VALIDATE_EVAL_SUITE_ACTIVITY,
-                args=[suite, loaded.task.eval_params],
-                task_queue=queue,
+            manifest = await workflow.execute_activity(
+                READ_DATASET_ACTIVITY,
+                dataset,
+                result_type=_Manifest,
                 schedule_to_close_timeout=timeout,
-                retry_policy=RetryPolicy(maximum_attempts=3),
+                start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
+                retry_policy=_LOAD_RETRY,
             )
         except ActivityError as exc:
             if is_cancelled_exception(exc):
                 raise
-            return TrialTaskLoadFailed(
-                error=f"Task {ref.id!r}: eval suite {suite!r} on queue {queue!r}: "
-                f"{_error_message(exc.cause or exc)}"
+            raise _preparation_failed(_error_message(exc.cause or exc)) from exc
+        self._dataset = DatasetIdentity(
+            uri=dataset.uri,
+            name=manifest.name,
+            version=manifest.version,
+            source_revision=manifest.source_revision,
+        )
+
+        # What is wrong with each task, in the dataset's order.
+        problems: dict[str, list[str]] = {ref.id: [] for ref in manifest.tasks}
+        slots = asyncio.Semaphore(request.max_concurrency)
+
+        async def load(ref: TaskRef[JsonValue]) -> Task | _UnsupportedTask | None:
+            try:
+                async with slots:
+                    return await workflow.execute_activity(
+                        LOAD_DATASET_TASK_ACTIVITY,
+                        ref,
+                        result_type=Task,
+                        schedule_to_close_timeout=timeout,
+                        start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
+                        retry_policy=_LOAD_RETRY,
+                    )
+            except ActivityError as exc:
+                if is_cancelled_exception(exc):
+                    raise
+                cause = exc.cause or exc
+                if isinstance(cause, ApplicationError) and cause.type == UNSUPPORTED_TASK_ERROR:
+                    return _UnsupportedTask(ref.id, cause.message)
+                problems[ref.id].append(_error_message(cause))
+                return None
+
+        loaded = await asyncio.gather(*(load(ref) for ref in manifest.tasks))
+        sandbox_variants = [
+            repr(variant.id) for variant in request.variants if "sandbox" in (variant.start_data or {})
+        ]
+        tasks: list[_RunnableTask | _UnsupportedTask] = []
+        params_by_suite: dict[str, dict[str, dict[str, JsonValue] | None]] = {}
+        for task in loaded:
+            if task is None:
+                continue
+            if isinstance(task, _UnsupportedTask):
+                tasks.append(task)
+                continue
+            suite = task.eval_suite or manifest.default_eval_suite
+            if suite is None:
+                problems[task.id].append(
+                    "names no eval suite, and the dataset has no default suite"
+                )
+            else:
+                params_by_suite.setdefault(suite, {})[task.id] = task.eval_params
+            try:
+                timeouts = _TrialTimeouts.of(request.trial_timeout_seconds, task)
+            except OverflowError:
+                problems[task.id].append("its timeouts add up to more than the supported duration")
+                continue
+            if task.sandbox is not None and not task_input.accepts_sandbox:
+                tasks.append(
+                    _UnsupportedTask(
+                        task.id, f"needs a sandbox, but {request.agent} does not accept one"
+                    )
+                )
+                continue
+            if task.sandbox is not None and sandbox_variants:
+                problems[task.id].append(
+                    "sets a sandbox, but the start_data of these variants sets one too: "
+                    f"{', '.join(sandbox_variants)}"
+                )
+            tasks.append(
+                _RunnableTask(
+                    ExperimentTask(
+                        id=task.id,
+                        handler=task_input.handler,
+                        payload={task_input.instruction_field: task.instruction},
+                        eval_suite=suite,
+                        eval_params=task.eval_params,
+                    ),
+                    timeouts,
+                    task.sandbox,
+                )
             )
-        return loaded
+
+        async def validate(suite: str, params: dict[str, dict[str, JsonValue] | None]) -> None:
+            queue = request.eval_task_queues.get(suite) or workflow.info().task_queue
+            try:
+                errors = await workflow.execute_activity(
+                    VALIDATE_EVAL_SUITE_ACTIVITY,
+                    args=[suite, params],
+                    result_type=dict[str, str],
+                    task_queue=queue,
+                    schedule_to_close_timeout=timeout,
+                    retry_policy=_LOAD_RETRY,
+                )
+            except ActivityError as exc:
+                if is_cancelled_exception(exc):
+                    raise
+                errors = dict.fromkeys(
+                    params, f"cannot run on queue {queue!r}: {_error_message(exc.cause or exc)}"
+                )
+            for task_id, error in errors.items():
+                problems[task_id].append(f"eval suite {suite!r}: {error}")
+
+        await asyncio.gather(*(validate(suite, params) for suite, params in params_by_suite.items()))
+        if any(problems.values()):
+            raise _preparation_failed(_describe_problems(problems))
+        return tasks
 
     @workflow.update(name=STOP_EXPERIMENT_UPDATE)
     def stop_experiment(self, request: StopExperimentRequest) -> StopExperimentAck:
-        """Start no further trial and cancel task loads, agents, and eval suites in flight.
+        """Start no further trial, and cancel the dataset's loading or every agent and eval suite in
+        flight.
 
         A trial already pricing its usage is left to finish. The experiment then returns a
         result listing every trial, with ``stop`` set. The first stop's reason is the one
         recorded; a stop once every trial has ended records nothing."""
         in_flight = [trial for trial in self._trials if trial.started and not trial.done]
         not_started = sum(not trial.started for trial in self._trials)
-        if self._stop is not None or not (self._preparation is not None or in_flight or not_started):
+        stoppable = self._preparing or in_flight or not_started
+        if self._stop is not None or not stoppable:
             return StopExperimentAck(
                 already_stopping=self._stop is not None,
                 in_flight=len(in_flight),
@@ -473,9 +636,6 @@ class AgentExperiment:
         )
         if self._preparation is not None:
             self._preparation.cancel()
-        for pending in self._task_loads.values():
-            if not pending.done():
-                pending.cancel()
         for trial in in_flight:
             if not trial.scored:
                 trial.stopped = True
@@ -487,7 +647,8 @@ class AgentExperiment:
 
     def _publish(
         self,
-        event: ExperimentStarted
+        event: ExperimentPreparing
+        | ExperimentStarted
         | TrialAgentStarted
         | TrialAgentEnded
         | TrialEvalStarted
@@ -515,31 +676,9 @@ class AgentExperiment:
         request: AgentExperimentInput,
         trial_id: str,
         trial: _Trial,
-        task: ExperimentTask,
-        settings: TrialSettings,
+        runnable: _RunnableTask,
     ) -> None:
-        agent_timeout = settings.agent_timeout
-        verifier_timeout = settings.verifier_timeout
-        sandbox = settings.sandbox
-        setup_timeout_sec = sandbox.build_timeout_sec if sandbox is not None else None
-        try:
-            timeout = timedelta(seconds=request.trial_timeout_seconds)
-            setup_timeout = timedelta(seconds=setup_timeout_sec or 0)
-            agent_run_timeout = agent_timeout or timeout
-            agent_setup_and_run_timeout = setup_timeout + agent_run_timeout
-            eval_timeout = verifier_timeout or timeout
-            trial_timeout = timeout
-            if any(value is not None for value in (setup_timeout_sec, agent_timeout, verifier_timeout)):
-                trial_timeout = agent_setup_and_run_timeout + eval_timeout
-            agent_execution_timeout = agent_setup_and_run_timeout + timedelta(seconds=_CLOSE_GRACE_SECONDS)
-        except OverflowError:
-            trial.outcome = TrialTaskLoadFailed(
-                error=f"Task {task.id!r}: combined timeouts exceed the supported duration, "
-                "including the agent shutdown grace period"
-            )
-            trial.done = True
-            self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
-            return
+        task, timeouts, sandbox = runnable.data, runnable.timeouts, runnable.sandbox
         handle: workflow.ChildWorkflowHandle[Any, Any] | None = None
         # How far the trial got: its agent once started, the same once its turn completed, its
         # suite once started, and the suite's result.
@@ -547,16 +686,14 @@ class AgentExperiment:
         completed_agent: WorkflowExecution | None = None
         evaluation: WorkflowExecution | None = None
         scored: tuple[WorkflowExecution, WorkflowExecution, EvalSuiteResult] | None = None
-        deadline = asyncio.timeout(trial_timeout.total_seconds())
+        deadline = asyncio.timeout(timeouts.trial.total_seconds())
         try:
             async with deadline:
                 args: list[Any] = [
                     AgentConfig(
                         close_after_idle=timedelta(milliseconds=100),
                         stream_model_deltas=request.stream_model_deltas,
-                        initial_message=AgentMessage(
-                            type=task.handler, payload=task.payload
-                        ),
+                        initial_message=AgentMessage(type=task.handler, payload=task.payload),
                     )
                 ]
                 start_data = trial.variant.start_data
@@ -578,7 +715,7 @@ class AgentExperiment:
                     id=f"{trial_id}/agent",
                     task_queue=request.agent_task_queue,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                    execution_timeout=agent_execution_timeout,
+                    execution_timeout=timeouts.agent_execution,
                     cancellation_type=workflow.ChildWorkflowCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
                 agent = WorkflowExecution(
@@ -602,7 +739,7 @@ class AgentExperiment:
                     task_queue=request.eval_task_queue(task),
                     result_type=EvalSuiteResult,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                    execution_timeout=eval_timeout,
+                    execution_timeout=timeouts.eval,
                     cancellation_type=workflow.ChildWorkflowCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
                 evaluation = WorkflowExecution(
@@ -628,27 +765,20 @@ class AgentExperiment:
                 raise
             trial.outcome = TrialStopped(agent=agent, eval=evaluation)
         except (FailureError, TimeoutError) as exc:
+            unsupported = _unsupported_sandbox(exc)
             if trial.stopped and agent is not None and is_cancelled_exception(exc):
                 trial.outcome = TrialStopped(agent=agent, eval=evaluation)
+            elif unsupported is not None and completed_agent is None:
+                trial.outcome = TrialUnsupported(agent=agent, reason=unsupported)
             else:
                 if deadline.expired() or isinstance(exc, TimeoutError):
-                    error = f"Trial exceeded its {trial_timeout.total_seconds():.15g}s timeout"
+                    error = f"Trial exceeded its {_seconds(timeouts.trial)} timeout"
                 elif not _ran_out_of_time(exc):
                     error = _failure_message(exc)
                 elif completed_agent is not None:
-                    error = f"Eval suite exceeded its {eval_timeout.total_seconds():.15g}s timeout"
+                    error = f"Eval suite exceeded its {_seconds(timeouts.eval)} timeout"
                 else:
-                    timeout_breakdown = f"{agent_run_timeout.total_seconds():.15g}s to run"
-                    if setup_timeout:
-                        timeout_breakdown = (
-                            f"{setup_timeout.total_seconds():.15g}s to build its sandbox, "
-                            f"{timeout_breakdown}"
-                        )
-                    error = (
-                        f"Agent exceeded its {agent_execution_timeout.total_seconds():.15g}s "
-                        "execution timeout "
-                        f"({timeout_breakdown} and {_CLOSE_GRACE_SECONDS}s shutdown grace)"
-                    )
+                    error = timeouts.agent_exceeded()
                 if scored is not None:
                     scored_agent, scored_eval, result = scored
                     trial.outcome = TrialScored(
@@ -677,16 +807,49 @@ class AgentExperiment:
         self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
 
 
+def _preparation_failed(message: str) -> ApplicationError:
+    return ApplicationError(message, type="DatasetPreparationFailed", non_retryable=True)
+
+
+def _describe_problems(problems: dict[str, list[str]]) -> str:
+    """Every problem on its own line, with all the tasks that have it."""
+    tasks_by_problem: dict[str, list[str]] = {}
+    for task_id, messages in problems.items():
+        for message in messages:
+            tasks_by_problem.setdefault(message, []).append(repr(task_id))
+    count = sum(bool(messages) for messages in problems.values())
+    lines = [f"{count} of {len(problems)} tasks cannot run"]
+    for message, tasks in tasks_by_problem.items():
+        lines.append(f"{'Task' if len(tasks) == 1 else 'Tasks'} {', '.join(tasks)}: {message}")
+    return "\n".join(lines)
+
+
+def _seconds(duration: timedelta) -> str:
+    return f"{duration.total_seconds():.15g}s"
+
+
 def _ran_out_of_time(exc: FailureError) -> bool:
     """Whether a child ran past its own execution timeout, rather than failing on a timeout of
     something it called."""
     return isinstance(exc, ChildWorkflowError) and isinstance(exc.cause, TemporalTimeoutError)
 
 
-def _failure_message(exc: FailureError) -> str:
+def _unsupported_sandbox(exc: BaseException) -> str | None:
+    """Why the agent refused its sandbox, when ``exc`` is its ``UnsupportedSandbox``."""
+    cause = _child_cause(exc) if isinstance(exc, FailureError) else None
+    if isinstance(cause, ApplicationError) and cause.type == UNSUPPORTED_SANDBOX_ERROR:
+        return cause.message
+    return None
+
+
+def _child_cause(exc: FailureError) -> BaseException | None:
+    """What failed a child: the error it raised, or the one an Activity it ran raised."""
     cause = exc.cause
-    if isinstance(cause, ActivityError):
-        cause = cause.cause or cause
+    return cause.cause or cause if isinstance(cause, ActivityError) else cause
+
+
+def _failure_message(exc: FailureError) -> str:
+    cause = _child_cause(exc)
     return _error_message(cause) if cause is not None else exc.message
 
 

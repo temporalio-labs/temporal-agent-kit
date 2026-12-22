@@ -16,6 +16,11 @@ class DatasetLoader(Protocol[LoaderData]):
 
     The worker validates a reference's ``loader_data`` as the type ``load_task`` annotates its
     parameter with, as in ``ref: TaskRef[MyTaskData]``.
+
+    Raise ``ValueError``, ``FileNotFoundError`` or ``OverflowError`` for a dataset or task that is
+    wrong: it is not retried, and the experiment stops before its first trial. Raise
+    ``UnsupportedTask`` from ``load_task`` for a valid task that cannot run here. Any other error
+    is retried.
     """
 
     async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[LoaderData]: ...
