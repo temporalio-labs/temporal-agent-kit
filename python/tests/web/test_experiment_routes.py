@@ -261,7 +261,7 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
         _AGENT_QUEUE,
         _SUITE_TYPE,
     )
-    assert request["variants"][1] == {"id": "terse", "start_data": {"style": "terse"}}
+    assert request["variants"][1] == {"id": "terse", "start_data": {"style": "terse"}, "config": None}
     assert (request["repetitions"], request["max_concurrency"], request["trial_timeout_seconds"]) == (
         2,
         3,
@@ -281,7 +281,7 @@ async def test_a_variants_config_is_passed_on_and_reported(env, task_queue) -> N
         detail = await _closed(http, started.json()["workflow_id"])
 
     default, configured = detail["input"]["variants"]
-    assert default == {"id": "default", "start_data": None}
+    assert default == {"id": "default", "start_data": None, "config": None}
     assert configured["config"]["approval_policy"]["auto_approve_tools"] == ["search"]
 
 
@@ -380,7 +380,6 @@ async def test_retired_agents_and_suites_start_no_experiments(
         {"repetitions": 0},
         {"unexpected": True},
         {"default_eval_suite": None},
-        {"variants": [{"id": "deltas", "config": {"stream_model_deltas": True}}]},
         {"variants": [{"id": "typo", "config": {"aproval_policy": {}}}]},
     ],
     ids=[
@@ -388,7 +387,6 @@ async def test_retired_agents_and_suites_start_no_experiments(
         "zero-repetitions",
         "unknown-field",
         "no-suite-for-a-task",
-        "config-the-experiment-controls",
         "unknown-config-field",
     ],
 )

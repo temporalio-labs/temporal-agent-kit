@@ -353,8 +353,8 @@ task queue. You can also register `AgentExperiment` yourself.
   for any other suite, once per suite.
 - `variants` lists the agent configurations to compare. Each variant has a unique ID and can
   supply the agent's full initialization data in `start_data`, such as a system prompt. Omit
-  `start_data` to use the agent's normal startup behavior. A variant can also set `config`, to
-  [compare settings every agent shares](#compare-agent-settings).
+  `start_data` to use the agent's normal startup behavior. A variant can also set the
+  agent's `AgentConfig` in `config`; see [Compare agent settings](#compare-agent-settings).
 - `repetitions` is the number of trials to run for each task and variant pair. It defaults to one.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
@@ -416,8 +416,8 @@ Params models are frozen, strict, and forbid unknown fields. Params arrive as JS
 
 ### Compare agent settings
 
-Set a variant's `config` to compare settings from `AgentConfig`, such as two approval policies.
-`start_data` stays for the agent's own settings, such as its model.
+Set a variant's `config` to compare `AgentConfig` settings, such as two approval policies. Settings
+the agent defines itself, such as its model, go in `start_data`.
 
 ```python
 from temporal_agent_kit.agent_protocol import AgentConfig, ToolApprovalPolicy
@@ -431,19 +431,8 @@ AgentVariant(
 )
 ```
 
-A setting left out is the agent's default.
-
-A tool call that needs a person's approval waits for one. If nobody answers, the trial fails at its
-time limit.
-
-A variant cannot set what the experiment controls. The request is rejected, naming each variant and
-field:
-
-| Field | Instead |
-| --- | --- |
-| `stream_model_deltas` | Set it on the experiment. |
-| `initial_message` | Each task supplies it. |
-| `agent_id`, `close_after_idle` | Nothing to set. The experiment starts and closes each agent. |
+The experiment always sets `initial_message`, `close_after_idle` and `stream_model_deltas` itself, so
+a variant's values for them are not used.
 
 ### Share a per-trial ID between the agent and its suite
 

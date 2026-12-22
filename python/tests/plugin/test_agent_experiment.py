@@ -1083,58 +1083,28 @@ async def test_trial_uuid_is_filled_in_a_variants_config(experiment_env):
     )
 
 
-def test_a_variant_without_config_records_none():
-    policy = ToolApprovalPolicy.allow_tools(["search"])
-    variants = [
-        AgentVariant(id="default"),
-        AgentVariant(id="search-allowed", config=AgentConfig(approval_policy=policy)),
-    ]
-    default, configured = json.loads(_input(variants=variants).model_dump_json())["variants"]
-    assert default == {"id": "default", "start_data": None}
-    assert configured["config"]["approval_policy"]["auto_approve_tools"] == ["search"]
-    # Reading the input back, with its unset settings as nulls, gives the same variants.
-    assert _input(variants=[default, configured]).variants == variants
-
-
-@pytest.mark.parametrize(
-    ("config", "setting"),
-    [
-        ({"agent_id": "0a1b2c"}, "config.agent_id: it names one agent"),
-        ({"close_after_idle": 0}, "config.close_after_idle: the experiment closes each agent"),
-        ({"stream_model_deltas": False}, "config.stream_model_deltas: it applies to every trial"),
-        (
-            {"initial_message": {"type": "reply", "payload": {"text": "hi"}}},
-            "config.initial_message: each task supplies its own",
-        ),
-    ],
-    ids=lambda value: next(iter(value)) if isinstance(value, dict) else "",
-)
-def test_a_variant_cannot_set_what_the_experiment_controls(config, setting):
-    with pytest.raises(ValidationError) as error:
-        _input(variants=[{"id": "default"}, {"id": "custom", "config": config}])
-    assert f"variant 'custom' cannot set {setting}" in str(error.value)
-
-
-def test_every_setting_a_variant_cannot_have_is_reported_at_once():
-    one = AgentConfig(agent_id="0a1b2c", close_after_idle=timedelta(0))
-    builder = (
-        ExperimentBuilder(
-            agent="ExperimentTestAgent",
-            agent_task_queue="experiment-agents",
-            default_eval_suite=ExperimentTestEvals,
-        )
-        .variant(AgentVariant(id="one", config=one))
-        .variant(AgentVariant(id="two", config=AgentConfig(stream_model_deltas=True)))
-        .task("alpha", handler="reply", payload={"text": "alpha"})
+@pytest.mark.asyncio(loop_scope="module")
+async def test_the_experiment_sets_its_own_fields_over_a_variants_config(experiment_env):
+    config = AgentConfig.model_validate(
+        {
+            "agent_id": "0a1b2c",
+            "close_after_idle": 0,
+            "stream_model_deltas": True,
+            "initial_message": {"type": "reply", "payload": {"text": "from the variant"}},
+        }
     )
-    with pytest.raises(ValidationError) as error:
-        builder.build()
-    for setting in (
-        "'one' cannot set config.agent_id",
-        "'one' cannot set config.close_after_idle",
-        "'two' cannot set config.stream_model_deltas",
-    ):
-        assert setting in str(error.value)
+    request = _input(
+        variants=[AgentVariant(id="default"), AgentVariant(id="custom", config=config)],
+        repetitions=2,
+    )
+    result = await experiment_env.execute_workflow(
+        AgentExperiment.run, request, id="variant-config-fields", task_queue="experiments"
+    )
+    default, _, *custom = await _agent_configs(experiment_env, result)
+
+    # Only the agent ID is the variant's, and trials can share it.
+    assert custom == [default.model_copy(update={"agent_id": "0a1b2c"})] * 2
+    assert all(isinstance(row.outcome, TrialScored) for row in result.trials)
 
 
 def test_a_misspelled_setting_in_a_variants_config_is_an_error():

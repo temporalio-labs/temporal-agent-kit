@@ -276,13 +276,12 @@ export interface ExperimentTask {
   eval_params?: JsonRecord | null;
 }
 
-/** An agent's complete init data for one variant, and its `AgentConfig` settings; without either
-    it starts as a session starts. */
+/** An agent's complete init data and `AgentConfig` for one variant; without either it starts as a
+    session starts. */
 export interface AgentVariant {
   id: string;
   start_data?: JsonRecord | null;
-  /** Absent when the variant sets none. */
-  config?: JsonRecord;
+  config?: JsonRecord | null;
 }
 
 /** What an experiment runs, as `AgentExperimentInput` serializes. Workflow types and queues,

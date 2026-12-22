@@ -158,9 +158,9 @@ experiment starts; params it refuses return 422 (`invalid_eval_params`). Two sui
 workflow type on different task queues cannot be used together, and return 422
 (`eval_suite_conflict`).
 
-Each variant can set the agent's init data in `start_data`, and
-[settings every agent shares](../guides/evals.md#compare-agent-settings) in `config`, such as
-`{"id":"ask-first","config":{"approval_policy":{}}}`. A setting the experiment controls returns 422.
+Each variant can set the agent's init data in `start_data` and its
+[`AgentConfig`](../guides/evals.md#compare-agent-settings) in `config`, such as
+`{"id":"ask-first","config":{"approval_policy":{}}}`.
 
 `repetitions`, `max_concurrency` and `trial_timeout_seconds` default as in `AgentExperimentInput`,
 and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
