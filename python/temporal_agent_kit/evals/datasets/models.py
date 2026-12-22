@@ -70,7 +70,7 @@ class TaskEval(BaseModel):
     params: dict[str, JsonValue] | None = None
 
 
-class TaskAgent(BaseModel):
+class AgentTaskSettings(BaseModel):
     """How to run the agent on a task: ``[agent]`` in its ``task.toml``."""
 
     model_config = ConfigDict(frozen=True, strict=True)
@@ -79,7 +79,7 @@ class TaskAgent(BaseModel):
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
-class TaskVerifier(BaseModel):
+class VerifierTaskSettings(BaseModel):
     """How to run a task's eval suite, which does the verifier's work here: ``[verifier]`` in its
     ``task.toml``."""
 
@@ -102,8 +102,8 @@ class Task(BaseModel):
     eval: TaskEval = TaskEval()
     # The sandbox it needs. ``None`` for a task that needs none.
     environment: SandboxConfig | None = None
-    agent: TaskAgent = TaskAgent()
-    verifier: TaskVerifier = TaskVerifier()
+    agent: AgentTaskSettings = AgentTaskSettings()
+    verifier: VerifierTaskSettings = VerifierTaskSettings()
 
 
 class UnsupportedTask(ApplicationError):

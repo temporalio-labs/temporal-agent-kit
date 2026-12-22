@@ -649,7 +649,8 @@ class SupportDatasetLoader:
 ```
 
 Beside `id` and `instruction`, a `Task` has the tables of a `task.toml`: `eval` (a `TaskEval`),
-`environment` (a `SandboxConfig`), `agent` (a `TaskAgent`) and `verifier` (a `TaskVerifier`).
+`environment` (a `SandboxConfig`), `agent` (an `AgentTaskSettings`) and `verifier` (a
+`VerifierTaskSettings`).
 
 Register it with `AgentKitPlugin(dataset_loader=SupportDatasetLoader())`, and run
 `DatasetRef(uri="memory:support")`. What a loader raises decides what happens:

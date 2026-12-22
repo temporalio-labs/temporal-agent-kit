@@ -3,14 +3,14 @@
 from temporal_agent_kit.evals.datasets.loader import DatasetLoader
 from temporal_agent_kit.evals.datasets.models import (
     UNSUPPORTED_TASK_ERROR,
+    AgentTaskSettings,
     DatasetManifest,
     DatasetRef,
     Task,
-    TaskAgent,
     TaskEval,
     TaskRef,
-    TaskVerifier,
     UnsupportedTask,
+    VerifierTaskSettings,
 )
 
 READ_DATASET_ACTIVITY = "agentkit.eval.read_dataset"
@@ -23,13 +23,13 @@ __all__ = [
     "LOAD_DATASET_TASK_ACTIVITY",
     "READ_DATASET_ACTIVITY",
     "UNSUPPORTED_TASK_ERROR",
+    "AgentTaskSettings",
     "DatasetLoader",
     "DatasetManifest",
     "DatasetRef",
     "Task",
-    "TaskAgent",
     "TaskEval",
     "TaskRef",
-    "TaskVerifier",
     "UnsupportedTask",
+    "VerifierTaskSettings",
 ]
