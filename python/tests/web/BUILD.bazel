@@ -57,7 +57,7 @@ agent_kit_pytest_test(
     srcs = ["test_metrics.py"],
     imports = ["../.."],
     deps = [
-        ":seed_metrics_lake_lib",
+        ":seed_metrics_lake",
         "//python/temporal_agent_kit:plugin",
         "//python/temporal_agent_kit/ai_sdks/openai_agents",
         "//python/temporal_agent_kit/event_export:__init__",

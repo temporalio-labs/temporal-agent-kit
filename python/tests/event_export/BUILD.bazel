@@ -45,7 +45,7 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/event_export:__init__",
         "//python/temporal_agent_kit/event_export:metrics",
         "//python/tests:conftest",
-        "//python/tests/web:seed_metrics_lake_lib",
+        "//python/tests/web:seed_metrics_lake",
         "@pypi//duckdb",
         "@pypi//genai_prices",
         "@pypi//pytest",
