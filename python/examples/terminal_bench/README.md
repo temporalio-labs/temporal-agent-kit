@@ -4,7 +4,7 @@ The baseline uses CodingAgent's original system prompt. The candidate adds instr
 
 `cargo-experiment` loads the dataset and coordinates the trials. `cargo-agent` provisions a fresh Modal sandbox for each trial and runs the coding agent. `cargo-verifier` validates the registered suite before execution and grades the agent's submitted files in that same sandbox. The evaluator terminates its sandbox after grading. Modal also applies a sandbox lifetime limit.
 
-The task and adapted verifier checks are from [Terminal-Bench](https://github.com/harbor-framework/terminal-bench/tree/main/tasks/cargo-flight-dispatch) under the [upstream license](TERMINAL-BENCH-LICENSE). This example runs the checks in the agent's sandbox and reports their binary reward.
+The task and adapted verifier checks are from [Terminal-Bench](https://github.com/harbor-framework/terminal-bench/tree/main/tasks/cargo-flight-dispatch) under the [upstream license](TERMINAL-BENCH-LICENSE). This example runs the checks in the agent's sandbox once per trial and reports each pytest case as a separate check. The suite verdict is the overall trial result.
 
 ## Run locally
 
