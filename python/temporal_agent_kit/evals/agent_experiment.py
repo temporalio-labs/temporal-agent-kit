@@ -135,6 +135,8 @@ class AgentTaskInput(BaseModel):
     handler: str = Field(min_length=1)
     # The field of the handler's input that takes the task's instruction.
     instruction_field: str = Field(min_length=1)
+    # The fields of the agent's init data, which a task's own ``[agent]`` fields can fill.
+    init_data_fields: list[str] = []
 
 
 class AgentExperimentInput(BaseModel):
@@ -347,6 +349,8 @@ class _RunnableTask:
     timeouts: _TrialTimeouts
     sandbox: SandboxConfig | None = None
     agent: AgentTaskSettings = AgentTaskSettings()
+    # What the task adds to the variant's ``start_data``.
+    start_data: dict[str, JsonValue] = field(default_factory=dict)
 
     @property
     def id(self) -> str:
@@ -557,6 +561,20 @@ class AgentExperiment:
             except OverflowError:
                 problems[task.id].append("its timeouts add up to more than the supported duration")
                 continue
+            start_data = {
+                name: value
+                for name, value in (task.agent.model_extra or {}).items()
+                if name in task_input.init_data_fields
+            }
+            for name in start_data:
+                variants = [
+                    repr(variant.id) for variant in request.variants if name in (variant.start_data or {})
+                ]
+                if variants:
+                    problems[task.id].append(
+                        f"sets agent.{name}, but the start_data of these variants sets it too: "
+                        f"{', '.join(variants)}"
+                    )
             tasks.append(
                 _RunnableTask(
                     ExperimentTask(
@@ -569,6 +587,7 @@ class AgentExperiment:
                     timeouts,
                     task.environment,
                     task.agent,
+                    start_data,
                 )
             )
 
@@ -690,8 +709,9 @@ class AgentExperiment:
                     )
                 ]
                 start_data = trial.variant.start_data
-                if start_data is not None:
-                    args.append(_fill_trial_uuid(start_data, trial.ref.trial_uuid))
+                if start_data is not None or runnable.start_data:
+                    filled = _fill_trial_uuid(start_data or {}, trial.ref.trial_uuid)
+                    args.append({**cast(dict[str, JsonValue], filled), **runnable.start_data})
                 handle = await workflow.start_child_workflow(
                     request.agent,
                     args=args,

@@ -10,7 +10,7 @@ from pydantic import BaseModel, JsonValue, RootModel, ValidationError
 from temporalio import workflow
 from typing_extensions import TypeVar
 
-from temporal_agent_kit.agent_workflow import agent_handlers
+from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data
 from temporal_agent_kit.evals.agent_experiment import (
     AgentExperimentInput,
     AgentTaskInput,
@@ -207,12 +207,19 @@ class DatasetExperimentBuilder:
         definition = workflow._Definition.from_class(agent)
         if definition is None or definition.name is None:
             raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
+        init_data = agent_init_data(agent)
+        init_fields = (
+            [_input_key(init_data.model, name) for name in init_data.model.model_fields]
+            if init_data is not None
+            else []
+        )
         self._ref = ref
         self._agent = definition.name
         self._agent_task_queue = agent_task_queue
         self._task_input = AgentTaskInput(
             handler=name,
             instruction_field=_instruction_field(accepted.input_type),
+            init_data_fields=[key for key in init_fields if key is not None],
         )
         self._repetitions = repetitions
         self._max_concurrency = max_concurrency
@@ -258,12 +265,18 @@ def _instruction_field(model: type[BaseModel]) -> str:
             "task's instruction"
         )
     [(name, info)] = fields
-    alias = info.validation_alias
-    if alias is None or model.model_config.get("validate_by_alias") is False:
-        return name
-    if not isinstance(alias, str):
+    key = _input_key(model, name)
+    if key is None:
         raise ValueError(
             f"{model.__qualname__}.{name} must take a dataset task's instruction under one name, "
-            f"not {alias!r}"
+            f"not {info.validation_alias!r}"
         )
-    return alias
+    return key
+
+
+def _input_key(model: type[BaseModel], name: str) -> str | None:
+    """The key ``model`` reads its field ``name`` from, or ``None`` when it isn't a single one."""
+    alias = model.model_fields[name].validation_alias
+    if alias is None or model.model_config.get("validate_by_alias") is False:
+        return name
+    return alias if isinstance(alias, str) else None

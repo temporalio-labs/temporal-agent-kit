@@ -1687,6 +1687,34 @@ def test_dataset_builder_reads_the_workflow_type_from_the_agent():
         "file:///tasks", agent=DatasetBuilderAgent, handler=DatasetBuilderAgent.ask
     )
     assert request.agent == "RegisteredDatasetAgent"
+    assert request.task_input is not None
+    assert request.task_input.init_data_fields == []
+
+
+class AliasedSettings(BaseModel):
+    plain: str = ""
+    renamed: str = Field(default="", validation_alias="persona")
+    nested: str = Field(default="", validation_alias=AliasPath("outer", "inner"))
+
+
+@agent.defn
+class AliasedSettingsAgent:
+    @agent.init
+    def __init__(self, config: AgentConfig, data: AliasedSettings | None = None) -> None:
+        pass
+
+    @agent.accepts
+    async def ask(self, request: Prompt) -> Reply:
+        """Reply to the task prompt."""
+        return Reply(text=request.text)
+
+
+def test_dataset_builder_lists_the_keys_the_agents_init_data_is_read_from():
+    task_input = _dataset_request(
+        "file:///tasks", agent=AliasedSettingsAgent, handler=AliasedSettingsAgent.ask
+    ).task_input
+    assert task_input is not None
+    assert task_input.init_data_fields == ["plain", "persona"]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1781,6 +1809,67 @@ async def test_an_agent_can_apply_or_refuse_a_tasks_agent_settings(experiment_en
         [AgentConfig, Settings],
     )
     assert (config.network_mode, config.allowed_hosts) == ("allowlist", ["example.com"])
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_tasks_own_agent_fields_fill_the_agents_init_data(experiment_env, tmp_path):
+    _write_dataset(
+        tmp_path,
+        {
+            "filled": ("alpha", '[agent]\nsuffix = "?"\nuser = "analyst"\ntimeout_sec = 30\n'),
+            "invalid": ("alpha", "[agent]\nsuffix = 3\n"),
+            "unknown": ("alpha", '[agent]\npersona = "strict"\n'),
+        },
+        suite="ExperimentTestEvals",
+    )
+    request = _dataset_request(
+        tmp_path.as_uri(),
+        AgentVariant(id="none"),
+        AgentVariant(id="sandbox", start_data={"sandbox_id": TRIAL_UUID}),
+    )
+    queue = "dataset-agent-fields"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
+        result = await _run_dataset(experiment_env, request, queue)
+
+    outcomes = {
+        (trial.trial.task_id, trial.trial.variant_id): (trial.trial.trial_uuid, trial.outcome)
+        for trial in result.trials
+    }
+
+    def reply(task: str, variant: str) -> JsonValue:
+        outcome = outcomes[task, variant][1]
+        assert isinstance(outcome, TrialScored)
+        return outcome.result.observations["reply_text"].value
+
+    sandbox_id = outcomes["filled", "sandbox"][0]
+    assert reply("filled", "none") == "alpha? as analyst within 30.0s"
+    assert reply("filled", "sandbox") == f"alpha?{sandbox_id} as analyst within 30.0s"
+    assert reply("unknown", "none") == "alpha!"
+    invalid = outcomes["invalid", "none"][1]
+    assert isinstance(invalid, TrialAgentFailed)
+    assert "invalid Settings" in invalid.error and "suffix" in invalid.error
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_task_and_a_variant_cannot_both_set_a_start_data_field(experiment_env, tmp_path):
+    _write_dataset(
+        tmp_path,
+        {"plain": ("alpha", ""), "suffixed": ("alpha", '[agent]\nsuffix = "?"\n')},
+        suite="ExperimentTestEvals",
+    )
+    request = _dataset_request(
+        tmp_path.as_uri(),
+        AgentVariant(id="baseline"),
+        AgentVariant(id="loud", start_data={"suffix": "!!"}),
+    )
+    queue = "dataset-field-set-twice"
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
+        message = await _preparation_failure(experiment_env, request, queue)
+
+    assert message == (
+        "1 of 2 tasks cannot run\n"
+        "Task 'suffixed': sets agent.suffix, but the start_data of these variants sets it too: 'loud'"
+    )
 
 
 @pytest.mark.asyncio(loop_scope="module")

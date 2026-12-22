@@ -121,6 +121,7 @@ timeout_sec = 60.5
 user = "analyst"
 network_mode = "allowlist"
 allowed_hosts = ["example.com"]
+persona = "strict"
 [verifier]
 timeout_sec = 30
 environment_mode = "shared"
@@ -135,6 +136,7 @@ environment_mode = "shared"
     assert task.agent.user == "analyst"
     assert task.agent.network_mode == "allowlist"
     assert task.agent.allowed_hosts == ["example.com"]
+    assert task.agent.model_extra == {"persona": "strict"}
     assert task.verifier.timeout_sec == 30
     sandbox = task.environment
     assert sandbox is not None

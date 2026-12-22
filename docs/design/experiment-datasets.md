@@ -62,17 +62,21 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   "agent": "SupportAgent",
   "agent_task_queue": "support",
   "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
-  "task_input": {"handler": "ask", "instruction_field": "text"},
+  "task_input": {"handler": "ask", "instruction_field": "text", "init_data_fields": []},
   "eval_task_queues": {"ShortAnswerEvals": "support-evals"},
   "variants": [{"id": "baseline"}]
 }
 ```
 
 - **`dataset` says what to run, `task_input` how this agent takes it.** The builder reads
-  `task_input` from the agent class: the handler and the one string field of its input.
+  `task_input` from the agent class: the handler, the one string field of its input, and the
+  fields of its init data.
 - **A task's settings reach the agent in `AgentConfig`.** `sandbox` is its `[environment]`, and
   `user`, `network_mode`, `allowed_hosts` and `timeout_sec` are its `[agent]` table. None is
-  specific to evals, and `start_data` stays the variant's own.
+  specific to evals.
+- **A dataset's own `[agent]` fields fill the agent's init data by name.** An agent built for
+  production needs no field that only an experiment sets. A field the agent doesn't have is ignored,
+  so the dataset still runs with any agent. One that a variant also sets is an error.
 - **The agent decides which settings matter.** It applies, ignores or refuses each one. The
   experiment itself enforces only the time limits, and rejects only a separate verifier environment.
 - **The handler is typed.** A type checker rejects a handler from another agent class, and the
@@ -147,7 +151,8 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 | The handler in the dataset | Ties the dataset to one agent's method names. |
 | Failing the experiment on a task the agent can't run | One GPU task would keep every agent without a GPU from running the rest. |
 | Scoring such a task as a failure | Mixes what the agent can't be given with what it got wrong. |
-| The sandbox in the agent's init data | Init data is what a variant configures. A task writing to it could collide with the variant's own values, and every agent would have to declare the same fields. |
+| The sandbox in the agent's init data | Every agent would have to declare the same field. |
+| All of `[agent]` in one init data field | A production agent would carry a field that only experiments set. |
 | A default suite on `DatasetExperimentBuilder` | The caller could change how a dataset is scored, and two results on the same dataset would stop being comparable. |
 
 ## Compatibility and migration

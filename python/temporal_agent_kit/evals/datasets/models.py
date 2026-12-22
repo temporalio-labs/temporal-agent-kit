@@ -73,10 +73,12 @@ class TaskEval(BaseModel):
 class AgentTaskSettings(BaseModel):
     """How to run the agent on a task: ``[agent]`` in its ``task.toml``.
 
-    The experiment enforces ``timeout_sec``, and passes every setting to the agent in the
-    ``AgentConfig`` field of the same name."""
+    The experiment enforces ``timeout_sec``, and passes every field here to the agent in the
+    ``AgentConfig`` field of the same name. Extra fields are the dataset's own: each fills the field
+    of that name in the agent's init data, and is ignored by an agent that has none."""
 
-    model_config = ConfigDict(frozen=True, strict=True)
+    model_config = ConfigDict(extra="allow", frozen=True, strict=True)
+    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
 
     # How long it may run. ``None`` for the experiment's trial timeout.
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)

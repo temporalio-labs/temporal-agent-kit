@@ -542,11 +542,11 @@ cpus = 2
 | `task.toml` table | Fields |
 | --- | --- |
 | `[eval]` | `suite` and `params`. Any other field is an error. |
-| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, for [the agent to apply](#apply-a-tasks-settings). |
+| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, for [the agent to apply](#apply-a-tasks-settings). Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
 | `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is [unsupported](#tasks-the-agent-cannot-run). |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb` and `build_timeout_sec`. Other fields reach the agent as they are. |
 
-Harbor's other tables, such as `[metadata]`, and its other `[agent]` and `[verifier]` fields are ignored.
+Harbor's other tables, such as `[metadata]`, and its other `[verifier]` fields are ignored.
 
 Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` folder.
 
@@ -558,7 +558,8 @@ for gets `trial_timeout_seconds`.
 
 The experiment loads and checks every task before its first trial. A task with no instruction,
 invalid suite params, a suite its queue's worker does not register, or no suite at all fails the
-experiment with one `DatasetPreparationFailed` that names every task at fault.
+experiment with one `DatasetPreparationFailed` that names every task at fault. So does a task that
+sets a startup field one of the variants sets too.
 `load_timeout_seconds` limits reading the dataset, loading each task, and checking each suite's
 params; it defaults to 300.
 
@@ -577,8 +578,7 @@ sandbox it was asked for runs the task without one, and is scored on the result.
 ### Provision a trial sandbox
 
 For a dataset task with an `[environment]`, the experiment sets `AgentConfig.sandbox` to a
-`SandboxConfig` with the trial's UUID as its `sandbox_id`. A variant's `start_data` is never
-changed by a task.
+`SandboxConfig` with the trial's UUID as its `sandbox_id`.
 
 Provision it in `@agent.setup`, and raise `UnsupportedSandbox` there, or in an Activity it calls,
 for one the agent cannot provide:
@@ -630,6 +630,30 @@ A task's other settings are in the agent's `AgentConfig` too, each `None` when t
 | `timeout_sec` | `[agent]` | How long the agent may run. The experiment enforces it, so the agent only needs it to pace itself. |
 
 Raise `UnsupportedSandbox` in setup for a setting the agent must not run without.
+
+### Set an agent's startup data from a task
+
+A dataset can put fields of its own in `[agent]`. Each one fills the field of the same name in the
+agent's startup model, so the agent needs nothing specific to experiments:
+
+```toml
+# task.toml
+[agent]
+persona = "strict reviewer"
+```
+
+```python
+from pydantic import BaseModel
+
+
+class StartupData(BaseModel):
+    model: str = "gpt-4o-mini"
+    persona: str = "helpful"
+```
+
+They are added to the variant's `start_data`. A variant cannot set a field that a task sets too. A
+field the agent does not have is ignored, so a misspelled one is too. A value of the wrong type makes
+the agent refuse to start, and its trial ends as `agent_failed`.
 
 ### Write a dataset loader
 
