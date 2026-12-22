@@ -355,10 +355,11 @@ class AgentExperiment:
                     if isinstance(trial.task, TaskRef):
                         assert manifest is not None
                         loaded = await self._load_trial_task(trial, request, manifest.default_eval_suite)
-                        if loaded is None:
+                        if loaded is None or isinstance(loaded, TrialTaskLoadFailed):
                             trial.done = True
-                            if isinstance(trial.outcome, TrialTaskLoadFailed):
-                                self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
+                            if isinstance(loaded, TrialTaskLoadFailed):
+                                trial.outcome = loaded
+                                self._publish(TrialEnded(trial=trial.ref, outcome=loaded))
                             return
                         task, settings = loaded.task, loaded.settings
                     else:
@@ -397,7 +398,7 @@ class AgentExperiment:
 
     async def _load_trial_task(
         self, trial: _Trial, request: AgentExperimentInput, default_suite: str | None
-    ) -> LoadedTask | None:
+    ) -> LoadedTask | TrialTaskLoadFailed | None:
         ref = trial.task
         assert isinstance(ref, TaskRef)
         pending = self._task_loads.get(ref.id)
@@ -410,13 +411,11 @@ class AgentExperiment:
             if isinstance(exc, asyncio.CancelledError) or is_cancelled_exception(exc):
                 if not trial.stopped:
                     raise
-            else:
-                trial.outcome = TrialTaskLoadFailed(error=_error_message(exc.cause or exc))
+                return None
+            return TrialTaskLoadFailed(error=_error_message(exc.cause or exc))
+        if trial.stopped and isinstance(loaded, LoadedTask):
             return None
-        if isinstance(loaded, TrialTaskLoadFailed):
-            trial.outcome = loaded
-            return None
-        return None if trial.stopped else loaded
+        return loaded
 
     async def _load_and_validate_task(
         self, request: AgentExperimentInput, ref: TaskRef[JsonValue], default_suite: str | None

@@ -132,10 +132,10 @@ py_library(
         ":agent_experiment",
         ":eval_workflow",
         ":suite_params",
-        "//python/temporal_agent_kit:agent_schema",
         "//python/temporal_agent_kit:agent_workflow",
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
+        "@pypi//temporalio",
         "@pypi//typing_extensions",
     ],
 )

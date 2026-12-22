@@ -1593,6 +1593,45 @@ def test_dataset_builder_selects_an_accepted_top_level_key(handler, model, key):
     assert model.model_validate({request.dataset.instruction_field: "hello"}).text == "hello"
 
 
+class OtherHandlerModels:
+    class Reply(BaseModel):
+        """The character count for a request."""
+
+        count: int
+
+
+@agent.defn(name="RegisteredDatasetAgent")
+class DatasetBuilderAgent:
+    @agent.init
+    def __init__(self, config: AgentConfig) -> None:
+        pass
+
+    @agent.accepts
+    async def ask(self, request: Prompt) -> Reply:
+        """Reply to the task prompt."""
+        return Reply(text=request.text)
+
+    @agent.accepts
+    async def other(self, request: Request) -> OtherHandlerModels.Reply:
+        """Count the characters in a separate request."""
+        return OtherHandlerModels.Reply(count=len(request.text))
+
+
+def test_dataset_builder_uses_the_registered_workflow_type():
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri="file:///tasks"),
+            agent=DatasetBuilderAgent,
+            handler=DatasetBuilderAgent.ask,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+
+    assert request.agent == "RegisteredDatasetAgent"
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, tmp_path):
     (tmp_path / "dataset.toml").write_text(

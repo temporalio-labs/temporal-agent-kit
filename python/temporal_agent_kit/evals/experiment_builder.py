@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Generic, Self, overload
 
 from pydantic import AliasChoices, BaseModel, JsonValue, RootModel, ValidationError
+from temporalio import workflow
 from typing_extensions import TypeVar
 
-from temporal_agent_kit.agent_schema import agent_schema
 from temporal_agent_kit.agent_workflow import agent_handlers
 from temporal_agent_kit.evals.agent_experiment import (
     AgentExperimentInput,
@@ -105,8 +105,11 @@ class ExperimentBuilder(Generic[_D]):
         if accepted is None or accepted.method is not handler:
             raise TypeError(f"{name!r} is not an accepted handler on {agent.__qualname__}")
         instruction_field = _dataset_instruction_field(accepted.input_type)
+        definition = workflow._Definition.from_class(agent)
+        if definition is None or definition.name is None:
+            raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
         return DatasetExperimentBuilder(
-            agent_schema(agent)["agent"],
+            definition.name,
             agent_task_queue,
             ExperimentDataset(
                 ref=ref,
