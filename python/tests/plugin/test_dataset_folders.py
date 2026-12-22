@@ -48,6 +48,7 @@ async def test_a_task_folder_is_a_dataset_of_one_task(tmp_path):
 async def test_manifest_controls_order_and_membership(tmp_path):
     _task(tmp_path, "first")
     _task(tmp_path, "group/second")
+    _task(tmp_path, "other/first")
     _task(tmp_path, "excluded")
     path = tmp_path / "dataset.toml"
     path.write_text(
@@ -61,6 +62,9 @@ path = "group/second"
 [[tasks]]
 name = "org/first"
 digest = "upstream-digest"
+[[tasks]]
+name = "other/first"
+path = "other/first"
 [metadata.harbor.lint]
 rules = ["../scripts/lint/rules"]
 """,
@@ -69,10 +73,11 @@ rules = ["../scripts/lint/rules"]
 
     manifest = await FolderDatasetLoader().read_dataset(DatasetRef(uri=path.as_uri()))
 
-    assert [task.id for task in manifest.tasks] == ["second", "first"]
+    assert [task.id for task in manifest.tasks] == ["org/second", "org/first", "other/first"]
     assert [task.uri for task in manifest.tasks] == [
         (tmp_path / "group/second").as_uri(),
         (tmp_path / "first").as_uri(),
+        (tmp_path / "other/first").as_uri(),
     ]
     assert manifest.name == "org/evals"
     assert manifest.version == "1"

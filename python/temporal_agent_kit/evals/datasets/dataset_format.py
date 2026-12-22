@@ -45,13 +45,13 @@ def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifes
 
 
 def _task_ref(entry: _TaskEntry) -> TaskRef:
-    task_id = entry.name.rsplit("/", 1)[-1]
-    if task_id in {"", ".", ".."}:
+    folder = entry.name.rsplit("/", 1)[-1]
+    if folder in {"", ".", ".."}:
         raise ValueError(f"Invalid task name {entry.name!r}")
-    path = PurePosixPath(entry.path or task_id)
+    path = PurePosixPath(entry.path or folder)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
-    return TaskRef(id=task_id, uri=path.as_posix())
+    return TaskRef(id=entry.name, uri=path.as_posix())
 
 
 def parse_task(

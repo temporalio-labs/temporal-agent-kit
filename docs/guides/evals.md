@@ -521,6 +521,9 @@ name = "org/travel"
 path = "travel-options"
 ```
 
+A listed task's ID is its full `name`, such as `org/travel`. Without a `path`, its folder is the
+last part of the name. An unlisted task's ID is its folder's name.
+
 A task can name a suite of its own, by Workflow Type, and set params for the suite that scores it:
 
 ```toml
