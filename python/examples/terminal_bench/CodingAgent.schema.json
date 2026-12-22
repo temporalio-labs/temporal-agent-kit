@@ -37,14 +37,11 @@
     },
     "JsonValue": {},
     "ModelVariant": {
-      "description": "The model, optional prompt addendum, and sandbox supplied by the experiment.",
+      "description": "Model settings and the sandbox for a trial.",
       "properties": {
         "model": {
           "title": "Model",
           "type": "string"
-        },
-        "sandbox": {
-          "$ref": "#/$defs/SandboxConfig"
         },
         "additional_instructions": {
           "anyOf": [
@@ -57,18 +54,30 @@
           ],
           "default": null,
           "title": "Additional Instructions"
+        },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
-        "model",
-        "sandbox"
+        "model"
       ],
       "title": "ModelVariant",
       "type": "object"
     },
     "SandboxConfig": {
-      "additionalProperties": false,
-      "description": "Build inputs, resource settings, agent-specific options, and the sandbox ID.",
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "description": "``None`` leaves a setting to the agent. Extra fields are kept, for options only some agents\nunderstand.",
       "properties": {
         "sandbox_id": {
           "anyOf": [
@@ -164,8 +173,7 @@
         "build_timeout_sec": {
           "anyOf": [
             {
-              "exclusiveMaximum": 86400000000000.0,
-              "minimum": 1e-06,
+              "exclusiveMinimum": 0,
               "type": "number"
             },
             {
@@ -175,12 +183,47 @@
           "default": null,
           "title": "Build Timeout Sec"
         },
-        "options": {
-          "additionalProperties": {
-            "$ref": "#/$defs/JsonValue"
-          },
-          "title": "Options",
-          "type": "object"
+        "user": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "User"
+        },
+        "network_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Network Mode"
+        },
+        "allowed_hosts": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Allowed Hosts"
         }
       },
       "title": "SandboxConfig",

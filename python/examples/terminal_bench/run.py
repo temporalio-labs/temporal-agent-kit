@@ -19,8 +19,8 @@ from examples.terminal_bench.workflow import CODING_AGENT, CodingAgent
 from temporal_agent_kit.evals import (
     AgentExperiment,
     AgentVariant,
+    DatasetExperimentBuilder,
     DatasetRef,
-    ExperimentBuilder,
     FolderDatasetLoader,
 )
 from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput
@@ -41,14 +41,15 @@ Run the exact command in the task, inspect the output against the inputs, and in
 def build_request(model: str) -> AgentExperimentInput:
     dataset = Path(__file__).resolve().with_name("dataset")
     return (
-        ExperimentBuilder.from_dataset(
+        DatasetExperimentBuilder(
             DatasetRef(uri=dataset.as_uri()),
             agent=CodingAgent,
             handler=CodingAgent.solve,
             agent_task_queue=AGENT_QUEUE,
+            default_eval_suite=CargoFlightDispatchEvals,
+            default_eval_task_queue=EVAL_QUEUE,
             repetitions=1,
         )
-        .eval_suite(CargoFlightDispatchEvals, task_queue=EVAL_QUEUE)
         .variant(AgentVariant(id="baseline", start_data={"model": model}))
         .variant(
             AgentVariant(

@@ -18,7 +18,6 @@ with workflow.unsafe.imports_passed_through():
 
     from examples.terminal_bench import modal_sandbox
     from temporal_agent_kit import AgentWorkflowRunner, agent
-    from temporal_agent_kit.sandbox import SandboxConfig
     from temporal_agent_kit.agent_protocol import (
         AgentConfig,
         TextReply,
@@ -28,6 +27,7 @@ with workflow.unsafe.imports_passed_through():
         KitDeps,
         TemporalAgentKitDurability,
     )
+    from temporal_agent_kit.sandbox import SandboxConfig, UnsupportedSandbox
 
 
 class CodingTask(BaseModel):
@@ -37,11 +37,11 @@ class CodingTask(BaseModel):
 
 
 class ModelVariant(BaseModel):
-    """The model, optional prompt addendum, and sandbox supplied by the experiment."""
+    """Model settings and the sandbox for a trial."""
 
     model: str
-    sandbox: SandboxConfig
     additional_instructions: str | None = None
+    sandbox: SandboxConfig | None = None
 
 
 class CodingDeps(KitDeps):
@@ -117,18 +117,24 @@ class CodingAgent:
     @agent.setup
     async def setup(self) -> None:
         sandbox = self.variant.sandbox
+        if sandbox is None or sandbox.sandbox_id is None:
+            raise UnsupportedSandbox("The coding agent requires a sandbox ID")
         await workflow.execute_activity_method(
             modal_sandbox.SandboxActivities.create_trial_sandbox,
             sandbox,
-            schedule_to_close_timeout=(timedelta(seconds=sandbox.build_timeout_sec)
-                                       if sandbox.build_timeout_sec is not None
-                                       else modal_sandbox.DEFAULT_START_TIMEOUT),
+            schedule_to_close_timeout=(
+                timedelta(seconds=sandbox.build_timeout_sec)
+                if sandbox.build_timeout_sec is not None
+                else modal_sandbox.DEFAULT_START_TIMEOUT
+            ),
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
 
     @agent.accepts
     async def solve(self, request: CodingTask) -> TextReply:
         """Complete the coding task in the workspace created during setup."""
+        sandbox = self.variant.sandbox
+        assert sandbox is not None and sandbox.sandbox_id is not None
         try:
             result = await CODING_AGENT.run(
                 request.instructions,
@@ -136,7 +142,7 @@ class CodingAgent:
                 instructions=self.variant.additional_instructions,
                 deps=CodingDeps(
                     runner=self.runner,
-                    sandbox_id=self.variant.sandbox.sandbox_id,
+                    sandbox_id=sandbox.sandbox_id,
                     workdir="/app",
                 ),
                 usage_limits=UsageLimits(request_limit=60),
