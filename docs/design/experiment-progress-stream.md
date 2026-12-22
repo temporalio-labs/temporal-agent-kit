@@ -122,8 +122,8 @@ class ExperimentEvent(BaseModel):
 The eval suite's end and the trial's end are one event. Between them the trial only prices the
 suite's usage in a short activity, and a separate event would tell a watcher nothing it could act
 on. A trial whose agent fails publishes `trial_agent_ended` with its error and then `trial_ended`;
-it never publishes `trial_eval_started`. A trial whose task the agent cannot run publishes only
-`trial_ended`, after `trial_agent_started` when it was the agent that refused.
+it never publishes `trial_eval_started`. A trial whose agent cannot run the task
+publishes `trial_agent_started` and then `trial_ended`.
 
 An experiment on a [dataset](experiment-datasets.md) loads its tasks first, so it publishes
 `experiment_preparing`, then `experiment_started` once it knows its number of trials. Stopped in
