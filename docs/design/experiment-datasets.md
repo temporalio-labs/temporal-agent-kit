@@ -62,19 +62,19 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   "agent": "SupportAgent",
   "agent_task_queue": "support",
   "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
-  "task_input": {"handler": "ask", "instruction_field": "text", "accepts_sandbox": false, "accepts_task_settings": false},
+  "task_input": {"handler": "ask", "instruction_field": "text"},
   "eval_task_queues": {"ShortAnswerEvals": "support-evals"},
   "variants": [{"id": "baseline"}]
 }
 ```
 
 - **`dataset` says what to run, `task_input` how this agent takes it.** The builder reads
-  `task_input` from the agent class: the handler, the one string field of its input, and whether
-  its init data has a `sandbox` and a `task_settings` field.
-- **The agent decides which settings matter.** It receives the task's `[environment]` as `sandbox`
-  and its `[agent]` table as `task_settings`, unknown fields included, and applies, ignores or
-  refuses each one. The experiment itself enforces only the time limits, and rejects only a separate
-  verifier environment.
+  `task_input` from the agent class: the handler and the one string field of its input.
+- **A task's settings reach the agent in `AgentConfig`.** `sandbox` is its `[environment]`, and
+  `user`, `network_mode`, `allowed_hosts` and `timeout_sec` are its `[agent]` table. None is
+  specific to evals, and `start_data` stays the variant's own.
+- **The agent decides which settings matter.** It applies, ignores or refuses each one. The
+  experiment itself enforces only the time limits, and rejects only a separate verifier environment.
 - **The handler is typed.** A type checker rejects a handler from another agent class, and the
   builder rejects one that isn't an `@agent.accepts` method with a single string field.
 - **The dataset picks the suites.** A task names its own, or uses the dataset's default. The builder
@@ -121,15 +121,15 @@ input. The plugin's large-payload storage offloads the big ones.
 
 A valid task can need something this agent or worker doesn't have. That isn't a mistake in the
 dataset and says nothing about the agent's quality, so its trials end as `unsupported` with a
-`reason`, count neither as passes nor failures, and cost nothing. Three places decide it:
+`reason`, count neither as passes nor failures, and cost nothing. Two places decide it:
 
 | Who knows | How it says so |
 | --- | --- |
-| The builder: the agent's init data has no `sandbox` field, and the task needs one | `task_input.accepts_sandbox` is false; no agent is started |
 | The agent: it can't provide this sandbox | Raises `UnsupportedSandbox` in `@agent.setup`, or in an Activity setup calls |
 | The loader: no agent can run it here | Raises `UnsupportedTask` from `load_task` |
 
-Any other setup error is `agent_failed`, which counts as a failure.
+Any other setup error is `agent_failed`, which counts as a failure. An agent that ignores a sandbox it
+was asked for isn't detected: it runs the task without one, and is scored on the result.
 
 ## Results
 
@@ -147,7 +147,7 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 | The handler in the dataset | Ties the dataset to one agent's method names. |
 | Failing the experiment on a task the agent can't run | One GPU task would keep every agent without a GPU from running the rest. |
 | Scoring such a task as a failure | Mixes what the agent can't be given with what it got wrong. |
-| The sandbox in `AgentConfig` | Every agent would receive settings most can't use. In init data the agent declares the field, and inline variants set it the same way. |
+| The sandbox in the agent's init data | Init data is what a variant configures. A task writing to it could collide with the variant's own values, and every agent would have to declare the same fields. |
 | A default suite on `DatasetExperimentBuilder` | The caller could change how a dataset is scored, and two results on the same dataset would stop being comparable. |
 
 ## Compatibility and migration

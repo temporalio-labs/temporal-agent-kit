@@ -86,7 +86,6 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.evals.datasets import (
         LOAD_DATASET_TASK_ACTIVITY,
         READ_DATASET_ACTIVITY,
-        AgentTaskSettings,
         DatasetManifest,
         Task,
         TaskRef,
@@ -109,8 +108,7 @@ CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500
 class Settings(BaseModel):
     suffix: str
     reject: str | None = None
-    sandbox: SandboxConfig | None = None
-    task_settings: AgentTaskSettings | None = None
+    sandbox_id: str = ""
 
 
 class Request(BaseModel):
@@ -167,6 +165,7 @@ async def validate_test_sandbox(sandbox: SandboxConfig) -> None:
 class ExperimentTestAgent:
     @agent.init
     def __init__(self, config: AgentConfig, data: Settings | None = None) -> None:
+        self._config = config
         self._settings = data or Settings(suffix="!")
         self._runner = AgentWorkflowRunner(
             config,
@@ -176,10 +175,9 @@ class ExperimentTestAgent:
 
     @agent.setup
     async def setup(self) -> None:
-        task_settings = self._settings.task_settings
-        if task_settings is not None and task_settings.network_mode == "allowlist":
+        if self._config.network_mode == "allowlist":
             raise UnsupportedSandbox("cannot limit network access to some hosts")
-        sandbox = self._settings.sandbox
+        sandbox = self._config.sandbox
         if sandbox is not None:
             if sandbox.memory_mb is not None and sandbox.memory_mb > 8192:
                 raise UnsupportedSandbox("needs more than 8 GB of memory")
@@ -199,12 +197,12 @@ class ExperimentTestAgent:
             await workflow.sleep(60)
         if request.text == self._settings.reject:
             raise ValueError("test handler failure")
-        text = request.text + self._settings.suffix
-        sandbox = self._settings.sandbox
+        text = request.text + self._settings.suffix + self._settings.sandbox_id
+        sandbox = self._config.sandbox
         if sandbox is not None and sandbox.sandbox_id is not None:
             text += sandbox.sandbox_id
-        if self._settings.task_settings is not None:
-            text += self._settings.task_settings.model_dump_json(exclude_none=True)
+        if self._config.user is not None:
+            text += f" as {self._config.user} within {self._config.timeout_sec}s"
         return Reply(text=text)
 
     @agent.accepts
@@ -545,7 +543,7 @@ async def test_each_trial_shares_its_own_id_with_its_agent_suite_params_and_eval
         )
         .variant(
             AgentVariant(
-                id="default", start_data={"suffix": "!", "sandbox": {"sandbox_id": TRIAL_UUID}}
+                id="default", start_data={"suffix": "!", "sandbox_id": TRIAL_UUID}
             )
         )
         .task(
@@ -578,7 +576,7 @@ async def test_each_trial_shares_its_own_id_with_its_agent_suite_params_and_eval
             "labels": [row.trial.trial_uuid, "fixed"],
         }
     # The recorded input keeps the placeholder.
-    assert request.variants[0].start_data == {"suffix": "!", "sandbox": {"sandbox_id": TRIAL_UUID}}
+    assert request.variants[0].start_data == {"suffix": "!", "sandbox_id": TRIAL_UUID}
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1684,20 +1682,11 @@ class DatasetBuilderAgent:
         return Reply(text=request.text)
 
 
-def test_dataset_builder_reads_the_workflow_type_and_accepted_settings_from_the_agent():
-    without = _dataset_request(
+def test_dataset_builder_reads_the_workflow_type_from_the_agent():
+    request = _dataset_request(
         "file:///tasks", agent=DatasetBuilderAgent, handler=DatasetBuilderAgent.ask
     )
-    assert without.agent == "RegisteredDatasetAgent"
-    assert without.task_input is not None
-    assert not without.task_input.accepts_sandbox
-    assert not without.task_input.accepts_task_settings
-
-    accepting = _dataset_request("file:///tasks")
-    assert accepting.agent == "ExperimentTestAgent"
-    assert accepting.task_input is not None
-    assert accepting.task_input.accepts_sandbox
-    assert accepting.task_input.accepts_task_settings
+    assert request.agent == "RegisteredDatasetAgent"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1761,60 +1750,11 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_task_and_a_variant_cannot_both_set_the_sandbox(experiment_env, tmp_path):
-    _write_dataset(
-        tmp_path,
-        {"plain": ("alpha", ""), "sandboxed": ("alpha", "[environment]\ncpus = 2\n")},
-        suite="ExperimentTestEvals",
-    )
-    request = _dataset_request(
-        tmp_path.as_uri(),
-        AgentVariant(id="baseline"),
-        AgentVariant(id="large", start_data={"suffix": "!", "sandbox": {"cpus": 8}}),
-    )
-    queue = "dataset-two-sandboxes"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        message = await _preparation_failure(experiment_env, request, queue)
-
-    assert message == (
-        "1 of 2 tasks cannot run\n"
-        "Task 'sandboxed': sets a sandbox, but the start_data of these variants sets one too: "
-        "'large'"
-    )
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_a_task_and_a_variant_cannot_both_set_the_task_settings(experiment_env, tmp_path):
-    _write_dataset(
-        tmp_path,
-        {"plain": ("alpha", ""), "limited": ("alpha", '[agent]\nuser = "analyst"\n')},
-        suite="ExperimentTestEvals",
-    )
-    request = _dataset_request(
-        tmp_path.as_uri(),
-        AgentVariant(id="baseline", start_data={"suffix": "!"}),
-        AgentVariant(id="root", start_data={"suffix": "!", "task_settings": {"user": "root"}}),
-    )
-    queue = "dataset-two-task-settings"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        message = await _preparation_failure(experiment_env, request, queue)
-
-    assert message == (
-        "1 of 2 tasks cannot run\n"
-        "Task 'limited': has [agent] settings, but the start_data of these variants sets "
-        "task_settings too: 'root'"
-    )
-
-
-@pytest.mark.parametrize("accepts", [True, False])
-@pytest.mark.asyncio(loop_scope="module")
-async def test_an_agent_that_accepts_task_settings_can_apply_or_refuse_them(
-    experiment_env, tmp_path, accepts
-):
+async def test_an_agent_can_apply_or_refuse_a_tasks_agent_settings(experiment_env, tmp_path):
     _write_dataset(
         tmp_path,
         {
-            "applied": ("alpha", '[agent]\ntimeout_sec = 30\nuser = "analyst"\nshell = "zsh"\n'),
+            "applied": ("alpha", '[agent]\ntimeout_sec = 30\nuser = "analyst"\n'),
             "none": ("alpha", ""),
             "refused": (
                 "alpha",
@@ -1823,30 +1763,24 @@ async def test_an_agent_that_accepts_task_settings_can_apply_or_refuse_them(
         },
         suite="ExperimentTestEvals",
     )
-    request = _dataset_request(tmp_path.as_uri())
-    assert request.task_input is not None
-    request.task_input.accepts_task_settings = accepts
-    queue = f"dataset-task-settings-{accepts}"
+    queue = "dataset-agent-settings"
     async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        result = await _run_dataset(experiment_env, request, queue)
+        result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
+        refused_agent = f"agent-experiment/{result.experiment_run_id}/3/agent"
+        history = await experiment_env.get_workflow_handle(refused_agent).fetch_history()
 
-    replies = {}
-    for trial in result.trials:
-        if isinstance(trial.outcome, TrialScored):
-            reply = trial.outcome.result.observations["reply_text"].value
-            replies[trial.trial.task_id] = reply
-        else:
-            assert isinstance(trial.outcome, TrialUnsupported)
-            replies[trial.trial.task_id] = trial.outcome.reason
-    assert replies == (
-        {
-            "applied": 'alpha!{"timeout_sec":30.0,"user":"analyst","shell":"zsh"}',
-            "none": "alpha!",
-            "refused": "cannot limit network access to some hosts",
-        }
-        if accepts
-        else dict.fromkeys(("applied", "none", "refused"), "alpha!")
+    applied, none, refused = (trial.outcome for trial in result.trials)
+    assert isinstance(applied, TrialScored)
+    assert applied.result.observations["reply_text"].value == "alpha! as analyst within 30.0s"
+    assert isinstance(none, TrialScored)
+    assert none.result.observations["reply_text"].value == "alpha!"
+    assert isinstance(refused, TrialUnsupported)
+    assert refused.reason == "cannot limit network access to some hosts"
+    [config, _] = await experiment_env.data_converter.decode(
+        history.events[0].workflow_execution_started_event_attributes.input.payloads,
+        [AgentConfig, Settings],
     )
+    assert (config.network_mode, config.allowed_hosts) == ("allowlist", ["example.com"])
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1896,29 +1830,6 @@ async def test_tasks_the_agent_cannot_run_are_unsupported_and_the_others_run(
     assert {
         event.event.trial.task_id for event in events if event.event.type == "trial_agent_ended"
     } == {"short", "valid"}
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_an_agent_without_a_sandbox_runs_only_the_tasks_that_need_none(
-    experiment_env, tmp_path
-):
-    _write_dataset(
-        tmp_path,
-        {"plain": ("alpha", ""), "sandboxed": ("alpha", "[environment]\ncpus = 2\n")},
-        suite="ExperimentTestEvals",
-    )
-    request = _dataset_request(tmp_path.as_uri())
-    assert request.task_input is not None
-    request.task_input.accepts_sandbox = False
-    queue = "dataset-no-sandbox"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        result = await _run_dataset(experiment_env, request, queue)
-
-    plain, sandboxed = (trial.outcome for trial in result.trials)
-    assert isinstance(plain, TrialScored)
-    assert sandboxed == TrialUnsupported(
-        agent=None, reason="needs a sandbox, but ExperimentTestAgent does not accept one"
-    )
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -2258,17 +2169,18 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
     for trial in result.trials:
         assert isinstance(trial.outcome, TrialScored)
         reply = trial.outcome.result.observations["reply_text"].value
-        assert reply == f'alpha!{trial.trial.trial_uuid}{{"timeout_sec":30.0}}'
+        assert reply == f"alpha!{trial.trial.trial_uuid}"
         agent_handle = experiment_env.get_workflow_handle(
             trial.outcome.agent.workflow_id, run_id=trial.outcome.agent.run_id
         )
         agent_history = await agent_handle.fetch_history()
-        _, settings = await experiment_env.data_converter.decode(
+        config, settings = await experiment_env.data_converter.decode(
             agent_history.events[0].workflow_execution_started_event_attributes.input.payloads,
             [AgentConfig, Settings],
         )
-        assert settings.task_settings == AgentTaskSettings(timeout_sec=30)
-        sandbox = settings.sandbox
+        assert settings == Settings(suffix="!")
+        assert config.timeout_sec == 30
+        sandbox = config.sandbox
         assert sandbox is not None
         assert sandbox.sandbox_id == trial.trial.trial_uuid
         assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)

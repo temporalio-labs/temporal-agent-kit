@@ -135,12 +135,6 @@ class AgentTaskInput(BaseModel):
     handler: str = Field(min_length=1)
     # The field of the handler's input that takes the task's instruction.
     instruction_field: str = Field(min_length=1)
-    # Whether the agent's init data has a ``sandbox`` field. When it has none, a task that needs a
-    # sandbox is reported as unsupported.
-    accepts_sandbox: bool = False
-    # Whether the agent's init data has a ``task_settings`` field. When it has none, the agent runs
-    # without seeing the task's ``AgentTaskSettings``.
-    accepts_task_settings: bool = False
 
 
 class AgentExperimentInput(BaseModel):
@@ -352,8 +346,7 @@ class _RunnableTask:
     data: ExperimentTask
     timeouts: _TrialTimeouts
     sandbox: SandboxConfig | None = None
-    # ``None`` when the task sets none or the agent does not accept them.
-    agent_settings: AgentTaskSettings | None = None
+    agent: AgentTaskSettings = AgentTaskSettings()
 
     @property
     def id(self) -> str:
@@ -544,14 +537,6 @@ class AgentExperiment:
                 return None
 
         loaded = await asyncio.gather(*(load(ref) for ref in manifest.tasks))
-
-        def variants_setting(field: str) -> str:
-            return ", ".join(
-                repr(variant.id) for variant in request.variants if field in (variant.start_data or {})
-            )
-
-        sandbox_variants = variants_setting("sandbox")
-        settings_variants = variants_setting("task_settings")
         tasks: list[_RunnableTask | _UnsupportedTask] = []
         params_by_suite: dict[str, dict[str, dict[str, JsonValue] | None]] = {}
         for task in loaded:
@@ -572,28 +557,6 @@ class AgentExperiment:
             except OverflowError:
                 problems[task.id].append("its timeouts add up to more than the supported duration")
                 continue
-            if task.environment is not None and not task_input.accepts_sandbox:
-                tasks.append(
-                    _UnsupportedTask(
-                        task.id, f"needs a sandbox, but {request.agent} does not accept one"
-                    )
-                )
-                continue
-            if task.environment is not None and sandbox_variants:
-                problems[task.id].append(
-                    "sets a sandbox, but the start_data of these variants sets one too: "
-                    + sandbox_variants
-                )
-            agent_settings = (
-                task.agent
-                if task_input.accepts_task_settings and task.agent != AgentTaskSettings()
-                else None
-            )
-            if agent_settings is not None and settings_variants:
-                problems[task.id].append(
-                    "has [agent] settings, but the start_data of these variants sets task_settings "
-                    f"too: {settings_variants}"
-                )
             tasks.append(
                 _RunnableTask(
                     ExperimentTask(
@@ -605,7 +568,7 @@ class AgentExperiment:
                     ),
                     timeouts,
                     task.environment,
-                    agent_settings,
+                    task.agent,
                 )
             )
 
@@ -700,7 +663,10 @@ class AgentExperiment:
         trial: _Trial,
         runnable: _RunnableTask,
     ) -> None:
-        task, timeouts, sandbox = runnable.data, runnable.timeouts, runnable.sandbox
+        task, timeouts, settings = runnable.data, runnable.timeouts, runnable.agent
+        sandbox = runnable.sandbox
+        if sandbox is not None:
+            sandbox = sandbox.model_copy(update={"sandbox_id": trial.ref.trial_uuid})
         handle: workflow.ChildWorkflowHandle[Any, Any] | None = None
         # How far the trial got: its agent once started, the same once its turn completed, its
         # suite once started, and the suite's result.
@@ -716,26 +682,16 @@ class AgentExperiment:
                         close_after_idle=timedelta(milliseconds=100),
                         stream_model_deltas=request.stream_model_deltas,
                         initial_message=AgentMessage(type=task.handler, payload=task.payload),
+                        sandbox=sandbox,
+                        user=settings.user,
+                        network_mode=settings.network_mode,
+                        allowed_hosts=settings.allowed_hosts,
+                        timeout_sec=settings.timeout_sec,
                     )
                 ]
                 start_data = trial.variant.start_data
                 if start_data is not None:
-                    start_data = cast(
-                        dict[str, JsonValue], _fill_trial_uuid(start_data, trial.ref.trial_uuid)
-                    )
-                if sandbox is not None:
-                    trial_sandbox = sandbox.model_copy(update={"sandbox_id": trial.ref.trial_uuid})
-                    start_data = {
-                        **(start_data or {}),
-                        "sandbox": trial_sandbox.model_dump(mode="json"),
-                    }
-                if runnable.agent_settings is not None:
-                    start_data = {
-                        **(start_data or {}),
-                        "task_settings": runnable.agent_settings.model_dump(mode="json"),
-                    }
-                if start_data is not None:
-                    args.append(start_data)
+                    args.append(_fill_trial_uuid(start_data, trial.ref.trial_uuid))
                 handle = await workflow.start_child_workflow(
                     request.agent,
                     args=args,
