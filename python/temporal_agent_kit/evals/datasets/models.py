@@ -70,12 +70,22 @@ class TaskEval(BaseModel):
     params: dict[str, JsonValue] | None = None
 
 
-class TaskLimits(BaseModel):
-    """How long one part of a trial may run: ``[agent]`` or ``[verifier]`` in ``task.toml``."""
+class TaskAgent(BaseModel):
+    """How to run the agent on a task: ``[agent]`` in its ``task.toml``."""
 
     model_config = ConfigDict(frozen=True, strict=True)
 
-    # ``None`` for the experiment's trial timeout.
+    # How long it may run. ``None`` for the experiment's trial timeout.
+    timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class TaskVerifier(BaseModel):
+    """How to run a task's eval suite, which does the verifier's work here: ``[verifier]`` in its
+    ``task.toml``."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
+    # How long it may run. ``None`` for the experiment's trial timeout.
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
@@ -92,9 +102,8 @@ class Task(BaseModel):
     eval: TaskEval = TaskEval()
     # The sandbox it needs. ``None`` for a task that needs none.
     environment: SandboxConfig | None = None
-    agent: TaskLimits = TaskLimits()
-    # Limits the eval suite, which does the verifier's work here.
-    verifier: TaskLimits = TaskLimits()
+    agent: TaskAgent = TaskAgent()
+    verifier: TaskVerifier = TaskVerifier()
 
 
 class UnsupportedTask(ApplicationError):
