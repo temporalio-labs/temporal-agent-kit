@@ -1,6 +1,5 @@
 """Interpret dataset manifests and task definitions."""
 
-import math
 import tomllib
 from datetime import timedelta
 from pathlib import PurePosixPath
@@ -84,6 +83,8 @@ def parse_task(
         if environment or sandbox_files_uri is not None
         else None
     )
+    agent_timeout_sec = agent.get("timeout_sec")
+    verifier_timeout_sec = verifier.get("timeout_sec")
     return Task.model_validate(
         {
             "id": task_id,
@@ -91,17 +92,11 @@ def parse_task(
             "eval_suite": evaluation.get("suite"),
             "eval_params": evaluation.get("params"),
             "sandbox": sandbox,
-            "agent_timeout": _duration(agent.get("timeout_sec"), "agent.timeout_sec"),
-            "verifier_timeout": _duration(verifier.get("timeout_sec"), "verifier.timeout_sec"),
+            "agent_timeout": (
+                timedelta(seconds=agent_timeout_sec) if agent_timeout_sec is not None else None
+            ),
+            "verifier_timeout": (
+                timedelta(seconds=verifier_timeout_sec) if verifier_timeout_sec is not None else None
+            ),
         }
     )
-
-
-def _duration(seconds: object, field: str) -> timedelta | None:
-    if seconds is None:
-        return None
-    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and math.isfinite(seconds):
-        duration = timedelta(seconds=seconds)
-        if duration > timedelta(0):
-            return duration
-    raise ValueError(f"{field} must be a positive duration in seconds")

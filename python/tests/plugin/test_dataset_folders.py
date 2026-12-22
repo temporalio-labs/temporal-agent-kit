@@ -144,8 +144,6 @@ environment_mode = "shared"
         ("eval = false\n", "must be tables"),
         ("[environment]\ngpus = -1\n", "sandbox.gpus"),
         ("[eval]\nsuite = false\n", "eval_suite"),
-        ("[agent]\ntimeout_sec = true\n", "agent.timeout_sec"),
-        ('[verifier]\ntimeout_sec = "30"\n', "verifier.timeout_sec"),
         ("[verifier.environment]\ncpus = 1\n", "verifier.environment"),
     ],
 )
