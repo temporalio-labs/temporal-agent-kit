@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Generic, Self, overload
+from typing import Any, Concatenate, Generic, Self, overload
 
 from pydantic import BaseModel, JsonValue, RootModel, ValidationError
 from temporalio import workflow
@@ -28,6 +28,7 @@ from temporal_agent_kit.evals.suite_params import (
 
 _D = TypeVar("_D", bound=EvalSuiteParams, default=NoParams)
 _P = TypeVar("_P", bound=EvalSuiteParams)
+_AgentT = TypeVar("_AgentT")
 
 
 @dataclass(frozen=True)
@@ -190,8 +191,8 @@ class DatasetExperimentBuilder:
         self,
         ref: DatasetRef,
         *,
-        agent: type,
-        handler: Callable[..., Any],
+        agent: type[_AgentT],
+        handler: Callable[Concatenate[_AgentT, ...], Awaitable[BaseModel]],
         agent_task_queue: str,
         repetitions: int = 1,
         max_concurrency: int = 4,

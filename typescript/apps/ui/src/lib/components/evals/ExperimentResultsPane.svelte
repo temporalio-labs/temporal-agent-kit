@@ -67,11 +67,11 @@
     }));
   }
 
-  const OUTCOME_WORD: Record<Outcome, string> = { pass: "pass", fail: "fail", agentError: "agent error", evalError: "eval error", taskLoadError: "task load error", stopped: "stopped", notRun: "not run" };
+  const OUTCOME_WORD: Record<Outcome, string> = { pass: "pass", fail: "fail", agentError: "agent error", evalError: "eval error", stopped: "stopped", notRun: "not run" };
   const PENDING_WORD: Record<PendingStep, string> = { agent: "agent running", eval: "eval suite running", waiting: "not started" };
   /* The agent's session, once it started, and why the trial failed. */
-  const sessionOf = (trial: ExperimentTrialResult) => ("agent" in trial.outcome ? trial.outcome.agent?.workflow_id ?? null : null);
-  const errorOf = (trial: ExperimentTrialResult) => ("error" in trial.outcome ? trial.outcome.error : null);
+  const sessionOf = (trial: ExperimentTrialResult) => (trial.outcome.status === "not_run" ? null : trial.outcome.agent?.workflow_id ?? null);
+  const errorOf = (trial: ExperimentTrialResult) => (trial.outcome.status === "agent_failed" || trial.outcome.status === "eval_failed" ? trial.outcome.error : null);
 
   /* The session's own link, so a new tab opens it too; a plain click opens it here. */
   const sessionHref = (id: string) => `?v=agents&s=${encodeURIComponent(id)}`;
@@ -220,9 +220,6 @@
         <span class="key"><span class="dot fail"></span>fail</span>
         <span class="key"><span class="dot agentError"></span>agent error, a fail</span>
         <span class="key"><span class="dot evalError"></span>eval error, {experiments.policy === "fail" ? "a fail" : "left out"}</span>
-        {#if view.result.trials.some((trial) => trial.outcome.status === "task_load_failed")}
-          <span class="key"><span class="dot taskLoadError"></span>task load error, left out</span>
-        {/if}
         {#if view.live}
           <span class="key"><span class="dot agent"></span>agent running</span>
           <span class="key"><span class="dot eval"></span>eval suite running</span>
@@ -586,8 +583,7 @@
     background: var(--error);
   }
 
-  .dot.evalError,
-  .dot.taskLoadError {
+  .dot.evalError {
     border: 1.5px dashed var(--text-3);
   }
 

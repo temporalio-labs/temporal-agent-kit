@@ -46,7 +46,6 @@ function trial(task, variant, repetition, spec, usage = null) {
   const evaluation = { workflow_id: `${task}-${variant}-${repetition}/eval`, run_id: "r" };
   if (spec === "agent") return { trial: ref, outcome: { status: "agent_failed", agent, error: "AgentFailed" } };
   if (spec === "eval") return { trial: ref, outcome: { status: "eval_failed", agent, eval: evaluation, error: "Timed out" } };
-  if (spec === "task_load_failed") return { trial: ref, outcome: { status: "task_load_failed", error: "Task is missing its instruction" } };
   if (spec === "stopped") return { trial: ref, outcome: { status: "stopped", agent, eval: null } };
   if (spec === "not_run") return { trial: ref, outcome: { status: "not_run" } };
   const turn = { ...agent, turn_number: 1 };
@@ -89,15 +88,12 @@ describe("outcomes", () => {
     assert.equal(failed.c, 1);
   });
 
-  it("a_stopped_unrun_or_unloaded_trial_is_never_counted_whatever_the_policy", () => {
-    const result = experiment([
-      trial("t", "v", 1, { a: "pass" }), trial("t", "v", 2, "stopped"),
-      trial("t", "v", 3, "not_run"), trial("t", "v", 4, "task_load_failed")
-    ]);
+  it("a_stopped_or_unrun_trial_is_never_counted_whatever_the_policy", () => {
+    const result = experiment([trial("t", "v", 1, { a: "pass" }), trial("t", "v", 2, "stopped"), trial("t", "v", 3, "not_run")]);
     const matrix = matrixOf(result, null);
     for (const policy of ["exclude", "fail"]) {
       const [[cell]] = cellsOf(result, matrix, { ...VERDICT, policy });
-      assert.deepEqual(cell.outcomes, ["pass", "stopped", "notRun", "taskLoadError"]);
+      assert.deepEqual(cell.outcomes, ["pass", "stopped", "notRun"]);
       assert.equal(cell.n, 1);
       assert.equal(cell.c, 1);
     }

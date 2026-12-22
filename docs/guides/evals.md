@@ -425,7 +425,7 @@ class SandboxParams(EvalSuiteParams):
     sandbox_id: str = TRIAL_UUID
 
 
-AgentVariant(id="baseline", start_data={"sandbox": {"sandbox_id": TRIAL_UUID}})
+AgentVariant(id="baseline", start_data={"sandbox_id": TRIAL_UUID})
 ```
 
 Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can find what the trial's agent left behind without taking any params: an evaluator always measures the same way, and only the checks' criteria vary with the params.
