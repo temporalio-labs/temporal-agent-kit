@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +47,8 @@ from temporal_agent_kit.event_export import (
     NullEventSink,
     StreamItem,
     StreamKey,
+    ducklake,
+    ducklake_metrics,
 )
 from temporal_agent_kit.event_export.metrics import (
     MetricsNoEvents,
@@ -336,6 +341,111 @@ def test_the_last_hour_counts_by_the_minute(lake):
     assert (late.totals.sessions, late.totals.turns) == (1, 2)
 
 
+def test_a_turn_from_before_the_window_counts_for_the_work_it_does_in_it(tmp_path):
+    """Two hours into a turn that is still running, the last hour holds its session, and the
+    calls it started in that hour only."""
+    since = NOW - HOUR
+    root = Stream("long-1", "SupportAgent", "a1")
+    (
+        root.at(NOW - 2 * HOUR, TurnStarted(), turn=1, message_id=None)
+        .at(NOW - 2 * HOUR, ModelInteractionStarted(model_interaction_id="c1", model=MODEL), turn=1)
+        .at(
+            since + 60,
+            ModelInteractionEnded(model_interaction_id="c1", model=MODEL, usage=usage(9_000, 900)),
+            turn=1,
+        )
+        .at(
+            since - 60,
+            ToolRequested(
+                model_interaction_id="c1", tool_id="x1", tool_name="refund", tool_input={}
+            ),
+            turn=1,
+        )
+        .at(
+            since - 60,
+            ToolApprovalRequested(tool_id="x1", tool_name="refund", tool_input={}),
+            turn=1,
+        )
+        # Requested before the window, so running it in the window doesn't count it there.
+        .at(since + 120, ToolStartEvent(tool_id="x1", tool_name="refund", tool_input={}), turn=1)
+        .at(since + 121, ToolEndEvent(tool_id="x1", tool_name="refund", tool_output={}), turn=1)
+        .at(since + 200, ModelInteractionStarted(model_interaction_id="c2", model=MODEL), turn=1)
+        .at(
+            since + 210,
+            ModelInteractionEnded(model_interaction_id="c2", model=MODEL, usage=usage(1_000, 100)),
+            turn=1,
+        )
+    )
+    write(tmp_path, [root])
+    hour = DuckLakeEventSink.local(tmp_path)._read_metrics(MetricsWindow.HOUR, NOW)
+    assert isinstance(hour, MetricsReady)
+    totals = hour.totals
+    assert (totals.sessions, totals.turns, totals.running_turns) == (1, 0, 0)
+    assert (totals.model_calls, totals.tool_calls, totals.approvals.requested) == (1, 0, 0)
+    assert sum(b.sessions for b in hour.activity) == 0
+    [agent] = hour.agents
+    assert (agent.sessions, agent.turns, agent.turn_duration) == (1, 0, None)
+    [top] = hour.top_sessions
+    assert (top.turns, top.model_calls, top.tokens) == (1, 1, 1_100)
+    assert top.started_at == NOW - 2 * HOUR
+    assert top.cost_usd == totals.cost_usd is not None
+
+
+def test_a_session_waiting_for_its_subagent_counts_while_the_subagent_works(tmp_path):
+    root = Stream("parent-1", "SupportAgent", "a1")
+    child = Stream("parent-1-reader", "WebReader", "a1-c1")
+    names = {"subagent_id": "a1-c1", "agent_key": "reader", "workflow_id": "parent-1-reader"}
+    (
+        root.at(NOW - 2 * HOUR, TurnStarted(), turn=1, message_id=None)
+        .at(NOW - 2 * HOUR, SubagentStarted(**names), turn=1)
+        .at(
+            NOW - 2 * HOUR,
+            SubagentMessageSent(**names, handler="read", subagent_turn=1, from_offset=0),
+            turn=1,
+        )
+    )
+    (
+        child.at(NOW - 2 * HOUR, TurnStarted(), turn=1, message_id=None).at(
+            NOW - 600, ToolStartEvent(tool_id="y1", tool_name="lookup", tool_input={}), turn=1
+        )
+    )
+    # A terminated agent's turn never ends, and must not count in every window from then on.
+    terminated = Stream("terminated-1", "SupportAgent", "a1")
+    terminated.at(NOW - 3 * HOUR, TurnStarted(), turn=1, message_id=None)
+    write(tmp_path, [root, child, terminated])
+
+    hour = DuckLakeEventSink.local(tmp_path)._read_metrics(MetricsWindow.HOUR, NOW)
+    assert isinstance(hour, MetricsReady)
+    assert (hour.totals.sessions, hour.totals.running_turns, hour.totals.max_depth) == (1, 0, 1)
+    [top] = hour.top_sessions
+    assert (top.workflow_id, top.agent_type) == ("parent-1", "SupportAgent")
+    assert (top.turns, top.subagents, top.tool_calls) == (1, 1, 1)
+
+
+def test_a_turn_queued_before_the_window_is_timed_from_its_message(tmp_path):
+    since = NOW - HOUR
+    stream = Stream("queued-1", "SupportAgent", "a1")
+    (
+        stream.at(since - 600, TurnStarted(), turn=1, message_id=None)
+        .at(
+            since - 30,
+            MessageAccepted(handler="ask", payload={}, disposition=MessageDisposition.QUEUED),
+            turn=2,
+        )
+        .at(since - 1, TurnEnded(), turn=1, message_id=None)
+        .at(since + 10, TurnStarted(), turn=2, message_id=None)
+        .at(since + 15, TurnEnded(), turn=2, message_id=None)
+    )
+    write(tmp_path, [stream])
+    hour = DuckLakeEventSink.local(tmp_path)._read_metrics(MetricsWindow.HOUR, NOW)
+    assert isinstance(hour, MetricsReady)
+    assert (hour.totals.turns, hour.totals.messages) == (1, 0)
+    # The session's first turn was earlier, so the window has no new session.
+    assert sum(b.sessions for b in hour.activity) == 0
+    [timed] = [d for b in hour.activity for d in b.turn_durations]
+    assert timed.duration.max == 45
+
+
 def test_cost_is_priced_call_by_call_not_on_the_window_total(lake):
     report = DuckLakeEventSink.local(lake)._read_metrics(MetricsWindow.DAY, NOW)
     assert isinstance(report, MetricsReady)
@@ -523,6 +633,81 @@ def with_suffix(streams: Sequence[Stream], suffix: str) -> list[Stream]:
     return result
 
 
+def test_a_report_is_the_same_each_time_it_is_read(tmp_path):
+    seed_metrics_lake(tmp_path / "lake", now=NOW, sessions=20, recent=2)
+    sink = DuckLakeEventSink.local(tmp_path / "lake")
+    first, second = (sink._read_metrics(MetricsWindow.MONTH, NOW) for _ in range(2))
+    assert isinstance(first, MetricsReady) and isinstance(second, MetricsReady)
+    assert [b.models for b in first.activity] == [b.models for b in second.activity]
+    assert first == second
+
+
+async def test_a_report_stuck_opening_the_lake_holds_up_nothing_else(lake, monkeypatch):
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+    monkeypatch.setattr(ducklake, "READ_METRICS_TIMEOUT", timedelta(seconds=0.5))
+    sink = DuckLakeEventSink.local(lake)
+    open_lake, release = sink._open, threading.Event()
+
+    def stall(location, options):
+        if "READ_ONLY" in options:
+            release.wait()
+        return open_lake(location, options)
+
+    monkeypatch.setattr(sink, "_open", stall)
+    try:
+        reports = asyncio.gather(*(sink.read_metrics(MetricsWindow.MONTH) for _ in range(2)))
+        async with asyncio.timeout(10):
+            assert await asyncio.to_thread(lambda: "ran") == "ran"
+            [root, _child] = session(NOW)
+            root.exported = Stream("support-2", "SupportAgent", "a1").exported
+            await sink.append(root.exported, 0, root.items)
+            stuck, queued = await reports
+        assert isinstance(stuck, MetricsUnreadable) and "longer than 0.5 seconds" in stuck.error
+        assert isinstance(queued, MetricsUnreadable) and "busy" in queued.error
+    finally:
+        release.set()
+    monkeypatch.undo()
+    assert isinstance(await sink.read_metrics(MetricsWindow.MONTH), MetricsReady)
+    sink.close()
+
+
+async def test_a_report_that_takes_too_long_is_interrupted(lake, monkeypatch):
+    monkeypatch.setattr(ducklake, "READ_METRICS_TIMEOUT", timedelta(seconds=0.5))
+    ended = threading.Event()
+
+    def slow_report(con, *_args):
+        try:
+            con.execute("SELECT sum(a.range * b.range) FROM range(10000000) a, range(10000000) b")
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(ducklake_metrics, "read_report", slow_report)
+    sink = DuckLakeEventSink.local(lake)
+    async with asyncio.timeout(10):
+        report = await sink.read_metrics(MetricsWindow.MONTH)
+    assert isinstance(report, MetricsUnreadable) and "longer than" in report.error
+    assert ended.is_set()
+    sink.close()
+
+
+def test_a_report_spills_to_a_directory_that_is_deleted_after_it(lake, monkeypatch):
+    spilled: list[Path] = []
+
+    def spilling_report(con, *_args):
+        con.execute("SET memory_limit = '20MB'")
+        con.execute(
+            "CREATE TEMP TABLE big AS SELECT range AS n, hash(range) AS h FROM range(5000000)"
+        )
+        [directory] = con.execute("SELECT current_setting('temp_directory')").fetchone()
+        spilled.extend(Path(directory).iterdir())
+        return MetricsNoEvents(source="")
+
+    monkeypatch.setattr(ducklake_metrics, "read_report", spilling_report)
+    report = DuckLakeEventSink.local(lake)._read_metrics(MetricsWindow.MONTH, NOW)
+    assert isinstance(report, MetricsNoEvents), report
+    assert spilled and not any(file.parent.exists() for file in spilled)
+
+
 def test_no_stored_string_reaches_the_text_of_a_statement(tmp_path, monkeypatch):
     """Exporting and reporting run the same SQL whatever the events say: strings are only ever
     bound as parameters, so none can be run as SQL."""
@@ -541,8 +726,8 @@ def test_no_stored_string_reaches_the_text_of_a_statement(tmp_path, monkeypatch)
             for stream in session(NOW - 2 * HOUR)
         ]
         write(directory, with_suffix(events, suffix))
-        # ALL runs every query; the other windows only bind other numbers.
-        report = DuckLakeEventSink.local(directory)._read_metrics(MetricsWindow.ALL, NOW)
+        # Every window runs the same queries.
+        report = DuckLakeEventSink.local(directory)._read_metrics(MetricsWindow.MONTH, NOW)
         assert isinstance(report, MetricsReady)
         return list(statements), report
 

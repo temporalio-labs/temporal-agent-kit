@@ -17,9 +17,11 @@
     /** Offers bars or lines for the pane's charts over time; every pane that does shares the pick. */
     chartStyles?: boolean;
     children: Snippet<[MetricsReady]>;
+    /** The pane's charts before the first report arrives; otherwise a line says it is being read. */
+    reading?: Snippet;
   }
 
-  let { api, chartStyles = false, children }: Props = $props();
+  let { api, chartStyles = false, children, reading }: Props = $props();
 
   onMount(() => {
     if (api) metrics.ensure(api);
@@ -68,12 +70,14 @@
     </IconButton>
   </div>
 
-  <div class="scroll">
+  <div class="scroll" class:stale={metrics.loading && report !== null} aria-busy={metrics.loading}>
     {#if report === null}
       {#if metrics.error}
         <EmptyState title="Metrics could not be read" icon={ChartColumn}>
           <p class="why">{metrics.error}</p>
         </EmptyState>
+      {:else if reading && metrics.loading}
+        {@render reading()}
       {:else}
         <EmptyState title="Reading the metrics…" icon={ChartColumn} />
       {/if}
@@ -166,6 +170,16 @@
     padding: var(--pane-inset);
     padding-inline-end: calc(var(--pane-inset) - var(--scrollbar-size));
     scrollbar-gutter: stable;
+  }
+
+  /* The last report, while the next one is read: its figures may be another window's. */
+  .scroll > :global(*) {
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+
+  .scroll.stale > :global(*) {
+    opacity: 0.6;
+    transition-delay: var(--duration-fast);
   }
 
   .why {

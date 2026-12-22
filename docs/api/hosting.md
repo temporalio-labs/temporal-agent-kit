@@ -23,7 +23,7 @@ Agents can also be registered, retired and deleted while the app runs, through
 `POST /api/agents`, `POST /api/agents/{key}/retire` and `DELETE /api/agents/{key}`, which the
 console and `temporal-agent-kit agents` use. Eval suites have the same routes under
 `/api/eval-suites`; their runs are under `/api/evals` and experiments under `/api/experiments`.
-`GET /api/metrics?window=1h|24h|7d|30d|all` reports the deployment's metrics. A worker on
+`GET /api/metrics?window=1h|24h|7d|30d` reports the deployment's metrics. A worker on
 the registry's metrics task queue (`[metrics]` in `agents.toml`) reads them from the event sink its
 `AgentKitPlugin` exports to, so the app needs no access to the sink. It takes a Temporal server that can run standalone Activities.
 

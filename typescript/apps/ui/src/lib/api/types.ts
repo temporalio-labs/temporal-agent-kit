@@ -902,7 +902,7 @@ export function isClientSideStreamError(
 }
 
 /** How far back `GET /api/metrics` looks. */
-export type MetricsWindow = "1h" | "24h" | "7d" | "30d" | "all";
+export type MetricsWindow = "1h" | "24h" | "7d" | "30d";
 
 /** Tokens of completed model calls, by what they were billed as. Input is uncached + cached. */
 export interface MetricsTokenCounts {
@@ -967,8 +967,11 @@ export interface MetricsApprovals {
 }
 
 export interface MetricsTotals {
+  /** Sessions that did anything in the window, whenever they started. */
   sessions: number;
+  /** Root agents' turns that started in the window. */
   turns: number;
+  /** Of `turns`, those that have not ended. */
   running_turns: number;
   subagent_turns: number;
   messages: number;
@@ -1014,10 +1017,11 @@ export interface MetricsTool {
 
 export interface MetricsAgent {
   agent_type: string;
-  /** Sessions it was the root agent of. */
+  /** Sessions it was the root agent of that did anything in the window. */
   sessions: number;
-  /** Subagent workflows it ran as. */
+  /** Subagent workflows it ran as in the window. */
   subagent_runs: number;
+  /** Turns that started in the window. */
   turns: number;
   turn_duration: MetricsPercentiles | null;
   messages: number;
@@ -1035,12 +1039,15 @@ export interface MetricsDurationBin {
   turns: number;
 }
 
-/** One session, its subagents included. */
+/** One session's work in the window, its subagents' included. */
 export interface MetricsSession {
   workflow_id: WorkflowId;
   agent_type: string;
+  /** When the first turn it worked on in the window started, which can be before the window. */
   started_at: UnixEpochSeconds;
+  /** When the last one started. */
   last_at: UnixEpochSeconds;
+  /** The root agent's turns it worked on in the window. */
   turns: number;
   subagents: number;
   model_calls: number;

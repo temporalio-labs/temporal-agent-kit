@@ -9,8 +9,7 @@ export const METRICS_WINDOWS: { id: MetricsWindow; label: string }[] = [
   { id: "1h", label: "1h" },
   { id: "24h", label: "24h" },
   { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "all", label: "All" }
+  { id: "30d", label: "30 days" }
 ];
 
 /** How the charts over time draw: a line a series, or stacked bars; the models section shows its
@@ -25,6 +24,9 @@ export const CHART_STYLES: { id: ChartStyle; label: string }[] = [
 class Metrics {
   window = $state<MetricsWindow>("7d");
   chartStyle = $state<ChartStyle>("lines");
+  /** The key of the column under the pointer, which every chart that has it marks: the charts
+      over time share their buckets, so one moment lines up across all of them. */
+  hovered = $state<string | null>(null);
   report = $state.raw<MetricsReport | null>(null);
   loading = $state(false);
   /** Why the last load failed, when the server could not be asked; the report's own status says

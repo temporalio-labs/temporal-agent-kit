@@ -16,12 +16,15 @@
 </script>
 
 <script lang="ts">
+  import { metrics } from "$lib/state/metrics.svelte";
   import { labelledColumns, niceCeiling } from "$lib/state/metricsView";
 
   /**
    * Values on one axis from zero, over time or in bins: as stacked columns, or as one line a
    * series, not stacked. Each column is a pointer target the height of the plot, whose tip reads
    * its figures; the figures are also a table for assistive tech. Two or more series get a legend.
+   * The column under the pointer is marked on every chart that has it, and while the metrics are
+   * being read the plot says so, over the last report's columns or, with none yet, on its own.
    */
   interface Props {
     title: string;
@@ -70,7 +73,7 @@
   const named = $derived(labelAll ? new Set(columns.map((_, i) => i)) : labelledColumns(columns.length, axisLabels));
 </script>
 
-<figure class="chart" style:--columns={columns.length}>
+<figure class="chart" style:--columns={Math.max(1, columns.length)} aria-busy={metrics.loading}>
   <figcaption>
     <span class="title">{title}</span>
     {#if figure}<span class="figure mono">{figure}</span>{/if}
@@ -84,14 +87,23 @@
   {/if}
   <div class="plot" aria-hidden="true">
     <div class="ticks mono">
-      <span>{format(top)}</span>
-      <span>{format(top / 2)}</span>
-      <span>0</span>
+      {#if columns.length > 0}
+        <span>{format(top)}</span>
+        <span>{format(top / 2)}</span>
+        <span>0</span>
+      {/if}
     </div>
-    <div class="bars">
+    <div class="bars" onpointerleave={() => (metrics.hovered = null)}>
       {#each columns as column, i (column.key)}
         <!-- A pointer's readout; the table below is the figures for assistive tech and keys. -->
-        <div class="column" data-tip={column.tip}>
+        <div
+          class="column"
+          class:marked={metrics.hovered === column.key}
+          data-tip={column.tip}
+          onpointerenter={(event) => {
+            if (event.pointerType !== "touch") metrics.hovered = column.key;
+          }}
+        >
           {#if style === "bars" && grouped}
             <div class="group">
               {#each series as item, k (item.key)}
@@ -122,6 +134,9 @@
             {/each}
           {/each}
         </svg>
+      {/if}
+      {#if metrics.loading}
+        <div class="reading"><span>Reading…</span></div>
       {/if}
     </div>
     <div class="axis mono">
@@ -298,9 +313,56 @@
     min-height: 1px;
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    .column:hover {
-      background: var(--selected-bg);
+  .column.marked {
+    background: var(--selected-bg);
+  }
+
+  /* A band sweeping across the plot. It waits a moment, so a quick read doesn't flash. */
+  .reading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: var(--text-1);
+    font-size: var(--font-sm);
+    pointer-events: none;
+    animation: reading-in var(--duration-fast) var(--ease-out) var(--duration-fast) backwards;
+  }
+
+  .reading::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--selected-bg), transparent);
+    animation: reading-sweep var(--duration-shimmer) var(--ease-in-out) infinite;
+  }
+
+  .reading span {
+    position: relative;
+    padding: var(--gap-2xs) var(--gap-sm);
+    background: var(--surface-1);
+  }
+
+  @keyframes reading-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes reading-sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reading,
+    .reading::before {
+      animation: none;
     }
   }
 

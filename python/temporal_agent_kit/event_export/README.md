@@ -165,8 +165,15 @@ task_queue = "my-agent"
 An agent's own queue will do, since its worker has the Activity already. The query therefore runs on the worker, with the connection and credentials the
 sink already has, and the server never opens the sink.
 
-- **A DuckLake sink** answers it, on a read-only connection of its own, so reading never blocks an
-  export.
+- **A DuckLake sink** answers it on a read-only connection and thread of its own, so reading never
+  blocks an export. It reads one report at a time, on up to 4 cores and with up to 512 MB of
+  memory for DuckDB (a larger report spills to temporary files), and stops one that isn't ready after
+  10 seconds, counting the wait for those ahead of it.
+- **Long turns count while they work.** A turn, message, model call or tool call counts in the window
+  it started in; a session counts in every window it did anything in. A DuckLake report reads only the
+  turns that did something in its window, so a short window stays fast as history grows.
+- **Requests share reports.** While a window's report is being read, everyone who asks for that
+  window gets it. The next request after that reads a new one.
 - **Your own sink** answers "unsupported" until you override it. Return a `MetricsReady` built from
   your store:
 

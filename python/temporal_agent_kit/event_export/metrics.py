@@ -22,7 +22,6 @@ class MetricsWindow(StrEnum):
     DAY = "24h"
     WEEK = "7d"
     MONTH = "30d"
-    ALL = "all"
 
 
 class TokenCounts(BaseModel):
@@ -104,9 +103,12 @@ class MetricsTotals(BaseModel):
     """The window at a glance."""
 
     sessions: int
+    """Sessions that did anything in the window, whenever they started."""
     turns: int
     running_turns: int
-    """Turns that started and have not ended (or whose end is not exported yet)."""
+    """Of ``turns``, those that have not ended (or whose end is not exported yet). A terminated
+    agent's turn never records an end, so turns from before the window are left out: they would
+    otherwise count as running forever."""
     subagent_turns: int
     messages: int
     message_errors: int
@@ -157,10 +159,11 @@ class AgentMetrics(BaseModel):
 
     agent_type: str
     sessions: int
-    """Sessions it was the root agent of."""
+    """Sessions it was the root agent of that did anything in the window."""
     subagent_runs: int
-    """Times it ran as a subagent: one per subagent workflow."""
+    """Times it ran as a subagent in the window: one per subagent workflow."""
     turns: int
+    """Turns that started in the window."""
     turn_duration: Percentiles | None
     messages: int
     message_errors: int
@@ -179,14 +182,16 @@ class DurationBin(BaseModel):
 
 
 class SessionMetrics(BaseModel):
-    """One session, its subagents included."""
+    """One session's work in the window, its subagents' included."""
 
     workflow_id: str
     agent_type: str
     started_at: float
+    """When the first turn it worked on in the window started, which can be before the window."""
     last_at: float
-    """When its last turn in the window started."""
+    """When the last one started."""
     turns: int
+    """The root agent's turns it worked on in the window."""
     subagents: int
     model_calls: int
     tokens: int
@@ -223,7 +228,7 @@ class MetricsReady(MetricsAnswerModel):
     status: Literal["ready"] = "ready"
     window: MetricsWindow
     since: float
-    """The window's start, in seconds since the epoch: for ``all``, the first bucket's."""
+    """The window's start, in seconds since the epoch."""
     until: float
     bucket_seconds: int
     pricing: str | None

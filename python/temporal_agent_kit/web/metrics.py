@@ -7,13 +7,12 @@ as the file viewer does for a mount, on the one task queue the registry names fo
 
 from __future__ import annotations
 
-import uuid
 from datetime import timedelta
 from typing import Annotated, Literal
 
 from pydantic import Field
 from temporalio.client import ActivityFailureError, Client
-from temporalio.common import RetryPolicy
+from temporalio.common import ActivityIDConflictPolicy, RetryPolicy
 from temporalio.exceptions import ApplicationError, TimeoutError, TimeoutType
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -30,7 +29,8 @@ from temporal_agent_kit.event_export.metrics_activity import (
 
 # A worker that polls picks the Activity up at once, unless all its slots are busy.
 _START_TIMEOUT = timedelta(seconds=5)
-_READ_TIMEOUT = timedelta(seconds=60)
+# A backstop: a DuckLake sink gives up sooner, and says why.
+_READ_TIMEOUT = timedelta(seconds=15)
 
 
 class MetricsNotConfigured(MetricsAnswerModel):
@@ -54,7 +54,10 @@ MetricsAnswer = Annotated[
 async def read_metrics(
     client: Client, task_queue: str | None, window: MetricsWindow
 ) -> MetricsAnswer:
-    """The report a worker on ``task_queue`` reads from its sink, or why there is none."""
+    """The report a worker on ``task_queue`` reads from its sink, or why there is none.
+
+    Requests for the same window while its report is being read share it, so the workers read at
+    most one report per window at a time, however many people have the page open."""
     if task_queue is None:
         return MetricsNotConfigured()
     source = f"task queue {task_queue}"
@@ -62,7 +65,8 @@ async def read_metrics(
         return await client.execute_activity(
             READ_METRICS_ACTIVITY,
             ReadMetricsInput(window=window),
-            id=f"read-metrics-{uuid.uuid4()}",
+            id=f"read-metrics-{task_queue}-{window}",
+            id_conflict_policy=ActivityIDConflictPolicy.USE_EXISTING,
             task_queue=task_queue,
             result_type=MetricsReport,  # type: ignore[arg-type]  # a union, which pydantic decodes
             schedule_to_start_timeout=_START_TIMEOUT,

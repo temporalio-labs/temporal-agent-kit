@@ -563,7 +563,7 @@ def create_agent_kit_app(
 
     @app.get("/api/metrics")
     async def metrics_route(window: MetricsWindow = MetricsWindow.WEEK):
-        """Deployment metrics over ``window`` (1h, 24h, 7d, 30d or all): sessions, turns, tokens
+        """Deployment metrics over ``window`` (1h, 24h, 7d or 30d): sessions, turns, tokens
         and cost over time, and by model, tool and agent type. A worker on the registry's metrics
         task queue reads them from its event sink; otherwise the answer's ``status`` says why
         there are none."""

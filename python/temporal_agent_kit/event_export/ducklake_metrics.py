@@ -1,5 +1,9 @@
 """The metrics report over a DuckLake sink's span views: one aggregate query per section.
 
+A turn, message, model call or tool call counts in the window it started in. A session counts in
+every window it did anything in, so one long turn keeps its session in the report. Only the turns
+that did something in the window are read, each of them whole, however long ago it started.
+
 A lake in another sink schema version's layout is reported as such rather than read, because its
 tables may not mean what these queries assume.
 """
@@ -33,7 +37,12 @@ from temporal_agent_kit.event_export.metrics import (
     ToolMetrics,
     TurnMetrics,
 )
-from temporal_agent_kit.event_export.sink_schema import SCHEMA_VERSION_TABLE, sink_schema_version
+from temporal_agent_kit.event_export.sink_schema import (
+    SCHEMA_VERSION_TABLE,
+    sink_schema,
+    sink_schema_version,
+    views_sql,
+)
 
 if TYPE_CHECKING:
     import duckdb
@@ -80,7 +89,8 @@ def read_report(
     return _report(con, window, now)
 
 
-# Shared CTEs. `$since` bounds every span by when it started.
+# Shared CTEs. `$since` bounds every span by when it started: `turns` also holds the active turns
+# that started before it.
 _SUBAGENT_WORKFLOWS = """
 subagent_workflows AS (
     SELECT DISTINCT namespace, subagent_workflow_id AS workflow_id FROM subagent_started
@@ -152,22 +162,91 @@ class _Query:
         return row
 
 
-def _window(q: _Query, window: MetricsWindow, now: float) -> tuple[float, int]:
-    """The window's start and its bucket size. ``all`` starts at the first turn, in buckets of a
-    day, or a week once that is more than 90 of them."""
-    if window is not MetricsWindow.ALL:
-        bucket = _BUCKET_SECONDS[window]
-        since = now - _WINDOW_SECONDS[window]
-        # Whole buckets, so a bucket means the same hours from one load to the next.
-        return math.floor(since / bucket) * bucket, bucket
-    (first,) = q.one("SELECT min(epoch(started_at)) FROM turns")
-    first = now if first is None else float(first)
-    bucket = 86_400 if now - first <= 90 * 86_400 else 7 * 86_400
-    return math.floor(first / bucket) * bucket, bucket
+def _window(window: MetricsWindow, now: float) -> tuple[int, int]:
+    """The window's start and its bucket size."""
+    bucket = _BUCKET_SECONDS[window]
+    # Whole buckets, so a bucket means the same hours from one load to the next.
+    return math.floor((now - _WINDOW_SECONDS[window]) / bucket) * bucket, bucket
+
+
+_TURN_KEY = "namespace, workflow_id, first_execution_run_id, turn_id"
+
+# The turns with an event since {since}, and the turns above them in their subagent trees: an
+# agent waiting for its subagent is at work, though it publishes nothing.
+_ACTIVE_TURNS = f"""
+CREATE OR REPLACE TEMP TABLE active_turns AS
+WITH RECURSIVE active AS (
+    SELECT {_TURN_KEY}, turn_number FROM events
+    WHERE ts >= to_timestamp({{since}}) AND turn_id IS NOT NULL
+    UNION
+    SELECT l.namespace, l.parent_workflow_id, l.parent_first_execution_run_id, l.parent_turn_id,
+        l.parent_turn_number
+    FROM active a
+    JOIN turn_links l ON l.namespace = a.namespace AND l.child_workflow_id = a.workflow_id
+        AND l.child_turn_number = a.turn_number
+)
+SELECT DISTINCT {_TURN_KEY} FROM active
+"""
+
+# Read whole, whatever the window: which workflows are subagents, and who dispatched each of their turns.
+_WHOLE_TABLES = ("subagent_started", "turn_links")
+
+# The events a turn can have from before it started: a queued message's admission.
+_BEFORE_THE_TURN = ("message_accepted",)
+
+# The views the report reads more than once, and their columns that hold content, which it never
+# reads and which can be large.
+_VIEWS = {
+    "turns": (),
+    "turn_ancestry": (),
+    "messages": ("payload", "output"),
+    "model_calls": (),
+    "tool_calls": ("tool_input", "tool_output"),
+}
+
+_REPORT_DATABASE = "memory"
+"""The connection's own in-memory database, which holds the report's views."""
+
+
+def _load_active_turns(con: duckdb.DuckDBPyConnection, since: int) -> None:
+    """Make the names of the lake's event tables and span views mean the active turns' events
+    and spans, for the rest of the connection.
+
+    ``_VIEWS`` are stored, because pairing up a span's events is most of a report's work and
+    would otherwise be done again for every query.
+    """
+    [lake] = con.execute("SELECT current_database()").fetchone() or [None]
+    con.execute(_ACTIVE_TURNS.format(since=since))
+    row = con.execute(
+        f"SELECT epoch(min(ts)) FROM turn_started SEMI JOIN active_turns USING ({_TURN_KEY})"
+    ).fetchone()
+    # Lets the lake skip the files of days before any active turn.
+    oldest = since if row is None or row[0] is None else min(since, math.floor(row[0]))
+    con.execute(f"USE {_REPORT_DATABASE}")
+    schema = sink_schema()
+    for table in (schema.turn_links, *schema.event_tables):
+        source = f"SELECT * FROM {lake}.main.{table.name}"
+        if table.name not in _WHOLE_TABLES:
+            earlier = f"ts < to_timestamp({since})"
+            if table.name not in _BEFORE_THE_TURN:
+                earlier += f" AND ts >= to_timestamp({oldest})"
+            source = (
+                f"{source} WHERE ts >= to_timestamp({since}) UNION ALL "
+                f"{source} SEMI JOIN active_turns USING ({_TURN_KEY}) WHERE {earlier}"
+            )
+        con.execute(f"CREATE OR REPLACE VIEW {table.name} AS {source}")
+    con.execute(views_sql())
+    for view, content in _VIEWS.items():
+        exclude = f"EXCLUDE ({', '.join(content)}) " if content else ""
+        con.execute(
+            f"CREATE OR REPLACE TEMP TABLE {view} AS "
+            f"SELECT * {exclude}FROM {_REPORT_DATABASE}.main.{view}"
+        )
 
 
 def _report(con: duckdb.DuckDBPyConnection, window: MetricsWindow, now: float) -> MetricsReady:
-    since, bucket = _window(_Query(con, 0.0), window, now)
+    since, bucket = _window(window, now)
+    _load_active_turns(con, since)
     q = _Query(con, since)
     model_costs, pricing = _price_calls(q, [])
     models = _models(q, model_costs)
@@ -308,23 +387,23 @@ def _totals(q: _Query, cost_usd: float | None) -> MetricsTotals:
     sessions, turns, running, subagent_turns, p50, p95, top = q.one(
         f"""
         WITH {_SUBAGENT_WORKFLOWS},
-        windowed AS (
-            SELECT t.*, s.workflow_id IS NOT NULL AS is_subagent
+        placed AS (
+            SELECT t.*, s.workflow_id IS NOT NULL AS is_subagent,
+                t.started_at >= to_timestamp($since) AS started
             FROM turns t
             LEFT JOIN subagent_workflows s USING (namespace, workflow_id)
-            WHERE t.started_at >= to_timestamp($since)
         )
         SELECT
             count(DISTINCT (namespace, workflow_id, first_execution_run_id))
                 FILTER (NOT is_subagent),
-            count(*) FILTER (NOT is_subagent),
-            count(*) FILTER (NOT is_subagent AND ended_at IS NULL),
-            count(*) FILTER (is_subagent),
+            count(*) FILTER (started AND NOT is_subagent),
+            count(*) FILTER (started AND NOT is_subagent AND ended_at IS NULL),
+            count(*) FILTER (started AND is_subagent),
             -- A root turn's duration already spans its subagents' turns.
-            quantile_cont(epoch(duration), 0.5) FILTER (NOT is_subagent),
-            quantile_cont(epoch(duration), 0.95) FILTER (NOT is_subagent),
-            max(epoch(duration)) FILTER (NOT is_subagent)
-        FROM windowed
+            quantile_cont(epoch(duration), 0.5) FILTER (started AND NOT is_subagent),
+            quantile_cont(epoch(duration), 0.95) FILTER (started AND NOT is_subagent),
+            max(epoch(duration)) FILTER (started AND NOT is_subagent)
+        FROM placed
         """
     )
     messages, message_errors = q.one(
@@ -346,11 +425,7 @@ def _totals(q: _Query, cost_usd: float | None) -> MetricsTotals:
         "count(*) FILTER (outcome = 'cancelled') FROM tool_calls "
         "WHERE coalesce(requested_at, started_at) >= to_timestamp($since)"
     )
-    (max_depth,) = q.one(
-        "SELECT coalesce(max(depth), 0) FROM turn_ancestry a "
-        "JOIN turns t USING (namespace, workflow_id, first_execution_run_id, turn_id) "
-        "WHERE t.started_at >= to_timestamp($since)"
-    )
+    (max_depth,) = q.one("SELECT coalesce(max(depth), 0) FROM turn_ancestry")
     return MetricsTotals(
         sessions=int(sessions),
         turns=int(turns),
@@ -406,10 +481,7 @@ def _activity(q: _Query, since: float, bucket: int, now: float) -> list[Activity
         f"""
         WITH {_SUBAGENT_WORKFLOWS},
         roots AS (
-            SELECT t.*,
-                started_at = min(started_at) OVER (
-                    PARTITION BY namespace, workflow_id, first_execution_run_id
-                ) AS opens_session
+            SELECT t.*, turn_number = 1 AS opens_session
             FROM turns t
             LEFT JOIN subagent_workflows s USING (namespace, workflow_id)
             WHERE s.workflow_id IS NULL
@@ -429,7 +501,7 @@ def _activity(q: _Query, since: float, bucket: int, now: float) -> list[Activity
         f"""
         WITH {_CALL_TOKENS}
         SELECT {index("started_at")} AS i, model, count(*), {_TOKEN_SUMS}
-        FROM calls GROUP BY i, model
+        FROM calls GROUP BY i, model ORDER BY i, model
         """,
         bucket=bucket,
     ):
@@ -478,7 +550,7 @@ def _activity(q: _Query, since: float, bucket: int, now: float) -> list[Activity
         )
         SELECT {index("started_at")} AS i, agent_type, count(*),
             {_percentiles("seconds", "turn")}
-        FROM timed GROUP BY i, agent_type
+        FROM timed GROUP BY i, agent_type ORDER BY i, agent_type
         """,
         bucket=bucket,
     ):
@@ -526,7 +598,7 @@ def _tools(q: _Query) -> list[ToolMetrics]:
             count(*) FILTER (outcome = 'error'),
             count(*) FILTER (outcome = 'cancelled'),
             {_percentiles("epoch(duration)", "latency")},
-            mode(error) FILTER (outcome = 'error')
+            mode(error ORDER BY error) FILTER (outcome = 'error')
         FROM tool_calls
         WHERE coalesce(requested_at, started_at) >= to_timestamp($since)
         GROUP BY tool_name
@@ -548,6 +620,7 @@ def _tools(q: _Query) -> list[ToolMetrics]:
 
 
 def _agents(q: _Query) -> list[AgentMetrics]:
+    started_duration = "CASE WHEN t.started_at >= to_timestamp($since) THEN epoch(t.duration) END"
     rows = q.rows(
         f"""
         WITH {_SUBAGENT_WORKFLOWS}, {_CALL_TOKENS},
@@ -557,11 +630,10 @@ def _agents(q: _Query) -> list[AgentMetrics]:
                     FILTER (s.workflow_id IS NULL) AS sessions,
                 count(DISTINCT (t.namespace, t.workflow_id, t.first_execution_run_id))
                     FILTER (s.workflow_id IS NOT NULL) AS subagent_runs,
-                count(*) AS turns,
-                {_percentiles("epoch(t.duration)", "turn")}
+                count(*) FILTER (t.started_at >= to_timestamp($since)) AS turns,
+                {_percentiles(started_duration, "turn")}
             FROM turns t
             LEFT JOIN subagent_workflows s USING (namespace, workflow_id)
-            WHERE t.started_at >= to_timestamp($since)
             GROUP BY t.agent_type
         ),
         msgs AS (
@@ -673,7 +745,6 @@ def _top_sessions(q: _Query) -> list[SessionMetrics]:
                 count(*) FILTER (p.workflow_id = session_workflow_id) AS turns,
                 count(DISTINCT p.workflow_id) - 1 AS subagents
             FROM placed p
-            WHERE started_at >= to_timestamp($since)
             GROUP BY ALL
         ),
         session_calls AS (
@@ -710,7 +781,7 @@ def _top_sessions(q: _Query) -> list[SessionMetrics]:
             AND t.session_workflow_id = s.session_workflow_id
             AND t.session_first_execution_run_id = s.session_first_execution_run_id
         WHERE s.turns > 0
-        ORDER BY coalesce(c.tokens, 0) DESC, s.started_at DESC
+        ORDER BY coalesce(c.tokens, 0) DESC, s.started_at DESC, s.session_workflow_id
         LIMIT $limit
         """,
         limit=_TOP_SESSIONS,
@@ -776,7 +847,7 @@ def _slowest_turns(q: _Query) -> list[TurnMetrics]:
             LEFT JOIN subagent_workflows s USING (namespace, workflow_id)
             WHERE t.started_at >= to_timestamp($since) AND s.workflow_id IS NULL
                 AND t.duration IS NOT NULL
-            ORDER BY t.duration DESC
+            ORDER BY t.duration DESC, t.workflow_id, t.turn_number
             LIMIT $limit
         ),
         tree AS (
@@ -822,7 +893,7 @@ def _slowest_turns(q: _Query) -> list[TurnMetrics]:
         LEFT JOIN tools t ON t.namespace = s.namespace AND t.session_workflow_id = s.workflow_id
             AND t.session_first_execution_run_id = s.first_execution_run_id
             AND t.root_turn_id = s.turn_id
-        ORDER BY s.duration DESC
+        ORDER BY s.duration DESC, s.workflow_id, s.turn_number
         """,
         limit=_SLOWEST_TURNS,
     )

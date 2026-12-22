@@ -14,7 +14,7 @@
     const tokens = tokenTotal(t.tokens);
     const unpriced = report.models.filter((m) => m.cost_usd === null && m.calls > 0).length;
     return [
-      { label: "Sessions", value: compact(t.sessions), tone: "strong", note: "Sessions whose root agent had a turn in the window" },
+      { label: "Sessions", value: compact(t.sessions), tone: "strong", note: "Sessions that did anything in the window, whenever they started" },
       {
         label: "Turns",
         value: compact(t.turns),
@@ -128,6 +128,16 @@
 </script>
 
 <MetricsFrame {api} chartStyles>
+  {#snippet reading()}
+    <div class="room">
+      <div class="charts">
+        {#each ["Tokens", "Cost", "Turns", "Tool calls"] as title (title)}
+          <ColumnChart {title} columns={[]} series={[]} format={compact} />
+        {/each}
+        <div class="wide"><ColumnChart title="Turn time by agent type" columns={[]} series={[]} format={seconds} /></div>
+      </div>
+    </div>
+  {/snippet}
   {#snippet children(report: MetricsReady)}
     {@const series = activityColumns(report)}
     {@const t = report.totals}

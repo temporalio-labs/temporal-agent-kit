@@ -23,6 +23,8 @@ describe("the metrics panes on a month of sessions", () => {
     metrics.window = "30d";
     metrics.chartStyle = "lines";
     metrics.error = null;
+    metrics.loading = false;
+    metrics.hovered = null;
     metrics.report = metricsFixture("30d", NOW);
   });
 
@@ -42,7 +44,8 @@ describe("the metrics panes on a month of sessions", () => {
 
   it("orders the window picker and marks the window on screen", () => {
     const body = html(MetricsActivity);
-    assert.match(body, /aria-label="Window"[\s\S]*?1h[\s\S]*?24h[\s\S]*?7 days[\s\S]*?aria-pressed="true"[^>]*>[\s\S]*?30 days[\s\S]*?All/);
+    assert.match(body, /aria-label="Window"[\s\S]*?1h[\s\S]*?24h[\s\S]*?7 days[\s\S]*?aria-pressed="true"[^>]*>[\s\S]*?30 days/);
+    assert.doesNotMatch(body, />\s*All\s*</, "30 days is the longest window");
   });
 
   it("draws lines until bars are picked, then stacked bars and each model's breakdown", () => {
@@ -58,6 +61,24 @@ describe("the metrics panes on a month of sessions", () => {
     assert.match(bars, /class="group/, "turn times stand side by side: medians don't add up");
     assert.doesNotMatch(bars, />Tokens by model</);
     assert.doesNotMatch(html(MetricsSessions, { onOpenSession() {} }), /Chart style/, "the histogram stays bars");
+  });
+
+  it("marks the hovered moment on every chart over time", () => {
+    assert.doesNotMatch(html(MetricsActivity), /class="column[^"]*marked/);
+    metrics.hovered = String(metrics.report.activity[3].start);
+    const body = html(MetricsActivity);
+    assert.equal(body.match(/class="column[^"]*marked/g)?.length, 7, "one column on each of the seven charts");
+    assert.doesNotMatch(html(MetricsSessions), /class="column[^"]*marked/, "a histogram's bins are not moments");
+  });
+
+  it("says on each chart that a new report is being read, over the last one", () => {
+    assert.doesNotMatch(html(MetricsActivity), /Reading…/);
+    metrics.loading = true;
+    const body = html(MetricsActivity);
+    assert.equal(body.match(/class="reading/g)?.length, 7);
+    assert.match(body, /class="scroll[^"]*stale/);
+    assert.match(body, /<polyline/, "the last report stays on screen");
+    assert.match(html(MetricsTools), /class="scroll[^"]*stale/);
   });
 
   it("times each agent type's turns from the message that opened them", () => {
@@ -115,6 +136,7 @@ describe("the metrics panes on a month of sessions", () => {
 describe("the metrics panes with nothing to draw", () => {
   beforeEach(() => {
     metrics.error = null;
+    metrics.loading = false;
   });
 
   it("say no worker has exported yet, and how to fill the sink", () => {
@@ -152,6 +174,11 @@ describe("the metrics panes with nothing to draw", () => {
   it("say they are reading before the first report arrives", () => {
     metrics.report = null;
     assert.match(html(MetricsSessions), /Reading the metrics…/);
+    metrics.loading = true;
+    const body = html(MetricsActivity);
+    assert.equal(body.match(/<figure class="chart[^>]*aria-busy="true"/g)?.length, 5, "its charts, empty and loading");
+    assert.equal(body.match(/class="reading/g)?.length, 5);
+    assert.doesNotMatch(body, /class="scroll[^"]*stale/);
   });
 });
 
