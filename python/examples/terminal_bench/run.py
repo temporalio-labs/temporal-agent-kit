@@ -13,7 +13,7 @@ from pydantic_ai.durable_exec.temporal import AgentPlugin, PydanticAIPlugin
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from examples.terminal_bench.evaluators import CargoFlightDispatchEvals
+from examples.terminal_bench.evaluators import CargoFlightDispatchEvals, grade_cargo_flight_dispatch
 from examples.terminal_bench.modal_sandbox import CREATED_SANDBOXES, SandboxActivities
 from examples.terminal_bench.workflow import CODING_AGENT, CodingAgent
 from temporal_agent_kit.evals import (
@@ -87,7 +87,12 @@ async def run(args: argparse.Namespace) -> None:
             activities=[SandboxActivities().create_trial_sandbox],
             plugins=[AgentPlugin(CODING_AGENT)],
         ),
-        Worker(eval_client, task_queue=EVAL_QUEUE, workflows=[CargoFlightDispatchEvals]),
+        Worker(
+            eval_client,
+            task_queue=EVAL_QUEUE,
+            workflows=[CargoFlightDispatchEvals],
+            activities=[grade_cargo_flight_dispatch],
+        ),
     ):
         handle = await client.start_workflow(
             AgentExperiment.run, build_request(args.model),

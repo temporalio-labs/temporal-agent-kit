@@ -1,0 +1,13 @@
+load("//bazel:pytest.bzl", "agent_kit_pytest_test")
+
+agent_kit_pytest_test(
+    name = "test_pytest_report",
+    srcs = ["test_pytest_report.py"],
+    imports = ["../../.."],
+    deps = [
+        "//python/examples/terminal_bench:evaluators",
+        "//python/temporal_agent_kit/evals:eval_workflow",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+    ],
+)
