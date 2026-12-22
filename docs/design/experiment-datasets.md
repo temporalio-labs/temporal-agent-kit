@@ -20,8 +20,8 @@ agent that runs them needs its own copy.
 
 Goals:
 
-- **One dataset, any agent.** A dataset says what each task asks, which suite scores it, and what
-  running it takes. It names no agent and no handler.
+- **One dataset, any agent.** A dataset says what each task asks and what running it takes. It names
+  no agent and no handler.
 - **Harbor's task folders load unchanged.** `instruction.md`, `task.toml` and `environment/` mean
   what they mean there. A prompt-only task is a folder with an `instruction.md`.
 - **Catch every mistake before the first trial, all at once.** The error names each broken task.
@@ -45,8 +45,9 @@ request = (
         agent=SupportAgent,
         handler=SupportAgent.ask,
         agent_task_queue="support",
+        default_eval_suite=ShortAnswerEvals,
+        default_eval_task_queue="support-evals",  # optional
     )
-    .eval_suite(ShortAnswerEvals, task_queue="support-evals")  # optional, once per suite
     .variant(AgentVariant(id="baseline"))
     .build()
 )
@@ -63,7 +64,8 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   "agent_task_queue": "support",
   "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
   "task_input": {"handler": "ask", "instruction_field": "text", "init_data_fields": []},
-  "eval_task_queues": {"ShortAnswerEvals": "support-evals"},
+  "default_eval_suite": "ShortAnswerEvals",
+  "default_eval_task_queue": "support-evals",
   "variants": [{"id": "baseline"}]
 }
 ```
@@ -81,8 +83,9 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   experiment itself enforces only the time limits.
 - **The handler is typed.** A type checker rejects a handler from another agent class, and the
   builder rejects one that isn't an `@agent.accepts` method with a single string field.
-- **The dataset picks the suites.** A task names its own, or uses the dataset's default. The builder
-  only says which queue a suite's worker polls, which depends on the deployment.
+- **The experiment picks the suite, and a task can override it.** A dataset made elsewhere names no
+  suite of ours, so the builder takes a `default_eval_suite`, as `ExperimentBuilder` does. A task's
+  `[eval]` can name another, and holds the params that differ from task to task.
 - **A `Task` has the shape of `task.toml`.** Its `eval`, `environment`, `agent` and `verifier` are
   the file's tables, so the file is validated as a `Task` and an error names the field as its
   author wrote it. Harbor's other tables and `[verifier]` fields are ignored. An unknown field in
@@ -93,8 +96,8 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 
 `AgentExperiment` prepares a dataset before its first trial:
 
-1. `agentkit.eval.read_dataset` returns the manifest: the dataset's name, version, source revision,
-   default suite, and a reference to each task.
+1. `agentkit.eval.read_dataset` returns the manifest: the dataset's name, version and source
+   revision, and a reference to each task.
 2. `agentkit.eval.load_dataset_task` loads each task, up to `max_concurrency` at a time.
 3. `agentkit.eval.validate_suite` checks the params of a suite's tasks, once per suite, on the queue
    that suite's worker polls. Only that worker has the suite's code.
@@ -144,7 +147,7 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 
 | Alternative | Why not |
 | --- | --- |
-| `ExperimentBuilder.from_dataset(...)` | A constructor on one class that returns another. `ExperimentBuilder` is generic over the default suite's params, which a dataset experiment doesn't have. |
+| `ExperimentBuilder.from_dataset(...)` | A constructor on one class that returns another. `ExperimentBuilder` is generic over the default suite's params, which type its `task()` calls. A dataset experiment has none. |
 | Loading tasks in `build()` | The caller may not have the dataset, or the loader. A reference also works unchanged from any client. |
 | Loading each task at its first trial | A broken task shows up partway through a run that has already cost money. |
 | The handler in the dataset | Ties the dataset to one agent's method names. |
@@ -152,7 +155,7 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 | Scoring such a task as a failure | Mixes what the agent can't be given with what it got wrong. |
 | The sandbox in the agent's init data | Every agent would have to declare the same field. |
 | All of `[agent]` in one init data field | A production agent would carry a field that only experiments set. |
-| A default suite on `DatasetExperimentBuilder` | The caller could change how a dataset is scored, and two results on the same dataset would stop being comparable. |
+| A default suite in `dataset.toml` | Datasets made elsewhere don't have one, so the builder needs a default anyway. The cost is that two experiments can score one dataset differently; each one's input records its default suite. |
 
 ## Compatibility and migration
 
@@ -166,6 +169,9 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 
 ## Open questions
 
+- **Scoring with a task's own tests.** Harbor keeps each task's checks in its `tests/` folder. A suite
+  isn't told which task it scores or where that folder is, so one suite can't run them for a whole
+  dataset such as Terminal-Bench.
 - **A digest for folders.** Two results from the same folder can't be told apart when its files
   changed in between. History holds the instructions but not the contents of `environment/`. A
   digest over the task folders would close this for every loader.

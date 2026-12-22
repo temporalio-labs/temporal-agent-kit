@@ -47,9 +47,6 @@ class DatasetManifest(BaseModel, Generic[LoaderData]):
     version: str | None = Field(default=None, min_length=1)
     # The exact revision read, such as a commit SHA. ``None`` when the source has none.
     source_revision: str | None = Field(default=None, min_length=1)
-    # The Workflow Type of the suite that scores tasks naming none. ``None`` when every task must
-    # name its own.
-    default_eval_suite: str | None = Field(default=None, min_length=1)
     tasks: tuple[TaskRef[LoaderData], ...] = Field(default=(), strict=False)
 
 
@@ -59,7 +56,7 @@ class TaskEval(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    # The Workflow Type of the suite that scores it. ``None`` for the dataset's default.
+    # The Workflow Type of the suite that scores it. ``None`` for the experiment's default.
     suite: str | None = Field(default=None, min_length=1)
     # The suite's params, as JSON. ``None`` for the suite's own defaults.
     params: dict[str, JsonValue] | None = None

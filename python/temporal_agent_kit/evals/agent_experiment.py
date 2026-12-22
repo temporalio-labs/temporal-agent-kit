@@ -197,13 +197,10 @@ class AgentExperimentInput(BaseModel):
             raise ValueError("Specify exactly one of tasks or dataset")
         if (self.dataset is None) != (self.task_input is None):
             raise ValueError("task_input is required with a dataset, and only with one")
+        if self.default_eval_suite is None and self.default_eval_task_queue is not None:
+            raise ValueError("default_eval_task_queue requires a default_eval_suite")
         tasks = self.tasks
         if tasks is None:
-            if self.default_eval_suite or self.default_eval_task_queue:
-                raise ValueError(
-                    "Set the default eval suite in the dataset and route it by name in "
-                    "eval_task_queues"
-                )
             return self
         if len({task.id for task in tasks}) != len(tasks):
             raise ValueError("experiment task IDs must be unique")
@@ -211,19 +208,18 @@ class AgentExperimentInput(BaseModel):
             missing = [task.id for task in tasks if task.eval_suite is None]
             if missing:
                 raise ValueError(f"tasks missing an eval suite: {', '.join(missing)}")
-            if self.default_eval_task_queue is not None:
-                raise ValueError("default_eval_task_queue requires a default_eval_suite")
         used = {task.eval_suite for task in tasks if task.eval_suite is not None}
         unused = sorted(set(self.eval_task_queues) - used)
         if unused:
             raise ValueError(f"eval_task_queues names suites no task uses: {', '.join(unused)}")
         return self
 
-    def eval_task_queue(self, task: ExperimentTask) -> str | None:
-        """The task queue of the suite that scores ``task``: ``None`` for the experiment's own."""
-        if task.eval_suite is not None and task.eval_suite in self.eval_task_queues:
-            return self.eval_task_queues[task.eval_suite]
-        if task.eval_suite is None or task.eval_suite == self.default_eval_suite:
+    def eval_task_queue(self, suite: str | None) -> str | None:
+        """The task queue of ``suite``, or of the default suite for ``None``. ``None`` is the
+        experiment's own."""
+        if suite is not None and suite in self.eval_task_queues:
+            return self.eval_task_queues[suite]
+        if suite is None or suite == self.default_eval_suite:
             return self.default_eval_task_queue
         return None
 
@@ -527,10 +523,10 @@ class AgentExperiment:
         for task in loaded:
             if task is None:
                 continue
-            suite = task.eval.suite or manifest.default_eval_suite
+            suite = task.eval.suite or request.default_eval_suite
             if suite is None:
                 problems[task.id].append(
-                    "names no eval suite, and the dataset has no default suite"
+                    "names no eval suite, and the experiment has no default_eval_suite"
                 )
             else:
                 params_by_suite.setdefault(suite, {})[task.id] = task.eval.params
@@ -570,7 +566,7 @@ class AgentExperiment:
             )
 
         async def validate(suite: str, params: dict[str, dict[str, JsonValue] | None]) -> None:
-            queue = request.eval_task_queues.get(suite) or workflow.info().task_queue
+            queue = request.eval_task_queue(suite) or workflow.info().task_queue
             try:
                 errors = await workflow.execute_activity(
                     VALIDATE_EVAL_SUITE_ACTIVITY,
@@ -717,7 +713,7 @@ class AgentExperiment:
                         trial_uuid=trial.ref.trial_uuid,
                     ),
                     id=f"{trial_id}/eval",
-                    task_queue=request.eval_task_queue(task),
+                    task_queue=request.eval_task_queue(task.eval_suite),
                     result_type=EvalSuiteResult,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                     execution_timeout=timeouts.eval,

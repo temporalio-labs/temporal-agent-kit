@@ -184,8 +184,9 @@ class DatasetExperimentBuilder:
     """Build a wire request that runs an agent on a dataset's tasks.
 
     ``handler`` is the agent's ``@agent.accepts`` method that takes each task's instruction, in an
-    input model with exactly one string field. The dataset's tasks and params are checked when the
-    experiment starts, before its first trial."""
+    input model with exactly one string field. ``default_eval_suite`` scores the tasks that name no
+    suite of their own. The dataset's tasks and params are checked when the experiment starts,
+    before its first trial."""
 
     def __init__(
         self,
@@ -194,6 +195,8 @@ class DatasetExperimentBuilder:
         agent: type[_AgentT],
         handler: Callable[Concatenate[_AgentT, ...], Awaitable[BaseModel]],
         agent_task_queue: str,
+        default_eval_suite: type[EvalSuite[Any]] | None = None,
+        default_eval_task_queue: str | None = None,
         repetitions: int = 1,
         max_concurrency: int = 4,
         load_timeout_seconds: int = 300,
@@ -221,6 +224,10 @@ class DatasetExperimentBuilder:
             instruction_field=_instruction_field(accepted.input_type),
             init_data_fields=[key for key in init_fields if key is not None],
         )
+        self._default_suite = (
+            _suite_spec(default_eval_suite)[0] if default_eval_suite is not None else None
+        )
+        self._default_task_queue = default_eval_task_queue
         self._repetitions = repetitions
         self._max_concurrency = max_concurrency
         self._load_timeout_seconds = load_timeout_seconds
@@ -231,8 +238,13 @@ class DatasetExperimentBuilder:
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
         """Run ``suite`` on ``task_queue``, the queue its worker polls, for the tasks that select
-        it. A suite not given here runs on the experiment's own task queue."""
+        it. A suite not given here runs on the experiment's own task queue; the default suite takes
+        ``default_eval_task_queue`` instead."""
         name, _ = _suite_spec(suite)
+        if name == self._default_suite:
+            raise ValueError(
+                f"{suite.__qualname__} is the default suite: set default_eval_task_queue instead"
+            )
         self._eval_task_queues[name] = task_queue
         return self
 
@@ -246,6 +258,8 @@ class DatasetExperimentBuilder:
             agent_task_queue=self._agent_task_queue,
             dataset=self._ref,
             task_input=self._task_input,
+            default_eval_suite=self._default_suite,
+            default_eval_task_queue=self._default_task_queue,
             eval_task_queues=dict(self._eval_task_queues),
             variants=list(self._variants),
             repetitions=self._repetitions,

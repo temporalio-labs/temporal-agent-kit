@@ -21,10 +21,6 @@ class _DatasetInfo(BaseModel):
     version: str | None = Field(default=None, min_length=1)
 
 
-class _DatasetEval(BaseModel, extra="forbid"):
-    default_suite: str | None = Field(default=None, min_length=1)
-
-
 class _TaskEntry(BaseModel):
     name: str = Field(min_length=1)
     path: str | None = Field(default=None, min_length=1)
@@ -34,7 +30,6 @@ class _DatasetToml(BaseModel):
     """The tables of ``dataset.toml`` an experiment uses. The others are ignored."""
 
     dataset: _DatasetInfo = _DatasetInfo()
-    eval: _DatasetEval = _DatasetEval()
     tasks: list[_TaskEntry] = Field(default=[], min_length=1)
 
 
@@ -45,7 +40,6 @@ def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifes
         return DatasetManifest(
             name=settings.dataset.name or default_name,
             version=settings.dataset.version,
-            default_eval_suite=settings.eval.default_suite,
             tasks=tuple(map(_task_ref, settings.tasks)),
         )
 

@@ -128,7 +128,6 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
         name=manifest.name,
         version=manifest.version,
         source_revision=revision,
-        default_eval_suite=manifest.default_eval_suite,
         tasks=tuple(tasks),
     )
 

@@ -435,8 +435,8 @@ Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can f
 ### Run a dataset
 
 A **dataset** is a set of tasks kept outside the experiment's code, in a folder or a Git
-repository. It says what each task asks, which suite scores it, and what running it takes. It names
-no agent, so the same dataset runs with any.
+repository. It says what each task asks and what running it takes. It names no agent, so the same
+dataset runs with any.
 
 Use `DatasetExperimentBuilder` to run an agent on one:
 
@@ -456,8 +456,9 @@ request = (
         agent=SupportAgent,
         handler=SupportAgent.ask,
         agent_task_queue="support",
+        default_eval_suite=ShortAnswerEvals,
+        default_eval_task_queue="support-evals",
     )
-    .eval_suite(ShortAnswerEvals, task_queue="support-evals")
     .variant(AgentVariant(id="baseline"))
     .build()
 )
@@ -467,9 +468,11 @@ result = await client.execute_workflow(
 ```
 
 `handler` is the agent's `@agent.accepts` method that takes each task's instruction. Its input
-must have exactly one field, a string. `repetitions`, `max_concurrency`, `trial_timeout_seconds`
-and variants work as they do for [inline tasks](#experiment-inputs). A suite runs on the
-experiment's own task queue unless `.eval_suite(Suite, task_queue=...)` gives another.
+must have exactly one field, a string.
+
+`default_eval_suite` scores every task that [names no suite of its own](#lay-out-the-files). A
+dataset made elsewhere names none, so it needs one. The other options, variants and suite task
+queues work as they do for [inline tasks](#experiment-inputs).
 
 The experiment worker reads the dataset through a loader. Pass one to `AgentKitPlugin`, and
 register each suite and its evaluators on the worker that runs them:
@@ -490,9 +493,9 @@ eval_plugin = AgentKitPlugin(evaluators=ShortAnswerEvals.evaluators)
 #### Lay out the files
 
 Each task is a folder with its prompt in `instruction.md` and, when it needs any, its settings in
-`task.toml`. An optional `dataset.toml` at the root has the dataset's metadata, its default suite,
-and an explicit task list. Without a list, every folder directly inside with an `instruction.md`
-or `task.toml` is a task, in name order.
+`task.toml`. An optional `dataset.toml` at the root has the dataset's metadata and an explicit task
+list. Without a list, every folder directly inside with an `instruction.md` or `task.toml` is a
+task, in name order.
 
 ```text
 support/
@@ -510,9 +513,6 @@ support/
 name = "support-regressions"
 version = "1"
 
-[eval]
-default_suite = "ShortAnswerEvals"
-
 [[tasks]]
 name = "food-options"
 
@@ -521,7 +521,7 @@ name = "org/travel"
 path = "travel-options"
 ```
 
-A task without a suite of its own uses `default_suite`. Name suites by Workflow Type.
+A task can name a suite of its own, by Workflow Type, and set params for the suite that scores it:
 
 ```toml
 # travel-options/task.toml
@@ -669,7 +669,6 @@ class SupportDatasetLoader:
             raise ValueError(f"Unknown dataset: {ref.uri}")
         return DatasetManifest(
             name="support",
-            default_eval_suite="ShortAnswerEvals",
             tasks=(TaskRef(id="brief", uri="memory:support/brief"),),
         )
 

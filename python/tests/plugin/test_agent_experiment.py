@@ -731,7 +731,7 @@ def test_each_suite_runs_on_its_listed_queue_or_the_experiments(task_suite, expe
     )
 
     assert request.tasks is not None
-    assert request.eval_task_queue(request.tasks[0]) == expected
+    assert request.eval_task_queue(request.tasks[0].eval_suite) == expected
 
 
 @pytest.mark.parametrize(
@@ -1344,10 +1344,12 @@ def test_builder_summary_names_effective_shared_suite():
         (
             {
                 "tasks": None,
+                "default_eval_suite": None,
+                "default_eval_task_queue": "evals",
                 "dataset": {"uri": "file:///srv/evals/support"},
                 "task_input": {"handler": "reply_to_prompt", "instruction_field": "text"},
             },
-            "Set the default eval suite in the dataset",
+            "default_eval_task_queue requires a default_eval_suite",
         ),
         ({"trial_timeout_seconds": 0}, "trial_timeout_seconds"),
         (
@@ -1386,7 +1388,7 @@ def test_builder_summary_names_effective_shared_suite():
         "both-tasks-and-dataset",
         "task-input-without-dataset",
         "dataset-without-task-input",
-        "default-suite-with-dataset",
+        "dataset-with-queue-but-no-default-suite",
         "zero-timeout",
         "duplicate-task-ids",
         "duplicate-variant-ids",
@@ -1594,7 +1596,7 @@ def _dataset_request(
         agent=agent or ExperimentTestAgent,
         handler=handler or ExperimentTestAgent.reply_to_prompt,
         agent_task_queue="experiment-agents",
-        **settings,
+        **{"default_eval_suite": ExperimentTestEvals, **settings},
     )
     for variant in variants or (AgentVariant(id="baseline", start_data={"suffix": "!"}),):
         builder.variant(variant)
@@ -1612,10 +1614,8 @@ def _dataset_worker(client, queue: str, *suites: type, loader=None, activities=(
     )
 
 
-def _write_dataset(root: Path, tasks: dict[str, tuple[str, str]], suite: str | None) -> None:
-    """Write each task's instruction and ``task.toml``, by ID, with ``suite`` as the default."""
-    default = f'default_suite = "{suite}"\n' if suite else ""
-    (root / "dataset.toml").write_text(f"[eval]\n{default}", encoding="utf-8")
+def _write_dataset(root: Path, tasks: dict[str, tuple[str, str]]) -> None:
+    """Write each task's instruction and ``task.toml``, by ID."""
     for task_id, (instruction, settings) in tasks.items():
         (root / task_id).mkdir()
         (root / task_id / "instruction.md").write_text(instruction, encoding="utf-8")
@@ -1744,14 +1744,13 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
             "unregistered-2": ("alpha", '[eval]\nsuite = "MissingEvals"\n'),
             "valid": ("alpha", '[eval]\nsuite = "ExperimentTestEvals"\n'),
         },
-        suite=None,
     )
     (tmp_path / "no-instruction").mkdir()
     (tmp_path / "no-instruction" / "task.toml").touch()
     queue = "dataset-broken-tasks"
     async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, ParameterizedEvals):
         message = await _preparation_failure(
-            experiment_env, _dataset_request(tmp_path.as_uri()), queue
+            experiment_env, _dataset_request(tmp_path.as_uri(), default_eval_suite=None), queue
         )
         events = await _read_events(experiment_env, queue)
 
@@ -1768,7 +1767,7 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
     )
     assert "instruction.md is missing" in problems["Task 'no-instruction'"]
     assert problems["Task 'no-suite'"] == (
-        "names no eval suite, and the dataset has no default suite"
+        "names no eval suite, and the experiment has no default_eval_suite"
     )
     assert problems["Tasks 'unregistered-1', 'unregistered-2'"] == (
         "eval suite 'MissingEvals': cannot run on queue 'dataset-broken-tasks': "
@@ -1789,7 +1788,6 @@ async def test_an_agent_can_apply_or_refuse_a_tasks_agent_settings(experiment_en
                 '[agent]\nnetwork_mode = "allowlist"\nallowed_hosts = ["example.com"]\n',
             ),
         },
-        suite="ExperimentTestEvals",
     )
     queue = "dataset-agent-settings"
     async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
@@ -1820,7 +1818,6 @@ async def test_a_tasks_own_agent_fields_fill_the_agents_init_data(experiment_env
             "invalid": ("alpha", "[agent]\nsuffix = 3\n"),
             "unknown": ("alpha", '[agent]\npersona = "strict"\n'),
         },
-        suite="ExperimentTestEvals",
     )
     request = _dataset_request(
         tmp_path.as_uri(),
@@ -1855,7 +1852,6 @@ async def test_a_task_and_a_variant_cannot_both_set_a_start_data_field(experimen
     _write_dataset(
         tmp_path,
         {"plain": ("alpha", ""), "suffixed": ("alpha", '[agent]\nsuffix = "?"\n')},
-        suite="ExperimentTestEvals",
     )
     request = _dataset_request(
         tmp_path.as_uri(),
@@ -1885,7 +1881,6 @@ async def test_tasks_the_agent_cannot_run_are_unsupported_and_the_others_run(
             "short": ("no", ""),
             "valid": ("alpha", ""),
         },
-        suite="ExperimentTestEvals",
     )
     (tmp_path / "gpu" / "environment").mkdir()
     (tmp_path / "gpu" / "environment" / "compose.yaml").write_text(
@@ -1932,7 +1927,6 @@ async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_en
                 '[eval]\nsuite = "SlowExperimentEvals"\n[verifier]\ntimeout_sec = 4\n',
             ),
         },
-        suite="ExperimentTestEvals",
     )
     queue = "dataset-timeouts"
     async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, SlowExperimentEvals):
@@ -1952,39 +1946,66 @@ async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_en
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_dataset_checks_and_runs_a_suite_on_the_queue_it_is_given(experiment_env, tmp_path):
-    _write_dataset(tmp_path, {"valid": ("alpha", "")}, suite="ParameterizedEvals")
-    queue, eval_queue = "dataset-coordinator", "dataset-remote-evals"
+async def test_dataset_checks_and_runs_each_suite_on_the_queue_it_is_given(experiment_env, tmp_path):
+    _write_dataset(
+        tmp_path,
+        {
+            "default": ("alpha", ""),
+            "own": ("alpha", '[eval]\nsuite = "ParameterizedEvals"\n'),
+        },
+    )
+    queue = "dataset-coordinator"
+    suites = {
+        "default": (ExperimentTestEvals, "dataset-default-evals"),
+        "own": (ParameterizedEvals, "dataset-own-evals"),
+    }
     request = (
         DatasetExperimentBuilder(
             DatasetRef(uri=tmp_path.as_uri()),
             agent=ExperimentTestAgent,
             handler=ExperimentTestAgent.reply_to_prompt,
             agent_task_queue="experiment-agents",
+            default_eval_suite=ExperimentTestEvals,
+            default_eval_task_queue="dataset-default-evals",
         )
-        .eval_suite(ParameterizedEvals, task_queue=eval_queue)
+        .eval_suite(ParameterizedEvals, task_queue="dataset-own-evals")
         .variant(AgentVariant(id="baseline"))
         .build()
     )
-    async with (
-        _dataset_worker(experiment_env, queue),
+    default_worker, own_worker = (
         Worker(
             experiment_env,
             task_queue=eval_queue,
-            workflows=[ParameterizedEvals],
+            workflows=[suite],
             workflow_runner=UnsandboxedWorkflowRunner(),
-        ),
-    ):
+        )
+        for suite, eval_queue in suites.values()
+    )
+    async with _dataset_worker(experiment_env, queue), default_worker, own_worker:
         result = await _run_dataset(experiment_env, request, queue)
 
-    [trial] = result.trials
-    assert isinstance(trial.outcome, TrialScored)
-    assert trial.outcome.usage is not None
-    evaluation = await experiment_env.get_workflow_handle(
-        trial.outcome.eval.workflow_id, run_id=trial.outcome.eval.run_id
-    ).describe()
-    assert evaluation.task_queue == eval_queue
-    assert evaluation.workflow_type == "ParameterizedEvals"
+    assert [trial.trial.task_id for trial in result.trials] == list(suites)
+    for trial in result.trials:
+        assert isinstance(trial.outcome, TrialScored)
+        assert trial.outcome.usage is not None
+        evaluation = await experiment_env.get_workflow_handle(
+            trial.outcome.eval.workflow_id, run_id=trial.outcome.eval.run_id
+        ).describe()
+        suite, eval_queue = suites[trial.trial.task_id]
+        assert evaluation.task_queue == eval_queue
+        assert evaluation.workflow_type == suite.__name__
+
+
+def test_dataset_builder_routes_the_default_suite_by_default_eval_task_queue():
+    builder = DatasetExperimentBuilder(
+        DatasetRef(uri="file:///tasks"),
+        agent=ExperimentTestAgent,
+        handler=ExperimentTestAgent.reply_to_prompt,
+        agent_task_queue="experiment-agents",
+        default_eval_suite=ExperimentTestEvals,
+    )
+    with pytest.raises(ValueError, match="set default_eval_task_queue instead"):
+        builder.eval_suite(ExperimentTestEvals, task_queue="evals")
 
 
 class TableRow(BaseModel):
@@ -2003,7 +2024,6 @@ class TableLoader:
     async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[TableRow]:
         return DatasetManifest[TableRow](
             name="support",
-            default_eval_suite="ExperimentTestEvals",
             tasks=(
                 TaskRef[TableRow](
                     id="refund",
@@ -2051,9 +2071,6 @@ async def test_a_loader_is_not_called_with_data_of_another_type(experiment_env):
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp_path):
-    (tmp_path / "dataset.toml").write_text(
-        '[eval]\ndefault_suite = "ExperimentTestEvals"\n', encoding="utf-8"
-    )
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     calls = []
 
@@ -2153,9 +2170,7 @@ async def test_stop_at_start_cancels_dataset_preparation(experiment_env, tmp_pat
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("phase", ["load", "validation"])
 async def test_a_stop_while_tasks_are_prepared_starts_no_trial(experiment_env, tmp_path, phase):
-    _write_dataset(
-        tmp_path, {"first": ("alpha", ""), "second": ("alpha", "")}, suite="ExperimentTestEvals"
-    )
+    _write_dataset(tmp_path, {"first": ("alpha", ""), "second": ("alpha", "")})
     reads = []
     preparing = asyncio.Event()
 
@@ -2210,9 +2225,6 @@ async def test_a_stop_while_tasks_are_prepared_starts_no_trial(experiment_env, t
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(experiment_env, tmp_path):
-    (tmp_path / "dataset.toml").write_text(
-        '[eval]\ndefault_suite = "SandboxEvals"\n', encoding="utf-8"
-    )
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     (tmp_path / "task.toml").write_text(
         '[eval]\nsuite = "ExperimentTestEvals"\n'
@@ -2226,7 +2238,9 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
     (tmp_path / "environment").mkdir()
     (tmp_path / "environment" / "Dockerfile").write_text("FROM alpine\n", encoding="utf-8")
     queue = "dataset-experiment"
-    request = _dataset_request(tmp_path.as_uri(), repetitions=2)
+    request = _dataset_request(
+        tmp_path.as_uri(), default_eval_suite=SandboxEvals, repetitions=2
+    )
     async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, SandboxEvals):
         handle = await experiment_env.start_workflow(
             AgentExperiment.run, request, id=queue, task_queue=queue

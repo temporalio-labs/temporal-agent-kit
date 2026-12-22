@@ -55,8 +55,6 @@ async def test_manifest_controls_order_and_membership(tmp_path):
 [dataset]
 name = "org/evals"
 version = "1"
-[eval]
-default_suite = "DefaultEvals"
 [[tasks]]
 name = "org/second"
 path = "group/second"
@@ -78,15 +76,12 @@ rules = ["../scripts/lint/rules"]
     ]
     assert manifest.name == "org/evals"
     assert manifest.version == "1"
-    assert manifest.default_eval_suite == "DefaultEvals"
 
 
 @pytest.mark.parametrize(
     ("settings", "field"),
     [
         ("[dataset]\nname = 123\n", "dataset.name"),
-        ("[eval]\ndefault_suite = false\n", "eval.default_suite"),
-        ("[eval]\nsuite = 'SupportEvals'\n", "eval.suite"),
         ("[[tasks]]\npath = 'food'\n", "tasks.0.name"),
         ("tasks = []\n", "tasks"),
     ],
