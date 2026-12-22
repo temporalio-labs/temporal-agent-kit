@@ -785,10 +785,9 @@ async def test_end_to_end_an_unsure_verdict_leaves_the_call_to_a_human():
             ):
                 ev = item.data
                 events.append(ev)
-                if (
-                    ev.event.type == AgentEventType.TOOL_APPROVAL_REQUESTED
-                    and ev.event.tool_id == "r1"
-                ):
+                # Answered only once the evaluation has ended: a human answering while it runs
+                # would cancel it instead.
+                if ev.event.type == AgentEventType.AUTO_APPROVAL_EVALUATION_ENDED:
                     await agent_client.approve_tool("r1", approved=False, reason="not today")
                 if ev.event.type == AgentEventType.TURN_END:
                     break
