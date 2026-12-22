@@ -54,13 +54,32 @@ class GitHubDatasetLoader:
 
 
 def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
-    repository, revision, root = _location(uri)
+    location = urlsplit(uri)
+    repository_part, _, path = unquote(location.path.removeprefix("/")).partition("/")
+    match = _REPOSITORY.fullmatch(repository_part)
+    root = PurePosixPath(path)
+    if (
+        location.scheme != "github"
+        or not _OWNER.fullmatch(location.netloc)
+        or match is None
+        or match[1] in {".", ".."}
+        or location.query
+        or location.fragment
+        or root.is_absolute()
+        or ".." in root.parts
+    ):
+        raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
+    repository = f"{location.netloc}/{match[1]}"
+    revision = match[2].lower()
     if root.name == "dataset.toml":
         root = root.parent
     default_name = root.name or repository.rsplit("/", 1)[-1]
     manifest_path = root / "dataset.toml"
+    manifest_url = (
+        f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(manifest_path.as_posix())}"
+    )
     try:
-        with urlopen(_raw_url(repository, revision, manifest_path), timeout=30) as response:
+        with urlopen(manifest_url, timeout=30) as response:
             raw = response.read()
     except HTTPError as exc:
         if exc.code != 404:
@@ -75,45 +94,58 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
     manifest, paths = parse_manifest(raw or b"", uri, default_name)
 
     if paths is None:
-        if _is_task(root, entries):
+        if root / "instruction.md" in entries or root / "task.toml" in entries:
             paths = {default_name: PurePosixPath()}
         else:
             paths = {
                 folder.name: PurePosixPath(folder.name)
                 for folder, entry in sorted(entries.items())
-                if folder.parent == root and entry.type == "tree" and _is_task(folder, entries)
+                if folder.parent == root
+                and entry.type == "tree"
+                and (folder / "instruction.md" in entries or folder / "task.toml" in entries)
             }
 
+    tasks = []
+    for task_id, path in paths.items():
+        folder = root / path
+        tasks.append(
+            TaskRef[GitHubTaskFiles](
+                id=task_id,
+                uri=f"github://{repository}@{revision}/{quote(folder.as_posix())}",
+                loader_data=GitHubTaskFiles(
+                    instruction=entries.get(folder / "instruction.md"),
+                    settings=entries.get(folder / "task.toml"),
+                    environment=entries.get(folder / "environment"),
+                ),
+            )
+        )
     return DatasetManifest[GitHubTaskFiles](
         name=manifest.name,
         version=manifest.version,
         source_revision=revision,
         default_eval_suite=manifest.default_eval_suite,
-        tasks=tuple(
-            TaskRef[GitHubTaskFiles](
-                id=task_id,
-                uri=f"github://{repository}@{revision}/{quote((root / path).as_posix())}",
-                loader_data=_task_files(root / path, entries),
-            )
-            for task_id, path in paths.items()
-        ),
-    )
-
-
-def _is_task(folder: PurePosixPath, entries: dict[PurePosixPath, GitEntry]) -> bool:
-    return folder / "instruction.md" in entries or folder / "task.toml" in entries
-
-
-def _task_files(folder: PurePosixPath, entries: dict[PurePosixPath, GitEntry]) -> GitHubTaskFiles:
-    return GitHubTaskFiles(
-        instruction=entries.get(folder / "instruction.md"),
-        settings=entries.get(folder / "task.toml"),
-        environment=entries.get(folder / "environment"),
+        tasks=tuple(tasks),
     )
 
 
 def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
-    repository, revision, folder = _location(ref.uri)
+    location = urlsplit(ref.uri)
+    repository_part, _, path = unquote(location.path.removeprefix("/")).partition("/")
+    match = _REPOSITORY.fullmatch(repository_part)
+    folder = PurePosixPath(path)
+    if (
+        location.scheme != "github"
+        or not _OWNER.fullmatch(location.netloc)
+        or match is None
+        or match[1] in {".", ".."}
+        or location.query
+        or location.fragment
+        or folder.is_absolute()
+        or ".." in folder.parts
+    ):
+        raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
+    repository = f"{location.netloc}/{match[1]}"
+    revision = match[2].lower()
     files = ref.loader_data
     if files.instruction is None:
         raise ValueError("instruction.md is missing")
@@ -163,30 +195,9 @@ def _read_file(
     if entry.mode not in {"100644", "100755"}:
         raise ValueError(f"{path} must be a regular file")
     if data is None:
-        with urlopen(_raw_url(repository, revision, path), timeout=30) as response:
+        url = f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
+        with urlopen(url, timeout=30) as response:
             data = response.read()
     if hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest() != entry.sha:
         raise ValueError(f"{path} differs from the pinned commit")
     return data
-
-
-def _raw_url(repository: str, revision: str, path: PurePosixPath) -> str:
-    return f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
-
-
-def _location(uri: str) -> tuple[str, str, PurePosixPath]:
-    location = urlsplit(uri)
-    repository, _, path = unquote(location.path.removeprefix("/")).partition("/")
-    match = _REPOSITORY.fullmatch(repository)
-    if (
-        location.scheme != "github"
-        or not _OWNER.fullmatch(location.netloc)
-        or match is None
-        or match[1] in {".", ".."}
-        or location.query
-        or location.fragment
-        or path.startswith("/")
-        or ".." in PurePosixPath(path).parts
-    ):
-        raise ValueError("Expected github://owner/repo@<full commit SHA>/path")
-    return f"{location.netloc}/{match[1]}", match[2].lower(), PurePosixPath(path)

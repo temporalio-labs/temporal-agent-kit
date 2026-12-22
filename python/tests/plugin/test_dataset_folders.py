@@ -80,8 +80,8 @@ rules = ["../scripts/lint/rules"]
 @pytest.mark.parametrize(
     ("settings", "field"),
     [
-        ("[dataset]\nname = 123\n", "dataset.name"),
-        ("[eval]\ndefault_suite = false\n", "eval.default_suite"),
+        ("[dataset]\nname = 123\n", "name"),
+        ("[eval]\ndefault_suite = false\n", "default_eval_suite"),
     ],
 )
 async def test_invalid_manifest_fields_report_their_location(tmp_path, settings, field):
@@ -136,8 +136,8 @@ environment_mode = "shared"
 @pytest.mark.parametrize(
     ("settings", "field"),
     [
-        ("[environment]\ngpus = -1\n", "environment.gpus"),
-        ("[eval]\nsuite = false\n", "eval.suite"),
+        ("[environment]\ngpus = -1\n", "sandbox.gpus"),
+        ("[eval]\nsuite = false\n", "eval_suite"),
         ("[agent]\ntimeout_sec = true\n", "agent.timeout_sec"),
         ('[verifier]\ntimeout_sec = "30"\n', "verifier.timeout_sec"),
     ],

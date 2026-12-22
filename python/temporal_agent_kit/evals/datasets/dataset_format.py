@@ -1,82 +1,50 @@
 """Interpret dataset manifests and task definitions."""
 
+import math
 import tomllib
 from datetime import timedelta
 from pathlib import PurePosixPath
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task
-from temporal_agent_kit.sandbox import SandboxConfig
 
 
-class _Settings(BaseModel):
+class _TaskEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-
-class _TaskEntry(_Settings):
     name: str = Field(min_length=1)
     path: str | None = Field(default=None, min_length=1)
     digest: str | None = None
 
 
-class _DatasetMetadata(_Settings):
-    model_config = ConfigDict(extra="ignore")
-
-    name: str | None = Field(default=None, min_length=1)
-    version: str | None = Field(default=None, min_length=1)
-
-
-class _DatasetEval(_Settings):
-    default_suite: str | None = Field(default=None, min_length=1)
-
-
-class _Manifest(_Settings):
-    dataset: _DatasetMetadata = Field(default_factory=_DatasetMetadata)
-    eval: _DatasetEval = Field(default_factory=_DatasetEval)
-    tasks: list[_TaskEntry] | None = None
-
-
-class _TaskEval(_Settings):
-    suite: str | None = Field(default=None, min_length=1)
-    params: dict[str, JsonValue] | None = None
-
-
-class _TimedSettings(_Settings):
-    timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-
-
-class _VerifierSettings(_TimedSettings):
-    environment_mode: str | None = None
-
-
-class _TaskSettings(_Settings):
-    eval: _TaskEval = Field(default_factory=_TaskEval)
-    environment: SandboxConfig = Field(default_factory=SandboxConfig)
-    agent: _TimedSettings = Field(default_factory=_TimedSettings)
-    verifier: _VerifierSettings = Field(default_factory=_VerifierSettings)
+_TASK_ENTRIES = TypeAdapter(list[_TaskEntry])
 
 
 def parse_manifest(
     raw: bytes, source: str, default_name: str
 ) -> tuple[DatasetManifest, dict[str, PurePosixPath] | None]:
     try:
-        data = tomllib.loads(raw.decode("utf-8"))
-        data.pop("metadata", None)
-        settings = _Manifest.model_validate(data)
-        manifest = DatasetManifest(
-            name=settings.dataset.name or default_name,
-            version=settings.dataset.version,
-            default_eval_suite=settings.eval.default_suite,
+        data: dict[str, object] = tomllib.loads(raw.decode("utf-8"))
+        _check_fields(data, {"dataset", "eval", "tasks", "metadata"}, "dataset.toml")
+        dataset = _table(data, "dataset")
+        evaluation = _table(data, "eval", {"default_suite"})
+        manifest = DatasetManifest.model_validate(
+            {
+                "name": dataset.get("name", default_name),
+                "version": dataset.get("version"),
+                "default_eval_suite": evaluation.get("default_suite"),
+            }
         )
+        entries = _TASK_ENTRIES.validate_python(data["tasks"]) if "tasks" in data else None
     except ValueError as exc:
         raise ValueError(f"{source}: {exc}") from exc
 
-    if settings.tasks is None:
+    if entries is None:
         return manifest, None
     paths: dict[str, PurePosixPath] = {}
     seen_paths: set[PurePosixPath] = set()
-    for entry in settings.tasks:
+    for entry in entries:
         task_id = entry.name.rsplit("/", 1)[-1]
         if task_id in {"", ".", ".."}:
             raise ValueError(f"Invalid task name {entry.name!r}")
@@ -96,35 +64,57 @@ def parse_task(
     text = instruction.decode("utf-8")
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
-    raw = tomllib.loads(settings_toml.decode("utf-8"))
-    # Descriptive metadata and optional output collection do not set up or grade a trial.
-    settings = _TaskSettings.model_validate(
+    data: dict[str, object] = tomllib.loads(settings_toml.decode("utf-8"))
+    _check_fields(
+        data,
+        {"eval", "environment", "agent", "verifier", "schema_version", "task", "metadata", "artifacts"},
+        "task.toml",
+    )
+    evaluation = _table(data, "eval", {"suite", "params"})
+    environment = _table(data, "environment")
+    agent = _table(data, "agent", {"timeout_sec"})
+    verifier = _table(data, "verifier", {"timeout_sec", "environment_mode"})
+    if reserved := environment.keys() & {"sandbox_id", "sandbox_files_uri"}:
+        raise ValueError(f"Reserved fields in [environment]: {', '.join(sorted(reserved))}")
+    sandbox = (
+        environment | {"sandbox_files_uri": sandbox_files_uri}
+        if environment or sandbox_files_uri is not None
+        else None
+    )
+    return Task.model_validate(
         {
-            key: value
-            for key, value in raw.items()
-            if key not in {"schema_version", "task", "metadata", "artifacts"}
+            "id": task_id,
+            "instruction": text,
+            "eval_suite": evaluation.get("suite"),
+            "eval_params": evaluation.get("params"),
+            "sandbox": sandbox,
+            "agent_timeout": _duration(agent.get("timeout_sec"), "agent.timeout_sec"),
+            "verifier_timeout": _duration(verifier.get("timeout_sec"), "verifier.timeout_sec"),
         }
     )
-    sandbox = settings.environment
-    if reserved := sandbox.model_fields_set & {"sandbox_id", "sandbox_files_uri"}:
-        raise ValueError(f"Reserved fields in [environment]: {', '.join(sorted(reserved))}")
-    if sandbox_files_uri is not None:
-        sandbox = sandbox.model_copy(update={"sandbox_files_uri": sandbox_files_uri})
-    return Task(
-        id=task_id,
-        instruction=text,
-        eval_suite=settings.eval.suite,
-        eval_params=settings.eval.params,
-        sandbox=sandbox if sandbox.model_fields_set else None,
-        agent_timeout=_duration(settings.agent.timeout_sec, "agent.timeout_sec"),
-        verifier_timeout=_duration(settings.verifier.timeout_sec, "verifier.timeout_sec"),
-    )
 
 
-def _duration(seconds: float | None, field: str) -> timedelta | None:
+def _table(
+    data: dict[str, object], name: str, fields: set[str] | None = None
+) -> dict[str, object]:
+    table = data.get(name, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"[{name}] must be a table")
+    if fields is not None:
+        _check_fields(table, fields, f"[{name}]")
+    return table
+
+
+def _check_fields(data: dict[str, object], allowed: set[str], source: str) -> None:
+    if unknown := data.keys() - allowed:
+        raise ValueError(f"Unsupported fields in {source}: {', '.join(sorted(unknown))}")
+
+
+def _duration(seconds: object, field: str) -> timedelta | None:
     if seconds is None:
         return None
-    duration = timedelta(seconds=seconds)
-    if duration == timedelta(0):
-        raise ValueError(f"{field} must be a positive duration in seconds")
-    return duration
+    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and math.isfinite(seconds):
+        duration = timedelta(seconds=seconds)
+        if duration > timedelta(0):
+            return duration
+    raise ValueError(f"{field} must be a positive duration in seconds")

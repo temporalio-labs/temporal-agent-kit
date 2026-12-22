@@ -18,7 +18,6 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":models",
-        "//python/temporal_agent_kit:sandbox",
         "@pypi//pydantic",
     ],
 )
