@@ -72,6 +72,10 @@ rules = ["../scripts/lint/rules"]
     manifest = await FolderDatasetLoader().read_dataset(DatasetRef(uri=path.as_uri()))
 
     assert [task.id for task in manifest.tasks] == ["second", "first"]
+    assert [task.uri for task in manifest.tasks] == [
+        (tmp_path / "group/second").as_uri(),
+        (tmp_path / "first").as_uri(),
+    ]
     assert manifest.name == "org/evals"
     assert manifest.version == "1"
     assert manifest.default_eval_suite == "DefaultEvals"
@@ -82,6 +86,7 @@ rules = ["../scripts/lint/rules"]
     [
         ("[dataset]\nname = 123\n", "name"),
         ("[eval]\ndefault_suite = false\n", "default_eval_suite"),
+        ("tasks = []\n", "dataset.toml"),
     ],
 )
 async def test_invalid_manifest_fields_report_their_location(tmp_path, settings, field):

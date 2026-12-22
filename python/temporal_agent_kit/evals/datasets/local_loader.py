@@ -35,18 +35,21 @@ def _read_dataset(address: str) -> DatasetManifest:
         if not manifest_path.is_file():
             raise ValueError(f"{manifest_path} must be a regular file")
         manifest_bytes = manifest_path.read_bytes()
-    manifest, paths = parse_manifest(manifest_bytes, str(manifest_path), root.name)
-    if paths is None:
-        if (root / "instruction.md").exists() or (root / "task.toml").exists():
-            paths = {root.name: PurePosixPath()}
-        else:
-            paths = {
-                folder.name: PurePosixPath(folder.name)
-                for folder in sorted(root.iterdir())
-                if folder.is_dir()
-                and ((folder / "instruction.md").exists() or (folder / "task.toml").exists())
-            }
-    tasks = tuple(TaskRef(id=task_id, uri=(root / folder).as_uri()) for task_id, folder in paths.items())
+    manifest = parse_manifest(manifest_bytes, str(manifest_path), root.name)
+    if manifest.tasks:
+        tasks = tuple(
+            TaskRef(id=ref.id, uri=(root / PurePosixPath(ref.uri)).as_uri())
+            for ref in manifest.tasks
+        )
+    elif (root / "instruction.md").exists() or (root / "task.toml").exists():
+        tasks = (TaskRef(id=root.name, uri=root.as_uri()),)
+    else:
+        tasks = tuple(
+            TaskRef(id=folder.name, uri=folder.as_uri())
+            for folder in sorted(root.iterdir())
+            if folder.is_dir()
+            and ((folder / "instruction.md").exists() or (folder / "task.toml").exists())
+        )
     return manifest.model_copy(update={"tasks": tasks})
 
 

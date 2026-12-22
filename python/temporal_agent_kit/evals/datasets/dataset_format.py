@@ -4,10 +4,11 @@ import math
 import tomllib
 from datetime import timedelta
 from pathlib import PurePosixPath
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task
+from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task, TaskRef
 
 
 class _TaskEntry(BaseModel):
@@ -17,45 +18,43 @@ class _TaskEntry(BaseModel):
     path: str | None = Field(default=None, min_length=1)
 
 
-_TASK_ENTRIES = TypeAdapter(list[_TaskEntry])
+_TASK_ENTRIES = TypeAdapter(Annotated[list[_TaskEntry], Field(min_length=1)])
 
 
-def parse_manifest(
-    raw: bytes, source: str, default_name: str
-) -> tuple[DatasetManifest, dict[str, PurePosixPath] | None]:
+def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifest:
+    """Read dataset metadata and task references relative to the dataset root."""
     try:
         data: dict[str, object] = tomllib.loads(raw.decode("utf-8"))
         dataset = data.get("dataset", {})
         evaluation = data.get("eval", {})
         if not isinstance(dataset, dict) or not isinstance(evaluation, dict):
             raise ValueError("[dataset] and [eval] must be tables")
-        manifest = DatasetManifest.model_validate(
+        entries = _TASK_ENTRIES.validate_python(data["tasks"]) if "tasks" in data else ()
+        tasks = []
+        seen_ids: set[str] = set()
+        seen_paths: set[PurePosixPath] = set()
+        for entry in entries:
+            task_id = entry.name.rsplit("/", 1)[-1]
+            if task_id in {"", ".", ".."}:
+                raise ValueError(f"Invalid task name {entry.name!r}")
+            path = PurePosixPath(entry.path or task_id)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
+            if task_id in seen_ids or path in seen_paths:
+                raise ValueError(f"Duplicate task {task_id!r} in dataset")
+            tasks.append(TaskRef(id=task_id, uri=path.as_posix()))
+            seen_ids.add(task_id)
+            seen_paths.add(path)
+        return DatasetManifest.model_validate(
             {
                 "name": dataset.get("name", default_name),
                 "version": dataset.get("version"),
                 "default_eval_suite": evaluation.get("default_suite"),
+                "tasks": tuple(tasks),
             }
         )
-        entries = _TASK_ENTRIES.validate_python(data["tasks"]) if "tasks" in data else None
     except ValueError as exc:
         raise ValueError(f"{source}: {exc}") from exc
-
-    if entries is None:
-        return manifest, None
-    paths: dict[str, PurePosixPath] = {}
-    seen_paths: set[PurePosixPath] = set()
-    for entry in entries:
-        task_id = entry.name.rsplit("/", 1)[-1]
-        if task_id in {"", ".", ".."}:
-            raise ValueError(f"Invalid task name {entry.name!r}")
-        path = PurePosixPath(entry.path or task_id)
-        if path.is_absolute() or ".." in path.parts:
-            raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
-        if task_id in paths or path in seen_paths:
-            raise ValueError(f"Duplicate task {task_id!r} in dataset")
-        paths[task_id] = path
-        seen_paths.add(path)
-    return manifest, paths
 
 
 def parse_task(

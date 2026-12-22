@@ -91,26 +91,27 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
         raise ValueError(f"{manifest_path} differs from the pinned commit")
     if raw is not None:
         _read_file(repository, revision, manifest_path, entries[manifest_path], data=raw)
-    manifest, paths = parse_manifest(raw or b"", uri, default_name)
+    manifest = parse_manifest(raw or b"", uri, default_name)
 
-    if paths is None:
+    refs = manifest.tasks
+    if not refs:
         if root / "instruction.md" in entries or root / "task.toml" in entries:
-            paths = {default_name: PurePosixPath()}
+            refs = (TaskRef(id=default_name, uri="."),)
         else:
-            paths = {
-                folder.name: PurePosixPath(folder.name)
+            refs = tuple(
+                TaskRef(id=folder.name, uri=folder.name)
                 for folder, entry in sorted(entries.items())
                 if folder.parent == root
                 and entry.type == "tree"
                 and (folder / "instruction.md" in entries or folder / "task.toml" in entries)
-            }
+            )
 
     tasks = []
-    for task_id, path in paths.items():
-        folder = root / path
+    for ref in refs:
+        folder = root / ref.uri
         tasks.append(
             TaskRef[GitHubTaskFiles](
-                id=task_id,
+                id=ref.id,
                 uri=f"github://{repository}@{revision}/{quote(folder.as_posix())}",
                 loader_data=GitHubTaskFiles(
                     instruction=entries.get(folder / "instruction.md"),
