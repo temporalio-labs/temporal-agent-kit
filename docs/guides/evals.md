@@ -431,8 +431,7 @@ AgentVariant(
 )
 ```
 
-The experiment always sets `initial_message`, `close_after_idle` and `stream_model_deltas` itself, so
-a variant's values for them are not used.
+Each task is sent as the agent's `initial_message`, so a variant's own `initial_message` is not used.
 
 ### Share a per-trial ID between the agent and its suite
 

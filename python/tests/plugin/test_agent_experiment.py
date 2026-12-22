@@ -1084,11 +1084,11 @@ async def test_trial_uuid_is_filled_in_a_variants_config(experiment_env):
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_the_experiment_sets_its_own_fields_over_a_variants_config(experiment_env):
+async def test_a_variant_can_set_any_config_field_but_the_message(experiment_env):
     config = AgentConfig.model_validate(
         {
             "agent_id": "0a1b2c",
-            "close_after_idle": 0,
+            "close_after_idle": 2,
             "stream_model_deltas": True,
             "initial_message": {"type": "reply", "payload": {"text": "from the variant"}},
         }
@@ -1102,14 +1102,13 @@ async def test_the_experiment_sets_its_own_fields_over_a_variants_config(experim
     )
     default, _, *custom = await _agent_configs(experiment_env, result)
 
-    # Only the agent ID is the variant's, and trials can share it.
-    assert custom == [default.model_copy(update={"agent_id": "0a1b2c"})] * 2
-    assert all(isinstance(row.outcome, TrialScored) for row in result.trials)
-
-
-def test_a_misspelled_setting_in_a_variants_config_is_an_error():
-    with pytest.raises(ValidationError, match="unknown AgentConfig fields: aproval_policy"):
-        _input(variants=[{"id": "custom", "config": {"aproval_policy": {}}}])
+    # Trials can share an agent ID, and each one is sent its task.
+    assert default.initial_message is not None
+    expected = config.model_copy(update={"initial_message": default.initial_message})
+    assert custom == [expected] * 2
+    for row in result.trials:
+        assert isinstance(row.outcome, TrialScored)
+        assert row.outcome.result.observations["reply_text"].value == "alpha!"
 
 
 @pytest.mark.parametrize("field_name", ["repetitions", "max_concurrency"])

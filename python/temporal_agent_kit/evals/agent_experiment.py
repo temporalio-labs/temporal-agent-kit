@@ -10,15 +10,7 @@ from datetime import timedelta
 from itertools import product
 from typing import Any, Self, cast
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    JsonValue,
-    ValidationError,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowTopicHandle
@@ -89,23 +81,11 @@ class AgentVariant(BaseModel):
     """An agent configuration to compare in an experiment.
 
     Each trial's agent starts with ``config`` as its ``AgentConfig`` and ``start_data`` as its init
-    data. The experiment sets ``initial_message``, ``close_after_idle`` and ``stream_model_deltas``
-    itself, whatever ``config`` says."""
+    data. The task is the agent's ``initial_message``, so one in ``config`` is not used."""
 
     id: str = Field(min_length=1)
     start_data: dict[str, JsonValue] | None = None
     config: AgentConfig | None = None
-
-    @field_validator("config", mode="before")
-    @classmethod
-    def _reject_unknown_settings(cls, value: Any) -> Any:
-        # AgentConfig ignores fields it does not know. Here a misspelled one would compare a
-        # variant that is no different from the others.
-        if isinstance(value, dict):
-            unknown = sorted(set(value) - set(AgentConfig.model_fields))
-            if unknown:
-                raise ValueError(f"unknown AgentConfig fields: {', '.join(unknown)}")
-        return value
 
 
 class ExperimentTask(BaseModel):
@@ -377,8 +357,10 @@ class AgentExperiment:
                 config = AgentConfig.model_validate(
                     _fill_trial_uuid(variant_config, trial.ref.trial_uuid)
                 )
-                config.close_after_idle = timedelta(milliseconds=100)
-                config.stream_model_deltas = request.stream_model_deltas
+                if config.close_after_idle is None:
+                    config.close_after_idle = timedelta(milliseconds=100)
+                if config.stream_model_deltas is None:
+                    config.stream_model_deltas = request.stream_model_deltas
                 config.initial_message = AgentMessage(
                     type=trial.task.handler, payload=trial.task.payload
                 )

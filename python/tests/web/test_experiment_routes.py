@@ -380,15 +380,8 @@ async def test_retired_agents_and_suites_start_no_experiments(
         {"repetitions": 0},
         {"unexpected": True},
         {"default_eval_suite": None},
-        {"variants": [{"id": "typo", "config": {"aproval_policy": {}}}]},
     ],
-    ids=[
-        "duplicate-task-ids",
-        "zero-repetitions",
-        "unknown-field",
-        "no-suite-for-a-task",
-        "unknown-config-field",
-    ],
+    ids=["duplicate-task-ids", "zero-repetitions", "unknown-field", "no-suite-for-a-task"],
 )
 async def test_an_invalid_matrix_is_a_422(env, task_queue, fields) -> None:
     async with _http(env, task_queue) as http:
