@@ -115,13 +115,15 @@ These properties hold on every backend:
   sink's `(stream key, seq)` idempotency absorbs the repeat.
 - **No gaps.** Nothing trims the stream (see "The stream is never trimmed"), so every range the
   Activity reads is complete.
-- **Backlogs drain in one export.** The Activity fixes its end when it starts (`until`, or the
-  stream's end at that moment) and pages until it reaches it.
-- **One sink transaction per page, with a heartbeat after each.** Each page is written in one
-  transaction, to `events` and every type table the page touches. After it commits, the Activity
-  heartbeats the next cursor and `next_seq`. A retry, for example after a start-to-close timeout
-  on a large backlog, resumes from the last heartbeat instead of rewriting every page. Rewriting
-  would be a no-op, but slow.
+- **One page and one sink transaction per Activity.** An export schedules the Activity page by page
+  until it reaches the end it fixed when it started. Each page is written in one transaction, to
+  `events` and every type table the page touches, and moves the watermark, so a backlog drains
+  however long it is and a failure repeats at most a page.
+- **An export fails fast (decision 2026-12-22).** Storing a page takes well under a second, so the
+  Activity gets 10 seconds per attempt: a sink that hangs must not hold the Activity slots that
+  tools and model calls need. Retries back off from 1 minute to 10, so an idle agent's last turn
+  still arrives once the sink is back. A closing agent doesn't wait for a retry: it cancels it and
+  makes a last export with two attempts.
 
 **The readers:**
 
@@ -198,16 +200,15 @@ Continue-As-New, along with the stream state. It exports when any of these happe
   With Redis, Activities write to Redis directly, so the other triggers cover it.
 - **A timer while busy:** every T seconds while a turn is active, so a long turn is not invisible
   until it ends.
-- **In teardown,** with a timeout. The agent waits for a final export, up to the timeout, then
-  closes anyway. Anything not exported stays in the stream, which the Query can still read while
+- **At close,** with a timeout. The agent exports the end of the session while its teardown hook
+  runs, then waits for a final export, up to the timeout, and closes anyway. Anything not exported stays in the stream, which the Query can still read while
   the closed run's history is retained.
 
-**Continue-As-New never waits for an export.** If the sink is down, the export Activity keeps
-retrying, and waiting for it would keep an eternal agent from Continuing-As-New while its history
-grows without limit. Nothing needs the wait: the stream state and the watermark already carry the
+**Continue-As-New never waits for an export.** Waiting for a sink that is down
+would only delay it, and nothing needs the wait: the stream state and the watermark already carry the
 unexported tail into the next run. So the runner cancels or abandons any in-flight export, carries
 the watermark from before it, and the next run exports from there. If the abandoned Activity
-finished some pages anyway, idempotency makes the rerun a no-op for them.
+stored its page anyway, idempotency makes the rerun a no-op.
  
 At most one export runs at a time, and new triggers merge into the next export. Export runs as a
 background task: a turn **never waits** for it, and an idle agent costs nothing. Eternal agents
@@ -648,8 +649,8 @@ touches Signals, offsets as ints, or `WorkflowStream` internals.
 3. Measure history events added per turn, export lag, and DuckLake append latency with inlining.
    Compare the Query-based Activity with a local Activity, including how long the local Activity
    holds the workflow task open. In TypeScript, measure the `getState()`-based Query's cost per
-   page against the retained log size. Exercise a large backlog: heartbeat resume after a
-   start-to-close timeout, and Continue-As-New with the sink down.
+   page against the retained log size. Exercise a large backlog, a failure
+   partway through it, and Continue-As-New with the sink down.
 4. Confirm the open points above: whether a retried model Activity reuses its
    `model_interaction_id`, where external-storage claims appear on the Query read path,
    concurrent local writers on a SQLite catalog, and whether the `ducklake` extension needs

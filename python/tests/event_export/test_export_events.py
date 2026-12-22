@@ -1,12 +1,11 @@
 # ABOUTME: Tests for exporting an agent's stream: the agent schedules export_events after each
-# turn, while a long or busy turn runs, and before it closes; it never waits on the sink, and it
-# closes anyway when the sink is unreachable. Also the workflow-stream reader's bounds and the
-# Activity resuming after the last page an earlier attempt stored.
+# turn, while a long or busy turn runs, and before it closes; its turns never wait on the
+# sink, an export the sink fails is retried, and it closes anyway when the sink is
+# unreachable or hangs. Also the workflow-stream reader's bounds and the page one Activity copies.
 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
@@ -16,7 +15,12 @@ import pytest
 import pytest_asyncio
 from pydantic import BaseModel
 from temporalio import workflow
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import (
+    Client,
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowHandle,
+)
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowStreamClient
 from temporalio.exceptions import ApplicationError
@@ -47,7 +51,7 @@ from temporal_agent_kit.event_export import (
     StreamKey,
     WorkflowStreamCursor,
 )
-from temporal_agent_kit.event_export import activity as export_activity
+from temporal_agent_kit.event_export import exporter
 from temporal_agent_kit.event_export.activity import (
     EXPORT_EVENTS_ACTIVITY,
     EventExportActivities,
@@ -60,8 +64,10 @@ from temporal_agent_kit.event_export.exporter import (
 )
 from temporal_agent_kit.event_export.workflow_stream_reader import WorkflowStreamReader
 from temporal_agent_kit.plugin import AgentKitPlugin
+from temporal_agent_kit.state import AgentState
 
 WAIT = 30
+UNREACHABLE = RuntimeError("the sink is unreachable")
 
 
 class Work(BaseModel):
@@ -97,6 +103,39 @@ class ExportProbeAgent:
         return TextReply(text="done")
 
 
+class Resource(AgentState):
+    released: bool = False
+
+
+@agent.defn(name="TeardownProbeAgent")
+class TeardownProbeAgent:
+    """Records in its observable state, which publishes a patch, that teardown ran."""
+
+    resource = agent.state(Resource)
+
+    @agent.init
+    def __init__(self, config: AgentConfig) -> None:
+        self._runner = AgentWorkflowRunner(
+            config,
+            stream=WorkflowStream(),
+            approval_policy_default=ToolApprovalPolicy.dangerously_skip_all(),
+        )
+
+    @agent.accepts
+    async def say(self, message: TextMessage) -> TextReply:
+        """Reply at once."""
+        return TextReply(text=message.text)
+
+    @workflow.query
+    def released(self) -> bool:
+        return self.resource.current.released
+
+    @agent.teardown
+    async def release(self) -> None:
+        with self.resource.mutate() as resource:
+            resource.released = True
+
+
 @dataclass
 class Append:
     stream: ExportedStream
@@ -106,15 +145,17 @@ class Append:
 
 @dataclass
 class RecordingSink(EventSink):
-    """Keeps every append. ``gate``, while unset, holds appends; ``failing`` makes them raise."""
+    """Keeps every append. ``gate``, while unset, holds appends; ``failure`` is what they raise."""
 
     appends: list[Append] = field(default_factory=list)
     gate: asyncio.Event | None = None
-    failing: bool = False
+    failure: Exception | None = None
+    attempts: int = 0
 
     async def append(self, stream: ExportedStream, first_seq: int, items: Sequence[StreamItem]) -> None:
-        if self.failing:
-            raise RuntimeError("the sink is unreachable")
+        self.attempts += 1
+        if self.failure is not None:
+            raise self.failure
         if self.gate is not None:
             await self.gate.wait()
         self.appends.append(Append(stream, first_seq, list(items)))
@@ -148,7 +189,7 @@ async def env() -> AsyncIterator[Env]:
         async with Worker(
             env.client,
             task_queue=task_queue,
-            workflows=[ExportProbeAgent],
+            workflows=[ExportProbeAgent, TeardownProbeAgent],
             activities=[EventExportActivities(env.client, sink).export_events],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
@@ -157,9 +198,9 @@ async def env() -> AsyncIterator[Env]:
         await env.shutdown()
 
 
-async def _start(env: Env) -> WorkflowHandle:
+async def _start(env: Env, agent_type: str = "ExportProbeAgent") -> WorkflowHandle:
     return await env.client.start_workflow(
-        "ExportProbeAgent",
+        agent_type,
         AgentConfig(),
         id=f"export-probe-{uuid.uuid4()}",
         task_queue=env.task_queue,
@@ -269,19 +310,129 @@ async def test_a_closing_agent_exports_what_it_published_last(env: Env):
     assert env.sink.seqs == list(range(head))
 
 
-async def test_a_closing_agent_stops_waiting_for_an_unreachable_sink(env: Env):
-    env.sink.failing = True
+async def test_a_closing_agent_stops_waiting_once_its_last_export_fails(env: Env, monkeypatch):
+    monkeypatch.setattr(exporter, "_START_TO_CLOSE_TIMEOUT", timedelta(seconds=1))
+    env.sink.failure = UNREACHABLE
     handle = await _start(env)
     await _send(handle, "say", {"text": "hi"})
     before = await env.environment.get_current_time()
     await handle.signal("close")
-    # Time skips by itself only while no Activity is outstanding, and this one retries forever.
-    await env.environment.sleep(FINAL_EXPORT_TIMEOUT.total_seconds())
-    async with asyncio.timeout(WAIT):
-        await handle.result()
+    # Skipping ahead between the two attempts could reach the agent's own timeout.
+    with env.environment.auto_time_skipping_disabled():
+        async with asyncio.timeout(WAIT):
+            await handle.result()
 
-    assert await env.environment.get_current_time() - before >= FINAL_EXPORT_TIMEOUT
+    assert await env.environment.get_current_time() - before < FINAL_EXPORT_TIMEOUT
     assert env.sink.appends == []
+
+
+async def test_a_closing_agent_stops_waiting_for_a_sink_that_hangs(env: Env, monkeypatch):
+    # The test server doesn't skip time while an Activity runs, so its timeout passes for real.
+    monkeypatch.setattr(exporter, "_START_TO_CLOSE_TIMEOUT", timedelta(seconds=0.5))
+    env.sink.gate = asyncio.Event()
+    handle = await _start(env)
+    await _send(handle, "say", {"text": "hi"})
+    await handle.signal("close")
+    with env.environment.auto_time_skipping_disabled():
+        async with asyncio.timeout(WAIT):
+            await handle.result()
+
+    assert env.sink.appends == []
+    env.sink.gate.set()  # or the worker waits for the hung exports before it stops
+
+
+async def test_an_idle_agent_retries_its_export_until_the_sink_is_back(env: Env):
+    env.sink.failure = UNREACHABLE
+    handle = await _start(env)
+    await _send(handle, "say", {"text": "hi"})
+
+    await _until(lambda: env.sink.attempts == 1)
+    await env.environment.sleep(90)
+    await _until(lambda: env.sink.attempts == 2)
+    env.sink.failure = None
+    await env.environment.sleep(150)
+    await _exported(env, handle)
+
+    head = await WorkflowStreamClient.create(env.client, handle.id).get_offset()
+    assert env.sink.seqs == list(range(head))
+    assert env.sink.attempts == 3
+    assert len(await _export_ranges(env, handle)) == 1
+
+
+async def test_a_closing_agent_does_not_wait_for_a_retry(env: Env, monkeypatch):
+    monkeypatch.setattr(exporter, "_START_TO_CLOSE_TIMEOUT", timedelta(seconds=1))
+    env.sink.failure = UNREACHABLE
+    handle = await _start(env)
+    await _send(handle, "say", {"text": "hi"})
+    await _until(lambda: env.sink.attempts == 1)
+    env.sink.failure = None
+    before = await env.environment.get_current_time()
+    await handle.signal("close")
+    with env.environment.auto_time_skipping_disabled():
+        async with asyncio.timeout(WAIT):
+            await handle.result()
+
+    assert await env.environment.get_current_time() - before < FINAL_EXPORT_TIMEOUT
+    head = await WorkflowStreamClient.create(env.client, handle.id).get_offset()
+    assert env.sink.seqs == list(range(head))
+
+
+async def test_the_next_turn_exports_what_an_export_failed_for_good_did_not(env: Env):
+    env.sink.failure = ApplicationError("the sink refuses", non_retryable=True)
+    handle = await _start(env)
+    busy = await _send(handle, "work", {"seconds": 1, "publish": EXPORT_AFTER_EVENTS})
+    await _until_turn_ended(handle, busy.turn_number)
+
+    async def failures() -> int:
+        return sum(
+            [
+                event.HasField("activity_task_failed_event_attributes")
+                async for event in handle.fetch_history_events()
+            ]
+        )
+
+    # One export for the volume and one for the turn's end.
+    async def both_failed() -> bool:
+        return await failures() == 2
+
+    await _until(both_failed)
+    env.sink.failure = None
+    await _send(handle, "say", {"text": "hi"})
+    await _exported(env, handle)
+
+    head = await WorkflowStreamClient.create(env.client, handle.id).get_offset()
+    assert env.sink.seqs == list(range(head))
+    assert await failures() == 2
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["closed", "cancelled"])
+async def test_what_teardown_publishes_is_exported(env: Env, cancel: bool):
+    handle = await _start(env, "TeardownProbeAgent")
+    await _send(handle, "say", {"text": "hi"})
+    async with asyncio.timeout(WAIT):
+        if cancel:
+            await handle.cancel()
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+        else:
+            await handle.signal("close")
+            await handle.result()
+
+    assert _types(env.sink.events)[-1] == AgentEventType.STATE_PATCH
+
+
+async def test_teardown_does_not_wait_for_an_unreachable_sink(env: Env):
+    env.sink.failure = UNREACHABLE
+    handle = await _start(env, "TeardownProbeAgent")
+    await _send(handle, "say", {"text": "hi"})
+    await handle.signal("close")
+
+    # The test server's clock stands still here, so the final export's wait cannot run out.
+    async def released() -> bool:
+        return await handle.query("released")
+
+    await _until(released)
+    assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
 
 async def _export_ranges(env: Env, handle: WorkflowHandle) -> list[tuple[int, int]]:
@@ -348,10 +499,10 @@ async def test_the_reader_stops_at_until_and_pages_by_limit(env: Env):
 
     first = await reader.read(key, None, WorkflowStreamCursor(offset=head - 1), limit=2)
     assert [i.position for i in first.items] == [0, 1]
-    assert (first.next_cursor.offset, first.caught_up) == (2, False)
+    assert first.next_cursor.offset == 2
     rest = await reader.read(key, first.next_cursor, WorkflowStreamCursor(offset=head - 1), limit=100)
     assert [i.position for i in rest.items] == list(range(2, head - 1))
-    assert (rest.next_cursor.offset, rest.caught_up) == (head - 1, True)
+    assert rest.next_cursor.offset == head - 1
     with pytest.raises(ValueError, match="until"):
         await reader.read(key, None, None, limit=10)
 
@@ -375,72 +526,24 @@ async def test_the_reader_refuses_a_workflow_id_reused_by_another_session(env: E
     assert raised.value.non_retryable
 
 
-async def test_a_retried_export_resumes_after_the_last_page_it_stored(env: Env):
+async def test_an_export_copies_one_page_from_the_watermark(env: Env):
     handle = await _start(env)
     await _send(handle, "say", {"text": "hi"})
     await _exported(env, handle)
     head = await WorkflowStreamClient.create(env.client, handle.id).get_offset()
-    stream = env.sink.appends[0].stream
     sink = RecordingSink()
-    activities = EventExportActivities(env.client, sink, page_size=1)
-    heartbeats: list[ExportWatermark] = []
-    activity_env = ActivityEnvironment()
-    activity_env.on_heartbeat = lambda *details: heartbeats.append(details[0])
-    stored = ExportWatermark(cursor=WorkflowStreamCursor(offset=2), next_seq=2)
-    activity_env.info = dataclasses.replace(
-        activity_env.info, heartbeat_details=[stored.model_dump(mode="json")]
-    )
 
-    result = await activity_env.run(
-        activities.export_events,
+    result = await ActivityEnvironment().run(
+        EventExportActivities(env.client, sink, page_size=2).export_events,
         ExportEventsInput(
-            stream=stream,
-            watermark=ExportWatermark(cursor=WorkflowStreamCursor(offset=0), next_seq=0),
+            stream=env.sink.appends[0].stream,
+            watermark=ExportWatermark(cursor=WorkflowStreamCursor(offset=1), next_seq=1),
             until=WorkflowStreamCursor(offset=head),
         ),
     )
 
-    assert sink.seqs == list(range(2, head))
-    assert len(sink.appends) == head - 2 > 1
-    assert result == ExportWatermark(cursor=WorkflowStreamCursor(offset=head), next_seq=head)
-    # One heartbeat between each two pages, and none for the last: the result says the same.
-    assert [h.next_seq for h in heartbeats] == [a.first_seq for a in sink.appends[1:]]
-
-
-async def test_a_slow_append_keeps_heartbeating_what_is_already_stored(env: Env, monkeypatch):
-    handle = await _start(env)
-    await _send(handle, "say", {"text": "hi"})
-    await _exported(env, handle)
-    head = await WorkflowStreamClient.create(env.client, handle.id).get_offset()
-    monkeypatch.setattr(export_activity, "HEARTBEAT_INTERVAL", timedelta(milliseconds=10))
-    sink = RecordingSink(gate=asyncio.Event())
-    heartbeats: list[ExportWatermark] = []
-    beating = asyncio.Event()
-
-    def on_heartbeat(*details: ExportWatermark) -> None:
-        heartbeats.append(details[0])
-        if len(heartbeats) == 3:
-            beating.set()
-
-    activity_env = ActivityEnvironment()
-    activity_env.on_heartbeat = on_heartbeat
-    start = ExportWatermark(cursor=WorkflowStreamCursor(offset=0), next_seq=0)
-    export = asyncio.create_task(
-        activity_env.run(
-            EventExportActivities(env.client, sink).export_events,
-            ExportEventsInput(
-                stream=env.sink.appends[0].stream,
-                watermark=start,
-                until=WorkflowStreamCursor(offset=head),
-            ),
-        )
-    )
-    async with asyncio.timeout(WAIT):
-        await beating.wait()
-        # Nothing is stored yet, so a retry from here must start over.
-        assert sink.appends == [] and set(heartbeats) == {start}
-        sink.gate.set()
-        assert (await export).next_seq == head
+    assert sink.seqs == [1, 2]
+    assert result == ExportWatermark(cursor=WorkflowStreamCursor(offset=3), next_seq=3)
 
 
 async def test_the_plugin_exports_to_the_sink_it_was_given():

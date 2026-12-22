@@ -60,7 +60,7 @@ class WorkflowStreamReader(StreamReader):
             raise ValueError(f"limit must be at least 1, got {limit}")
         start = 0 if after is None else after.offset
         if start >= until.offset:
-            return StreamBatch(items=[], next_cursor=WorkflowStreamCursor(offset=start), caught_up=True)
+            return StreamBatch(items=[], next_cursor=WorkflowStreamCursor(offset=start))
         await self._check_stream(stream)
         handle = self._client.get_workflow_handle(stream.workflow_id)
         result = await handle.query(
@@ -79,11 +79,7 @@ class WorkflowStreamReader(StreamReader):
                 break
             event = converter.from_payload(_decode_wire_payload(wire.data), AgentEvent)
             items.append(StreamItem(event=event, position=wire.offset))
-        return StreamBatch(
-            items=items,
-            next_cursor=WorkflowStreamCursor(offset=next_offset),
-            caught_up=next_offset >= until.offset,
-        )
+        return StreamBatch(items=items, next_cursor=WorkflowStreamCursor(offset=next_offset))
 
     async def _check_stream(self, stream: StreamKey) -> None:
         """Fail, for good, when the workflow id now belongs to another session's stream."""

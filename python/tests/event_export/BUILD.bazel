@@ -27,6 +27,7 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/event_export:activity",
         "//python/temporal_agent_kit/event_export:exporter",
         "//python/temporal_agent_kit/event_export:workflow_stream_reader",
+        "//python/temporal_agent_kit/state:__init__",
         "//python/tests:conftest",
         "@pypi//pydantic",
         "@pypi//pytest",

@@ -590,8 +590,8 @@ on the client is enough — Temporal applies a client's plugins to workers built
 
 Every agent copies its event stream to the worker's event sink: after each turn, every 30
 seconds while a turn runs, after every 1,000 events, and once more before it closes. A turn
-never waits for the copy, and an unreachable sink only delays it: the events stay in the
-stream, and the export keeps retrying.
+never waits for the copy, and a failed copy is retried, idle or not, until it
+succeeds: the events stay in the stream.
 
 The [event export README](https://github.com/temporal-community/temporal-agent-kit/blob/main/python/temporal_agent_kit/event_export/README.md)
 covers the tables, example queries, writing your own sink, and running a lake in production.

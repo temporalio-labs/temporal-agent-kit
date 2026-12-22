@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from temporalio import workflow
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 from temporal_agent_kit.event_export.activity import EXPORT_EVENTS_ACTIVITY, ExportEventsInput
@@ -30,11 +31,23 @@ EXPORT_AFTER_EVENTS = 1000
 """Export once this many events have been published since the last export."""
 
 FINAL_EXPORT_TIMEOUT = timedelta(seconds=30)
-"""How long a closing agent waits for its last export before it closes anyway. What it didn't
+"""The longest a closing agent waits for its last export before it closes anyway. What it didn't
 export stays in the stream, readable while the closed workflow's history is retained."""
 
-_START_TO_CLOSE_TIMEOUT = timedelta(minutes=5)
-_HEARTBEAT_TIMEOUT = timedelta(minutes=1)
+_START_TO_CLOSE_TIMEOUT = timedelta(seconds=10)
+"""Far longer than storing a page takes, and short enough that a sink that hangs doesn't hold the
+worker's Activity slots, which tools and model calls need too."""
+
+_RETRY = RetryPolicy(
+    initial_interval=timedelta(minutes=1),
+    backoff_coefficient=2,
+    maximum_interval=timedelta(minutes=10),
+)
+"""Retries until the sink is back, so an idle agent's last turn gets there too. The waits are long
+because the export is in no hurry, and hold no Activity slot."""
+
+_FINAL_RETRY = RetryPolicy(maximum_attempts=2)
+"""The agent is waiting to close, so the last export gets one prompt retry."""
 
 
 class EventExporter:
@@ -49,7 +62,13 @@ class EventExporter:
         self._stream_offset = stream_offset
         self._busy = busy
         self._watermark = ExportWatermark(cursor=WorkflowStreamCursor(offset=0), next_seq=0)
+        # Where the last export was to end, whether or not it got there: after an error that
+        # isn't retried, the next export waits for more events.
+        self._attempted = 0
+        # While an export runs: the workflow time by which its page's first attempt is over.
+        self._first_attempt_ends: float | None = None
         self._requested = False
+        self._finishing = False
         self._task: asyncio.Task[None] | None = None
 
     def request(self) -> None:
@@ -60,64 +79,64 @@ class EventExporter:
         """Start exporting in the background. Call it once, from the workflow's run."""
         self._task = asyncio.create_task(self._run())
 
-    async def finish(self, timeout: timedelta = FINAL_EXPORT_TIMEOUT) -> None:
-        """Export everything published so far, waiting up to ``timeout``, then stop."""
-        target = self._stream_offset()
-        self.request()
-        try:
-            await workflow.wait_condition(
-                lambda: self._watermark.cursor.offset >= target,
-                timeout=timeout,
-                timeout_summary="final event export",
-            )
-        except asyncio.TimeoutError:
-            workflow.logger.warning(
-                "Closing with %d events not exported: the last export did not finish within %s",
-                target - self._watermark.cursor.offset,
-                timeout,
-            )
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, ActivityError) as e:
-                # An export still running is cancelled with the loop.
-                if not is_cancelled_exception(e):
-                    raise
-            self._task = None
+    async def finish(self) -> None:
+        """Export everything published so far, then stop. Gives up when the export fails or
+        ``FINAL_EXPORT_TIMEOUT`` runs out."""
+        if self._task is None:
+            return
+        deadline = workflow.time() + FINAL_EXPORT_TIMEOUT.total_seconds()
+        self._finishing = True
+        # An export past its first attempt is one the sink failed, most likely waiting to retry:
+        # the final export replaces it.
+        await _finish_by(self._task, self._first_attempt_ends)
+        self._task = None
+        await _finish_by(asyncio.create_task(self._export(_FINAL_RETRY)), deadline)
+        if left := self._stream_offset() - self._watermark.cursor.offset:
+            workflow.logger.warning("Closing with %d events not exported", left)
 
     def _volume_reached(self) -> bool:
-        return self._stream_offset() - self._watermark.cursor.offset >= EXPORT_AFTER_EVENTS
+        return self._stream_offset() - self._attempted >= EXPORT_AFTER_EVENTS
 
     async def _run(self) -> None:
-        while True:
+        while not self._finishing:
             busy = self._busy()
             try:
                 # While a turn runs, the timeout is the interval timer. A change in busy wakes
                 # the loop to arm or disarm it.
                 await workflow.wait_condition(
-                    lambda: self._requested or self._volume_reached() or self._busy() != busy,
+                    lambda: (
+                        self._finishing
+                        or self._requested
+                        or self._volume_reached()
+                        or self._busy() != busy
+                    ),
                     timeout=EXPORT_INTERVAL_WHILE_BUSY if busy else None,
                     timeout_summary="event export interval",
                 )
             except asyncio.TimeoutError:
                 self._requested = True
-            if self._requested or self._volume_reached():
+            if not self._finishing and (self._requested or self._volume_reached()):
                 self._requested = False
-                try:
-                    await self._export()
-                except ActivityError as e:
-                    if is_cancelled_exception(e):
-                        raise
-                    # Only a failure the Activity won't retry gets here. The next trigger
-                    # tries again from the same watermark.
-                    workflow.logger.warning("Event export failed: %s", e.cause or e)
+                await self._export(_RETRY)
 
-    async def _export(self) -> None:
+    async def _export(self, retry: RetryPolicy) -> None:
+        """Export everything published so far. A failure that isn't retried leaves the watermark
+        after the last page stored, where the next trigger's export starts."""
         until = self._stream_offset()
-        if until <= self._watermark.cursor.offset:
-            return
+        self._attempted = until
+        try:
+            while self._watermark.cursor.offset < until:
+                await self._export_page(until, retry)
+        except ActivityError as e:
+            if is_cancelled_exception(e):
+                raise
+            workflow.logger.warning("Event export failed: %s", e.cause or e)
+        finally:
+            self._first_attempt_ends = None
+
+    async def _export_page(self, until: int, retry: RetryPolicy) -> None:
         info = workflow.info()
+        self._first_attempt_ends = workflow.time() + _START_TO_CLOSE_TIMEOUT.total_seconds()
         self._watermark = await workflow.execute_activity(
             EXPORT_EVENTS_ACTIVITY,
             ExportEventsInput(
@@ -134,6 +153,26 @@ class EventExporter:
             ),
             result_type=ExportWatermark,
             start_to_close_timeout=_START_TO_CLOSE_TIMEOUT,
-            heartbeat_timeout=_HEARTBEAT_TIMEOUT,
+            retry_policy=retry,
             summary="export events",
         )
+
+
+async def _finish_by(task: asyncio.Task[None], deadline: float | None) -> None:
+    """Wait for ``task`` until the workflow time ``deadline`` (``None`` for no limit), then
+    cancel it and the export it is running."""
+    timeout = None if deadline is None else deadline - workflow.time()
+    if timeout is not None and timeout <= 0:
+        task.cancel()
+    else:
+        try:
+            await workflow.wait_condition(
+                task.done, timeout=timeout, timeout_summary="final event export"
+            )
+        except asyncio.TimeoutError:
+            task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, ActivityError) as e:
+        if not is_cancelled_exception(e):
+            raise

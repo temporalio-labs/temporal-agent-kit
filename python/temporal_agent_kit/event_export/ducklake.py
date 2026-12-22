@@ -12,9 +12,9 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
-import threading
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -116,9 +116,11 @@ class DuckLakeEventSink(EventSink):
         self._location = location
         self._setup = tuple(setup)
         self._inlining_row_limit = inlining_row_limit
-        # Made on first use: the workflow sandbox, which re-imports this module for the
-        # default sink, refuses to make a lock.
-        self._lock: threading.Lock | None = None
+        # One thread, which runs everything that touches the connection. DuckDB's calls block,
+        # so on the event loop's default executor a slow lake would hold the threads the rest
+        # of the worker needs (DNS lookups among them). Made on first use: the workflow
+        # sandbox re-imports this module for the default sink and never connects.
+        self._executor: ThreadPoolExecutor | None = None
         self._connection: duckdb.DuckDBPyConnection | None = None
 
     @classmethod
@@ -163,24 +165,25 @@ class DuckLakeEventSink(EventSink):
         await self._run(lambda con: con.execute(f"CHECKPOINT {_ALIAS}"))
 
     def close(self) -> None:
-        with self._connection_lock():
-            if self._connection is not None:
-                self._connection.close()
-                self._connection = None
+        executor = self._connection_thread()
+        executor.submit(self._disconnect).result()
+        executor.shutdown()
+        self._executor = None
 
-    def _connection_lock(self) -> threading.Lock:
-        if self._lock is None:
-            self._lock = threading.Lock()
-        return self._lock
+    def _disconnect(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+    def _connection_thread(self) -> ThreadPoolExecutor:
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ducklake-sink")
+        return self._executor
 
     async def _run(self, work: Callable[[duckdb.DuckDBPyConnection], object]) -> None:
-        lock = self._connection_lock()
-
-        def locked() -> None:
-            with lock:
-                _retry_conflicts(lambda: work(self._connect()))
-
-        await asyncio.to_thread(locked)
+        await asyncio.get_running_loop().run_in_executor(
+            self._connection_thread(), lambda: _retry_conflicts(lambda: work(self._connect()))
+        )
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
         if self._connection is None:

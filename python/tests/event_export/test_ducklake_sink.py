@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -396,6 +398,32 @@ async def test_several_writers_share_one_new_lake(lake_dir):
         (4 * 5 * len(one_turn().items), 4 * 5)
     ]
     assert query(lake_dir, f"SELECT count(*) FROM {SCHEMA_VERSION_TABLE}") == [(1,)]
+
+
+async def test_a_stalled_lake_leaves_the_event_loops_threads_free(sink, lake_dir, monkeypatch):
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+    stalled, release = threading.Event(), threading.Event()
+    connect = sink._connect
+
+    def stall() -> duckdb.DuckDBPyConnection:
+        stalled.set()
+        release.wait()
+        return connect()
+
+    monkeypatch.setattr(sink, "_connect", stall)
+    appends = [
+        asyncio.create_task(sink.append(stream(f"wf-{n}"), 0, one_turn().items)) for n in range(3)
+    ]
+    try:
+        async with asyncio.timeout(10):
+            while not stalled.is_set():
+                await asyncio.sleep(0.01)
+            assert await asyncio.to_thread(lambda: "ran") == "ran"
+    finally:
+        release.set()
+    await asyncio.gather(*appends)
+
+    assert query(lake_dir, "SELECT count(DISTINCT workflow_id) FROM events") == [(3,)]
 
 
 def _set_version(lake_dir: Path, version: str) -> None:

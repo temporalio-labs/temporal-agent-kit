@@ -1142,14 +1142,9 @@ def _generated_run(
         runner = _runner_of(self)
         if setup_name is not None:
             await getattr(self, setup_name)()
-        try:
-            await runner.run(self)
-        except asyncio.CancelledError:
-            if teardown_name is not None:
-                await getattr(self, teardown_name)()
-            raise
-        if teardown_name is not None:
-            await getattr(self, teardown_name)()
+        await runner.run(
+            self, teardown=None if teardown_name is None else getattr(self, teardown_name)
+        )
 
     init_params = [p for p in inspect.signature(cls.__init__).parameters if p != "self"]
     run.__qualname__ = f"{cls.__qualname__}.run"
@@ -3126,10 +3121,13 @@ class AgentWorkflowRunner:
 
     # -- Turn loop ----------------------------------------------------------
 
-    async def run(self, agent: object) -> None:
-        """Drive the agent's turn loop to completion. The ``run`` that :func:`defn` generates
-        calls it between the agent's ``@agent.setup`` and ``@agent.teardown`` hooks; only an
-        agent declared with a bare ``@workflow.defn`` calls it directly.
+    async def run(
+        self, agent: object, *, teardown: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
+        """Drive the agent's turn loop to completion, then await ``teardown``. The ``run`` that
+        :func:`defn` generates calls it after the agent's ``@agent.setup`` hook, with its
+        ``@agent.teardown`` hook; only an agent declared with a bare ``@workflow.defn`` calls it
+        directly.
 
         This is the EXECUTION half of dispatch; admission is
         :meth:`_handle_send_agent_message`, which only records intent and returns. This loop
@@ -3154,14 +3152,24 @@ class AgentWorkflowRunner:
 
         Throughout, the agent exports its stream to the worker's event sink in the background:
         after every turn, while a long turn runs, and, waiting a bounded time, before it returns.
+        It waits only after ``teardown``, so an unreachable sink never delays releasing what the
+        agent holds, and what ``teardown`` publishes is exported too.
         """
+
+        async def finish() -> None:
+            # Exports the end of the session while ``teardown`` runs, however long that takes.
+            self._exporter.request()
+            if teardown is not None:
+                await teardown()
+            await self._exporter.finish()
+
         self._exporter.start()
         try:
             await self._run_turns(agent)
         except asyncio.CancelledError:
-            await self._exporter.finish()
+            await finish()
             raise
-        await self._exporter.finish()
+        await finish()
 
     async def _run_turns(self, agent: object) -> None:
         while not self._closed:

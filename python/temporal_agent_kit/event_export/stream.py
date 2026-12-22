@@ -74,7 +74,6 @@ class StreamBatch(BaseModel):
 
     items: list[StreamItem]
     next_cursor: StreamCursor = Field(description="The boundary after the last item read.")
-    caught_up: bool = Field(description="Whether the read reached its end (`until`, or the stream's end).")
 
 
 class ExportWatermark(BaseModel):

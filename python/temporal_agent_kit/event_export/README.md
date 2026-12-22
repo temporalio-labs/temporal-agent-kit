@@ -207,8 +207,7 @@ EventExporter ── schedules ──▶ export_events Activity
   watermark, until                │  read a page ──▶ StreamReader
                                   │    (poll Query back to the agent)
                                   │  append it ────────────────────▶ EventSink.append
-                                  │  heartbeat between pages
-  watermark ◀──── returns ────────┘  … until `until`
+  watermark ◀──── returns ────────┘  one page at a time, until `until`
 ```
 
 The agent keeps a **watermark**: how far export has got, and the next `seq` to assign. It exports
@@ -217,7 +216,7 @@ everything after the watermark when any of these happens:
 - a turn ends;
 - 30 seconds pass while a turn is running;
 - 1,000 events have been published since the last export;
-- it is closing. It waits up to 30 seconds for this last export, then closes regardless.
+- it is closing. The export runs alongside `@agent.teardown`; once that returns, the agent exports what is left, with one prompt retry, and closes whether or not that works, after 30 seconds at most.
 
 One export runs at a time, in the background, and triggers that arrive meanwhile merge into the next.
 An idle agent schedules nothing.
@@ -228,18 +227,20 @@ The choices behind it:
   second write would have no order relative to other publishers and no key to spot a repeat by, and it
   could disagree with the stream.
 - **It reads with a Query**, so event payloads are not copied into the workflow's history.
+- **An export fails fast.** An attempt gets 10 seconds, so a sink that hangs doesn't hold the Activity slots
+  that tools and model calls need. Retries wait 1 minute, then twice as long each time, up to 10.
 - **`until` is the stream's offset when the export was scheduled.** A Query can see events of a
   workflow task that hasn't completed; everything before `until` is committed.
-- **A retry doesn't store events twice.** The same range gets the same `seq`, a retry resumes from the
-  last heartbeat, and the sink skips what is already stored. `DuckLakeEventSink` has one gap, below.
+- **A retry doesn't store events twice.** The same range gets the same `seq`, and the sink
+  skips what is already stored. `DuckLakeEventSink` has one gap, below.
 
 ### When something is wrong
 
 | Situation | What happens |
 | --- | --- |
-| The sink is unreachable | Turns carry on. `agentkit.export_events` keeps retrying in Temporal, and the events wait in the stream. |
+| The sink is unreachable | Turns carry on. The events wait in the stream, and the export is retried after 1 minute, 2, 4, 8, then every 10, even while the agent is idle. Events published meanwhile follow once it succeeds. |
 | It is still unreachable when the agent closes | The agent logs how many events it didn't export and closes. They stay readable in the stream while the closed workflow's history is retained, but nothing exports them later. |
-| The worker doesn't register `export_events` | The same as an unreachable sink, including the 30-second wait on every close. Use `AgentKitPlugin`, or register `EventExportActivities(client, sink).export_events`. |
+| The worker doesn't register `export_events` | The same as an unreachable sink. Use `AgentKitPlugin`, or register `EventExportActivities(client, sink).export_events`. |
 
 ## Operating a lake
 
@@ -264,7 +265,7 @@ only, starts it again.
 | --- | --- |
 | `stream.py` | The types that pass between the parts, and the `StreamReader` base class |
 | `exporter.py` | **Workflow code.** The watermark and when to export |
-| `activity.py` | `export_events`: read a page, append it, heartbeat |
+| `activity.py` | `export_events`: read a page and append it |
 | `workflow_stream_reader.py` | The `StreamReader` for workflow streams. The only part that knows the stream backend |
 | `sink.py` | The `EventSink` base class and `NullEventSink` |
 | `ducklake.py` | `DuckLakeEventSink` and the default lake |
@@ -291,9 +292,9 @@ Tests: `bazel test //python/tests/event_export/... //python/tests/conformance:te
 
 - **Overlapping attempts can store a page twice.** DuckLake has no unique constraints, so
   `DuckLakeEventSink` looks for stored rows before it inserts, and can't see what another worker has
-  not committed. An export heartbeats while it writes, so a slow append alone doesn't cause a retry. It
-  takes a worker that loses contact with Temporal, or runs past the Activity's 5-minute timeout, in the
-  middle of a write that another worker's retry then repeats. The repeats have the same `seq`; the
+  not committed. It
+  takes a write that outlasts the Activity's 10-second timeout, or a worker that loses contact with
+  Temporal in the middle of one, and then commits while another worker repeats the page. The repeats have the same `seq`; the
   views count them once, `events` and the per-type tables don't. (Making every append conflict with
   its repeat isn't an option: DuckLake finds conflicts per table, so unrelated streams' appends would
   conflict too.)
