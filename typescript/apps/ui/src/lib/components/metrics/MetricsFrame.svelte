@@ -182,6 +182,12 @@
     transition-delay: var(--duration-fast);
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .scroll > :global(*) {
+      transition: none;
+    }
+  }
+
   .why {
     font-family: var(--font-mono);
     font-size: var(--font-sm);
