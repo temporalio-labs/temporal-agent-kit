@@ -546,6 +546,8 @@ cpus = 2
 | `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is [unsupported](#tasks-the-agent-cannot-run). |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb` and `build_timeout_sec`. Other fields reach the agent as they are. |
 
+Harbor's other tables, such as `[metadata]`, and its other `[agent]` and `[verifier]` fields are ignored.
+
 Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` folder.
 
 A task that sets no timeout shares `trial_timeout_seconds` between its agent and suite. One that
@@ -645,6 +647,9 @@ class SupportDatasetLoader:
             raise ValueError(f"Unknown task: {ref.uri}")
         return Task(id=ref.id, instruction="Explain Workflows.")
 ```
+
+Beside `id` and `instruction`, a `Task` has the tables of a `task.toml`: `eval` (a `TaskEval`),
+`environment` (a `SandboxConfig`), and `agent` and `verifier` (each a `TaskLimits`).
 
 Register it with `AgentKitPlugin(dataset_loader=SupportDatasetLoader())`, and run
 `DatasetRef(uri="memory:support")`. What a loader raises decides what happens:

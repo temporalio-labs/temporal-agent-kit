@@ -120,12 +120,12 @@ async def test_manifest_selects_tasks_and_their_settings(repository):
 
     assert (food.id, travel.id) == ("food", "travel")
     assert food.instruction == "Give me two options.\n"
-    assert food.agent_timeout is not None and food.agent_timeout.total_seconds() == 30
-    assert food.sandbox is not None
-    assert food.sandbox.sandbox_files_uri == (
+    assert food.agent.timeout_sec == 30
+    assert food.environment is not None
+    assert food.environment.sandbox_files_uri == (
         f"{REPOSITORY}/evals/group/food%20ideas/environment"
     )
-    assert travel.sandbox is None
+    assert travel.environment is None
     with pytest.raises(ValueError, match="instruction.md is missing"):
         await _load(absent_ref)
     assert repository.listed == ["evals"]

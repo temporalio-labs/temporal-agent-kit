@@ -6,6 +6,8 @@ from temporal_agent_kit.evals.datasets.models import (
     DatasetManifest,
     DatasetRef,
     Task,
+    TaskEval,
+    TaskLimits,
     TaskRef,
     UnsupportedTask,
 )
@@ -24,6 +26,8 @@ __all__ = [
     "DatasetManifest",
     "DatasetRef",
     "Task",
+    "TaskEval",
+    "TaskLimits",
     "TaskRef",
     "UnsupportedTask",
 ]

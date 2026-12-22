@@ -1699,6 +1699,7 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
                 "alpha",
                 '[eval]\nsuite = "ParameterizedEvals"\nparams = { max_replies = "many" }\n',
             ),
+            "bad-setting": ("alpha", '[agent]\ntimeout_sec = "soon"\n'),
             "both-timeouts": (
                 "alpha",
                 '[eval]\nsuite = "ExperimentTestEvals"\n'
@@ -1727,10 +1728,13 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
         events = await _read_events(experiment_env, queue)
 
     header, *lines = message.split("\n")
-    assert header == "7 of 8 tasks cannot run"
-    assert len(lines) == 5
+    assert header == "8 of 9 tasks cannot run"
+    assert len(lines) == 6
     problems = dict(line.split(": ", 1) for line in lines)
     assert problems["Task 'bad-params'"].startswith("eval suite 'ParameterizedEvals': max_replies: ")
+    assert problems["Task 'bad-setting'"] == (
+        "InvalidExperimentTask: task.toml: agent.timeout_sec: Input should be a valid number"
+    )
     assert problems["Tasks 'both-timeouts', 'grace-timeout'"] == (
         "its timeouts add up to more than the supported duration"
     )
@@ -2226,8 +2230,8 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
         completed[load_task].activity_task_completed_event_attributes.result.payloads
     )
     assert loaded["instruction"] == "alpha"
-    assert loaded["eval_suite"] == "ExperimentTestEvals"
-    sandbox = loaded["sandbox"]
+    assert loaded["eval"]["suite"] == "ExperimentTestEvals"
+    sandbox = loaded["environment"]
     assert sandbox["sandbox_id"] is None
     assert sandbox["sandbox_files_uri"] == (tmp_path.resolve() / "environment").as_uri()
     assert completed[read_manifest].event_id < load_task

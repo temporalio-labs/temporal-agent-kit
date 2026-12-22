@@ -75,6 +75,10 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   builder rejects one that isn't an `@agent.accepts` method with a single string field.
 - **The dataset picks the suites.** A task names its own, or uses the dataset's default. The builder
   only says which queue a suite's worker polls, which depends on the deployment.
+- **A `Task` has the shape of `task.toml`.** Its `eval`, `environment`, `agent` and `verifier` are
+  the file's tables, so the file is validated as a `Task` and an error names the field as its
+  author wrote it. Harbor's other fields are ignored, except in `[eval]`, which is ours: a
+  misspelled field there would score the task the wrong way.
 - **The loader is registered on the plugin**, like tools and evaluators. A worker has one.
 
 ## Loading

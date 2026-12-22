@@ -1,6 +1,6 @@
 """Tests for loading experiment datasets from local folders."""
 
-from datetime import timedelta
+import re
 
 import pytest
 
@@ -42,7 +42,7 @@ async def test_a_task_folder_is_a_dataset_of_one_task(tmp_path):
 
     assert task.id == "food"
     assert task.instruction == "Give me food options.\n"
-    assert task.sandbox is None
+    assert task.environment is None
 
 
 async def test_manifest_controls_order_and_membership(tmp_path):
@@ -84,16 +84,17 @@ rules = ["../scripts/lint/rules"]
 @pytest.mark.parametrize(
     ("settings", "field"),
     [
-        ("[dataset]\nname = 123\n", "name"),
-        ("[eval]\ndefault_suite = false\n", "default_eval_suite"),
-        ("[eval]\nsuite = 'SupportEvals'\n", "suite"),
-        ("tasks = []\n", "dataset.toml"),
+        ("[dataset]\nname = 123\n", "dataset.name"),
+        ("[eval]\ndefault_suite = false\n", "eval.default_suite"),
+        ("[eval]\nsuite = 'SupportEvals'\n", "eval.suite"),
+        ("[[tasks]]\npath = 'food'\n", "tasks.0.name"),
+        ("tasks = []\n", "tasks"),
     ],
 )
 async def test_invalid_manifest_fields_report_their_location(tmp_path, settings, field):
     (tmp_path / "dataset.toml").write_text(settings, encoding="utf-8")
 
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises(ValueError, match=rf"/dataset\.toml: {re.escape(field)}: "):
         await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
 
 
@@ -125,11 +126,11 @@ environment_mode = "shared"
 
     task = await _load_only_task(tmp_path)
 
-    assert task.eval_suite == "SandboxEvals"
-    assert task.eval_params == {"expected": "paris"}
-    assert task.agent_timeout == timedelta(seconds=60.5)
-    assert task.eval_timeout == timedelta(seconds=30)
-    sandbox = task.sandbox
+    assert task.eval.suite == "SandboxEvals"
+    assert task.eval.params == {"expected": "paris"}
+    assert task.agent.timeout_sec == 60.5
+    assert task.verifier.timeout_sec == 30
+    sandbox = task.environment
     assert sandbox is not None
     assert (sandbox.cpus, sandbox.memory_mb, sandbox.storage_mb) == (2, 4096, 10240)
     assert sandbox.gpus == 2
@@ -142,17 +143,19 @@ environment_mode = "shared"
 @pytest.mark.parametrize(
     ("settings", "field"),
     [
-        ("eval = false\n", "must be tables"),
-        ("[environment]\ngpus = -1\n", "sandbox.gpus"),
-        ('[agent]\ntimeout_sec = "30"\n', "timeout_sec must be a number"),
-        ("[eval]\nsuite = false\n", "eval_suite"),
-        ("[eval]\ndefault_suite = 'SupportEvals'\n", "default_suite"),
+        ("eval = false\n", "eval"),
+        ("[environment]\ngpus = -1\n", "environment.gpus"),
+        ("[environment]\nsandbox_id = 'mine'\n", "environment"),
+        ('[agent]\ntimeout_sec = "30"\n', "agent.timeout_sec"),
+        ("[verifier]\ntimeout_sec = inf\n", "verifier.timeout_sec"),
+        ("[eval]\nsuite = false\n", "eval.suite"),
+        ("[eval]\ndefault_suite = 'SupportEvals'\n", "eval.default_suite"),
     ],
 )
 async def test_invalid_task_fields_report_their_location(tmp_path, settings, field):
     _task(tmp_path, "food", settings=settings)
 
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises(ValueError, match=rf"^task\.toml: {re.escape(field)}: "):
         await _load_only_task(tmp_path)
 
 
@@ -194,9 +197,9 @@ async def test_linked_task_files_and_folders_load_like_any_other(tmp_path):
     assert [task.id for task in tasks] == ["linked-files", "linked-folder"]
     for task in tasks:
         assert task.instruction == "Give me food options.\n"
-        assert task.agent_timeout == timedelta(seconds=30)
-        assert task.sandbox is not None
-        assert task.sandbox.sandbox_files_uri == (dataset / task.id / "environment").as_uri()
+        assert task.agent.timeout_sec == 30
+        assert task.environment is not None
+        assert task.environment.sandbox_files_uri == (dataset / task.id / "environment").as_uri()
 
 
 async def test_task_settings_must_be_a_regular_file(tmp_path):

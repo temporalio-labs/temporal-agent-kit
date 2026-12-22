@@ -1,11 +1,11 @@
-"""Interpret dataset manifests and task definitions."""
+"""Read a dataset's ``dataset.toml`` and its tasks' ``instruction.md`` and ``task.toml``."""
 
 import tomllib
-from datetime import timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import PurePosixPath
-from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, Field
 
 from temporal_agent_kit.evals.datasets.models import (
     DatasetManifest,
@@ -13,53 +13,52 @@ from temporal_agent_kit.evals.datasets.models import (
     TaskRef,
     UnsupportedTask,
 )
+from temporal_agent_kit.evals.eval_workflow import _value_error_message
+from temporal_agent_kit.sandbox import SandboxConfig
+
+
+class _DatasetInfo(BaseModel):
+    name: str | None = Field(default=None, min_length=1)
+    version: str | None = Field(default=None, min_length=1)
+
+
+class _DatasetEval(BaseModel, extra="forbid"):
+    default_suite: str | None = Field(default=None, min_length=1)
 
 
 class _TaskEntry(BaseModel):
-    model_config = ConfigDict(strict=True)
-
     name: str = Field(min_length=1)
     path: str | None = Field(default=None, min_length=1)
 
 
-_TASK_ENTRIES = TypeAdapter(Annotated[list[_TaskEntry], Field(min_length=1)])
+class _DatasetToml(BaseModel):
+    """The tables of ``dataset.toml`` an experiment uses. The others are ignored."""
+
+    dataset: _DatasetInfo = _DatasetInfo()
+    eval: _DatasetEval = _DatasetEval()
+    tasks: list[_TaskEntry] = Field(default=[], min_length=1)
 
 
 def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifest:
     """Read dataset metadata and task references relative to the dataset root."""
-    try:
-        data: dict[str, object] = tomllib.loads(raw.decode("utf-8"))
-        dataset = data.get("dataset", {})
-        evaluation = data.get("eval", {})
-        if not isinstance(dataset, dict) or not isinstance(evaluation, dict):
-            raise ValueError("[dataset] and [eval] must be tables")
-        _reject_unknown_eval_fields(evaluation, {"default_suite"})
-        entries = _TASK_ENTRIES.validate_python(data["tasks"]) if "tasks" in data else ()
-        tasks = []
-        seen_ids: set[str] = set()
-        seen_paths: set[PurePosixPath] = set()
-        for entry in entries:
-            task_id = entry.name.rsplit("/", 1)[-1]
-            if task_id in {"", ".", ".."}:
-                raise ValueError(f"Invalid task name {entry.name!r}")
-            path = PurePosixPath(entry.path or task_id)
-            if path.is_absolute() or ".." in path.parts:
-                raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
-            if task_id in seen_ids or path in seen_paths:
-                raise ValueError(f"Duplicate task {task_id!r} in dataset")
-            tasks.append(TaskRef(id=task_id, uri=path.as_posix()))
-            seen_ids.add(task_id)
-            seen_paths.add(path)
-        return DatasetManifest.model_validate(
-            {
-                "name": dataset.get("name", default_name),
-                "version": dataset.get("version"),
-                "default_eval_suite": evaluation.get("default_suite"),
-                "tasks": tuple(tasks),
-            }
+    with _errors_name(source):
+        settings = _DatasetToml.model_validate(tomllib.loads(raw.decode("utf-8")))
+        return DatasetManifest(
+            name=settings.dataset.name or default_name,
+            version=settings.dataset.version,
+            default_eval_suite=settings.eval.default_suite,
+            tasks=tuple(map(_task_ref, settings.tasks)),
         )
-    except ValueError as exc:
-        raise ValueError(f"{source}: {exc}") from exc
+
+
+def _task_ref(entry: _TaskEntry) -> TaskRef:
+    task_id = entry.name.rsplit("/", 1)[-1]
+    if task_id in {"", ".", ".."}:
+        raise ValueError(f"Invalid task name {entry.name!r}")
+    path = PurePosixPath(entry.path or task_id)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
+    return TaskRef(id=task_id, uri=path.as_posix())
 
 
 def parse_task(
@@ -70,56 +69,27 @@ def parse_task(
     text = instruction.decode("utf-8")
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
-    data: dict[str, object] = tomllib.loads(settings_toml.decode("utf-8"))
-    evaluation = data.get("eval", {})
-    environment = data.get("environment", {})
-    agent = data.get("agent", {})
-    verifier = data.get("verifier", {})
-    if (
-        not isinstance(evaluation, dict)
-        or not isinstance(environment, dict)
-        or not isinstance(agent, dict)
-        or not isinstance(verifier, dict)
-    ):
-        raise ValueError("[eval], [environment], [agent], and [verifier] must be tables")
-    _reject_unknown_eval_fields(evaluation, {"suite", "params"})
-    if reserved := environment.keys() & {"sandbox_id", "sandbox_files_uri"}:
-        raise ValueError(f"Reserved fields in [environment]: {', '.join(sorted(reserved))}")
-    sandbox = (
-        environment | {"sandbox_files_uri": sandbox_files_uri}
-        if environment or sandbox_files_uri is not None
-        else None
-    )
-    task = Task.model_validate(
-        {
-            "id": task_id,
-            "instruction": text,
-            "eval_suite": evaluation.get("suite"),
-            "eval_params": evaluation.get("params"),
-            "sandbox": sandbox,
-            "agent_timeout": _timeout(agent),
-            "eval_timeout": _timeout(verifier),
-        }
-    )
-    # Checked last, so a task that is also invalid is reported as invalid.
+    with _errors_name("task.toml"):
+        settings = tomllib.loads(settings_toml.decode("utf-8"))
+        task = Task.model_validate({**settings, "id": task_id, "instruction": text})
+        environment = task.environment or SandboxConfig()
+        if reserved := environment.model_fields_set & {"sandbox_id", "sandbox_files_uri"}:
+            raise ValueError(f"environment: {', '.join(sorted(reserved))} cannot be set by a task")
+    verifier = settings.get("verifier", {})
     if "environment" in verifier or verifier.get("environment_mode") == "separate":
         raise UnsupportedTask(
             "needs a separate verifier environment, but evaluators use the agent's sandbox"
         )
-    return task
+    if sandbox_files_uri is None:
+        return task
+    environment = environment.model_copy(update={"sandbox_files_uri": sandbox_files_uri})
+    return task.model_copy(update={"environment": environment})
 
 
-def _reject_unknown_eval_fields(evaluation: dict[str, object], known: set[str]) -> None:
-    """Refuse a misspelled field in ``[eval]``, which would otherwise score a task with the wrong
-    suite or params. Other tables carry fields for other tools, so theirs are ignored."""
-    if unknown := evaluation.keys() - known:
-        raise ValueError(f"Unknown fields in [eval]: {', '.join(sorted(unknown))}")
-
-
-def _timeout(table: dict[str, object]) -> timedelta | None:
-    seconds = table.get("timeout_sec")
-    if seconds is None:
-        return None
-    if isinstance(seconds, bool) or not isinstance(seconds, int | float):
-        raise ValueError(f"timeout_sec must be a number of seconds, not {seconds!r}")
-    return timedelta(seconds=seconds)
+@contextmanager
+def _errors_name(source: str) -> Iterator[None]:
+    """Report a ``ValueError`` as ``source`` and, for a validation error, each invalid field."""
+    try:
+        yield
+    except ValueError as exc:
+        raise ValueError(f"{source}: {_value_error_message(exc)}") from exc

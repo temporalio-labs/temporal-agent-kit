@@ -314,13 +314,13 @@ class _TrialTimeouts:
         """The limits for ``task``, or for an inline task. Raises ``OverflowError`` when they add
         up to more than a ``timedelta`` holds."""
         trial = timedelta(seconds=trial_timeout_seconds)
-        build_seconds = task.sandbox.build_timeout_sec if task and task.sandbox else None
-        agent_timeout = task.agent_timeout if task else None
-        eval_timeout = task.eval_timeout if task else None
+        build_seconds = task.environment.build_timeout_sec if task and task.environment else None
+        agent_seconds = task.agent.timeout_sec if task else None
+        eval_seconds = task.verifier.timeout_sec if task else None
         sandbox_build = timedelta(seconds=build_seconds or 0)
-        agent = agent_timeout or trial
-        evaluation = eval_timeout or trial
-        if build_seconds or agent_timeout or eval_timeout:
+        agent = timedelta(seconds=agent_seconds or 0) or trial
+        evaluation = timedelta(seconds=eval_seconds or 0) or trial
+        if build_seconds or agent_seconds or eval_seconds:
             trial = sandbox_build + agent + evaluation
         return cls(
             sandbox_build=sandbox_build,
@@ -549,26 +549,26 @@ class AgentExperiment:
             if isinstance(task, _UnsupportedTask):
                 tasks.append(task)
                 continue
-            suite = task.eval_suite or manifest.default_eval_suite
+            suite = task.eval.suite or manifest.default_eval_suite
             if suite is None:
                 problems[task.id].append(
                     "names no eval suite, and the dataset has no default suite"
                 )
             else:
-                params_by_suite.setdefault(suite, {})[task.id] = task.eval_params
+                params_by_suite.setdefault(suite, {})[task.id] = task.eval.params
             try:
                 timeouts = _TrialTimeouts.of(request.trial_timeout_seconds, task)
             except OverflowError:
                 problems[task.id].append("its timeouts add up to more than the supported duration")
                 continue
-            if task.sandbox is not None and not task_input.accepts_sandbox:
+            if task.environment is not None and not task_input.accepts_sandbox:
                 tasks.append(
                     _UnsupportedTask(
                         task.id, f"needs a sandbox, but {request.agent} does not accept one"
                     )
                 )
                 continue
-            if task.sandbox is not None and sandbox_variants:
+            if task.environment is not None and sandbox_variants:
                 problems[task.id].append(
                     "sets a sandbox, but the start_data of these variants sets one too: "
                     f"{', '.join(sandbox_variants)}"
@@ -580,10 +580,10 @@ class AgentExperiment:
                         handler=task_input.handler,
                         payload={task_input.instruction_field: task.instruction},
                         eval_suite=suite,
-                        eval_params=task.eval_params,
+                        eval_params=task.eval.params,
                     ),
                     timeouts,
-                    task.sandbox,
+                    task.environment,
                 )
             )
 

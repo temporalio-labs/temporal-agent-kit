@@ -1,6 +1,5 @@
 """Dataset references, manifests, and tasks. Nothing here depends on the agent that runs them."""
 
-from datetime import timedelta
 from typing import Any, Generic, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -59,23 +58,43 @@ class DatasetManifest(BaseModel, Generic[LoaderData]):
     tasks: tuple[TaskRef[LoaderData], ...] = Field(default=(), strict=False)
 
 
-class Task(BaseModel):
-    """One task: what to ask an agent, how to score it, and what running it takes."""
+class TaskEval(BaseModel):
+    """How to score a task: ``[eval]`` in its ``task.toml``. Harbor has no such table, so an unknown
+    field is a mistake here, not a setting for another tool."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
+    # The Workflow Type of the suite that scores it. ``None`` for the dataset's default.
+    suite: str | None = Field(default=None, min_length=1)
+    # The suite's params, as JSON. ``None`` for the suite's own defaults.
+    params: dict[str, JsonValue] | None = None
+
+
+class TaskLimits(BaseModel):
+    """How long one part of a trial may run: ``[agent]`` or ``[verifier]`` in ``task.toml``."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
+    # ``None`` for the experiment's trial timeout.
+    timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class Task(BaseModel):
+    """One task: what to ask an agent, how to score it, and what running it takes.
+
+    Its fields are the tables of a Harbor ``task.toml``, plus the task's ID and instruction. Harbor
+    keeps settings for its other tools in the same file, so fields not named here are ignored."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
     id: str = Field(min_length=1)
     instruction: str = Field(min_length=1)
-    # The Workflow Type of the suite that scores it. ``None`` for the dataset's default.
-    eval_suite: str | None = Field(default=None, min_length=1)
-    # The suite's params, as JSON. ``None`` for the suite's own defaults.
-    eval_params: dict[str, JsonValue] | None = None
-    # ``None`` for a task that needs no sandbox.
-    sandbox: SandboxConfig | None = None
-    # How long the agent and the eval suite may each run. ``None`` for the experiment's trial
-    # timeout.
-    agent_timeout: timedelta | None = Field(default=None, gt=timedelta(0))
-    eval_timeout: timedelta | None = Field(default=None, gt=timedelta(0))
+    eval: TaskEval = TaskEval()
+    # The sandbox it needs. ``None`` for a task that needs none.
+    environment: SandboxConfig | None = None
+    agent: TaskLimits = TaskLimits()
+    # Limits the eval suite, which does the verifier's work here.
+    verifier: TaskLimits = TaskLimits()
 
 
 class UnsupportedTask(ApplicationError):
