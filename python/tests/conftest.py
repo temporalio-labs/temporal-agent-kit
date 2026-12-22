@@ -8,15 +8,23 @@
 #
 # MONTY_BIN, read by pydantic-monty, is made absolute for the same reason the server paths are:
 # BUILD files name it relative to the runfiles root, and tests change directory.
+#
+# DUCKDB_EXTENSIONS names the DuckDB extension files pinned in MODULE.bazel; they are installed
+# into DuckDB's extension directory, so an event sink loads them without downloading. Agents run
+# by tests export to a lake in a temporary directory, never to the user's default lake.
 
 from __future__ import annotations
 
 import functools
 import os
+import tempfile
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from temporalio.testing import WorkflowEnvironment
+
+from temporal_agent_kit.event_export import EVENTS_DIR_ENV
+from tests.duckdb_extensions import install_pinned_duckdb_extensions
 
 
 def _default_server_path(name: str, parameter: str, env_var: str) -> None:
@@ -39,3 +47,7 @@ if os.environ.get("MONTY_BIN"):
 
 _default_server_path("start_local", "dev_server_existing_path", "TEMPORAL_CLI_PATH")
 _default_server_path("start_time_skipping", "test_server_existing_path", "TEMPORAL_TEST_SERVER_PATH")
+
+
+install_pinned_duckdb_extensions()
+os.environ.setdefault(EVENTS_DIR_ENV, tempfile.mkdtemp(prefix="agent-kit-events-"))

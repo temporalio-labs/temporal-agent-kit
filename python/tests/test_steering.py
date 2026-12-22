@@ -47,6 +47,8 @@ from temporal_agent_kit.agent_protocol import (
 )
 from temporal_agent_kit.agent_workflow import Injected
 from temporal_agent_kit.steering import ClaimedSteering, SteeringMessage
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 CALL_ID = "call_steered"
 BLOCK_TAG = "<steering_messages>"
@@ -163,16 +165,17 @@ class SteeringProbeAgent:
 async def client_and_queue():
     env = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
     task_queue = f"steering-test-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[SteeringProbeAgent],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[SteeringProbeAgent],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _start(client: Client, task_queue: str) -> WorkflowHandle:

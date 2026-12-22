@@ -21,6 +21,7 @@ from tests.conformance.goldens import (
     external_worker_command,
     integration_mismatches,
     record_all,
+    rows_golden,
     scenario_names,
     sends_golden,
 )
@@ -81,6 +82,20 @@ def test_recording_matches_its_goldens(recordings: dict[str, Recording], name: s
             assert recorded == committed, f"{path} is out of date. To update it, run:\n\n    {UPDATE_COMMAND}\n"
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_exported_rows_match_their_goldens(recordings: dict[str, Recording], name: str) -> None:
+    if recordings[name].rows is None:
+        pytest.skip("this worker's agents do not export their events")
+    if integration_mismatches(recordings[name]):
+        pytest.skip("the scripted integration diverged from its script")
+    path = rows_golden(name)
+    committed = path.read_text() if path.exists() else ""
+    recorded = normalize(recordings[name]).rows_jsonl()
+    assert recorded == committed, f"{path} is out of date. To update it, run:\n\n    {UPDATE_COMMAND}\n"
+
+
 def test_every_golden_has_a_scenario() -> None:
-    expected = {events_golden(n).name for n in NAMES} | {sends_golden(n).name for n in NAMES}
+    expected = {
+        golden(n).name for n in NAMES for golden in (events_golden, sends_golden, rows_golden)
+    }
     assert {path.name for path in GOLDENS.glob("*.jsonl")} == expected

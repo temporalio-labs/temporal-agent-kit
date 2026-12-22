@@ -64,6 +64,8 @@ from temporal_agent_kit.agent_protocol import (
     AgentMessage,
     AgentMessageReply,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 from tests.ai_sdks.openai_agents._mcp_e2e_workflow import (
     CALL_ID,
@@ -244,13 +246,16 @@ async def client_and_queue():
     env = await WorkflowEnvironment.start_time_skipping(plugins=[plugin])
     task_queue = f"mcp-streaming-{uuid.uuid4()}"
     # NOTE: the default sandboxed workflow runner, deliberately. See the module docstring.
-    async with Worker(
-        env.client, task_queue=task_queue, workflows=[McpStreamingAgent]
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[McpStreamingAgent],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _turn_events(client: Client, task_queue: str) -> list[AgentEvent]:

@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import os
 import shlex
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 from temporal_agent_kit.agent_protocol import AgentEventType
 from tests.conformance.driver import (
+    Lake,
     Recording,
     external_worker,
     load_scenario,
@@ -49,19 +51,28 @@ def sends_golden(name: str) -> Path:
     return GOLDENS / f"{name}.sends.jsonl"
 
 
+def rows_golden(name: str) -> Path:
+    return GOLDENS / f"{name}.rows.jsonl"
+
+
 async def record_all(worker_command: Sequence[str] | None = None) -> dict[str, Recording]:
-    """Every scenario, recorded against Python's worker or the program ``worker_command`` runs."""
+    """Every scenario, recorded against Python's worker or the program ``worker_command`` runs.
+
+    Python's worker exports to a lake of its own, so a recording also holds the rows each
+    agent exported. Another SDK's worker is recorded without them."""
     recordings: dict[str, Recording] = {}
-    worker = scripted_worker() if worker_command is None else external_worker(worker_command)
-    async with worker as (client, task_queue):
-        for name in scenario_names():
-            try:
-                recordings[name] = await record(
-                    client, task_queue, load_scenario(SCENARIOS / f"{name}.json")
-                )
-            except Exception as e:
-                e.add_note(f"recording scenario {name}")
-                raise
+    with tempfile.TemporaryDirectory(prefix="conformance-lake-") as tmp:
+        lake = None if worker_command is not None else Lake(Path(tmp))
+        worker = scripted_worker(lake) if worker_command is None else external_worker(worker_command)
+        async with worker as (client, task_queue):
+            for name in scenario_names():
+                try:
+                    recordings[name] = await record(
+                        client, task_queue, load_scenario(SCENARIOS / f"{name}.json"), lake=lake
+                    )
+                except Exception as e:
+                    e.add_note(f"recording scenario {name}")
+                    raise
     return recordings
 
 

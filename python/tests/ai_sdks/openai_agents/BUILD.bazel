@@ -62,6 +62,8 @@ agent_kit_pytest_test(
         ":_mcp_e2e_workflow",
         "//python/temporal_agent_kit/agent_protocol:__init__",
         "//python/temporal_agent_kit/ai_sdks/openai_agents",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:activity",
         "//python/tests:conftest",
         "@pypi//mcp",
         "@pypi//mcp_types",

@@ -10,6 +10,7 @@ _PYTEST_PLUGINS = [Label("@pypi//pytest_asyncio")]
 _TEMPORAL_CLI = Label("//bazel/temporal:cli")
 _TEMPORAL_TEST_SERVER = Label("//bazel/temporal:test_server")
 _MONTY = Label("//bazel:monty")
+_DUCKDB_EXTENSIONS = [Label("//bazel/duckdb:ducklake"), Label("//bazel/duckdb:sqlite_scanner")]
 
 def _agent_kit_pytest_test_impl(name, visibility, srcs, deps, imports, data, env, pytest_args, size, timeout, tags, flaky):
     py_pytest_test(
@@ -37,9 +38,10 @@ def _agent_kit_pytest_test_impl(name, visibility, srcs, deps, imports, data, env
             _TEMPORAL_CLI,
             _TEMPORAL_TEST_SERVER,
             _MONTY,
-        ],
+        ] + _DUCKDB_EXTENSIONS,
         # Pinned tools, relative to the runfiles root (tests/conftest.py makes them absolute).
         env = env | {
+            "DUCKDB_EXTENSIONS": " ".join(["$(rootpath %s)" % e for e in _DUCKDB_EXTENSIONS]),
             "MONTY_BIN": "$(rootpath %s)" % _MONTY,
             "TEMPORAL_CLI_PATH": "$(rootpath %s)" % _TEMPORAL_CLI,
             "TEMPORAL_TEST_SERVER_PATH": "$(rootpath %s)" % _TEMPORAL_TEST_SERVER,
@@ -58,7 +60,8 @@ agent_kit_pytest_test = macro(
     doc = """A pytest test module run with the repo's pyproject.toml config.
 
     It gets the Temporal servers pinned in MODULE.bazel (TEMPORAL_CLI_PATH,
-    TEMPORAL_TEST_SERVER_PATH) and the Code Mode sandbox binary (MONTY_BIN).
+    TEMPORAL_TEST_SERVER_PATH), the DuckDB extensions the event sink loads (DUCKDB_EXTENSIONS)
+    and the Code Mode sandbox binary (MONTY_BIN).
     """,
     implementation = _agent_kit_pytest_test_impl,
     attrs = {

@@ -66,6 +66,7 @@ agent_kit_module_binary(
         "//python/temporal_agent_kit:agent_schema",
         "//python/temporal_agent_kit:development",
         "//python/temporal_agent_kit/evals:eval_workflow",
+        "//python/temporal_agent_kit/event_export:sink_schema",
     ],
 )
 

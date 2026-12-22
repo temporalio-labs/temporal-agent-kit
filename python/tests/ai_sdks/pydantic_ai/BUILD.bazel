@@ -42,6 +42,8 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit:agent_workflow",
         "//python/temporal_agent_kit/agent_protocol:__init__",
         "//python/temporal_agent_kit/ai_sdks:pydantic_ai",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:activity",
         "//python/tests:conftest",
         "@pypi//pydantic_ai_slim",
         "@pypi//temporalio",

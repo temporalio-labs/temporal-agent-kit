@@ -68,6 +68,7 @@ from temporal_agent_kit.evals.eval_workflow import is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
 from temporal_agent_kit.evals.trial_usage import price_usage
+from temporal_agent_kit.event_export import DEFAULT_EVENT_SINK, EventSink
 from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
 
 if TYPE_CHECKING:
@@ -184,6 +185,8 @@ class AgentKitPlugin(SimplePlugin):
       hand-passed ``data_converter=`` both survive.
     * **Subagent activity** — ``run_subagent_turn``, bound to the worker's own ``Client`` so it
       can drive child agents. Every agent built with ``agent.subagent_toolset(...)`` needs it.
+    * **Event export** — ``export_events``, which every agent schedules to copy its stream to
+      ``event_sink``, bound to the worker's ``Client`` so it can read the agent's stream.
     * **Tool activities** — the durable body of each ``@agent.activity_tool_defn`` tool in
       ``tools``.
     * **Filesystem activities** — the ``vfs.<name>.*`` activities of each
@@ -212,6 +215,14 @@ class AgentKitPlugin(SimplePlugin):
             vars your deployment uses in your own startup code. Every client, worker, and
             server must end up with the same backend, or a payload offloaded by one is
             unreadable by another. ``None`` disables offloading entirely.
+        event_sink: Where the worker's agents export their event streams. Defaults to
+            :data:`~temporal_agent_kit.event_export.DEFAULT_EVENT_SINK`, a DuckLake on this
+            machine in ``~/.temporal-agent-kit/events`` (or ``$AGENT_KIT_EVENTS_DIR``), which
+            the worker's processes share. Pass a
+            :class:`~temporal_agent_kit.event_export.DuckLakeEventSink` over Postgres and a
+            bucket in production, any :class:`~temporal_agent_kit.event_export.EventSink` of
+            your own, or :class:`~temporal_agent_kit.event_export.NullEventSink` to export
+            nothing.
     """
 
     def __init__(
@@ -223,7 +234,9 @@ class AgentKitPlugin(SimplePlugin):
         # Defaulting to the shared local storage rather than to ``None`` keeps ``None`` free
         # to mean the one other thing a caller might want: no offloading at all.
         large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,
+        event_sink: EventSink = DEFAULT_EVENT_SINK,
     ) -> None:
+        self._event_sink = event_sink
         # Validate registrations at plugin construction so errors point to the caller.
         self._has_evaluators = bool(evaluators)
         self._eval_activities = _evaluator_activities(evaluators)
@@ -253,12 +266,17 @@ class AgentKitPlugin(SimplePlugin):
         if client is None:  # pragma: no cover - Worker always supplies its client
             return config
 
+        from temporal_agent_kit.event_export.activity import EventExportActivities
         from temporal_agent_kit.subagent_activities import (
             SubagentActivities,
         )
 
         activities = _merge_activities(
-            config.get("activities"), [SubagentActivities(client).run_subagent_turn]
+            config.get("activities"),
+            [
+                SubagentActivities(client).run_subagent_turn,
+                EventExportActivities(client, self._event_sink).export_events,
+            ],
         )
         workflows = list(config.get("workflows") or [])
         runs_suites = any(isinstance(cls, type) and is_eval_suite(cls) for cls in workflows)

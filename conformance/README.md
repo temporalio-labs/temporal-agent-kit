@@ -7,7 +7,7 @@ The event types themselves are in [`contract/protocol.schema.json`](../contract/
 | Directory | What it holds |
 | --- | --- |
 | `scenarios/` | One JSON file per scenario: the messages a client sends and what it does when given events arrive. |
-| `goldens/` | Per scenario, `<name>.events.jsonl` (every agent's stream, normalized) and `<name>.sends.jsonl` (what each send returned). Recorded from Python. |
+| `goldens/` | Per scenario, `<name>.events.jsonl` (every agent's stream, normalized), `<name>.sends.jsonl` (what each send returned) and `<name>.rows.jsonl` (the rows the agents exported to an event sink, normalized). Recorded from Python. |
 
 After a change to Agent Kit that alters a stream, or to a scenario, record them again and
 commit the result:
@@ -29,7 +29,11 @@ Two test-only programs stand in for what surrounds the Agent Kit core in a real 
   what a message does when it arrives mid-turn.
 - **The driver** (`python/tests/conformance/driver.py`) is the client. It starts a local Temporal
   server (`temporal server start-dev`) and a worker, sends the scenario's messages, waits for the
-  events it names, approves tools and answers callbacks, and records each agent's stream.
+  events it names, approves tools and answers callbacks, and records each agent's stream. Python's
+  worker exports to a DuckLake of its own; once every recorded event is in it, the driver
+  reads back each recorded event's row in its type's table and the `turn_links` rows, in
+  stream order, and checks that `events` agrees with them. Another SDK's worker is recorded
+  without rows until its agents export.
 
 The integration publishes only what a model integration would, and only what the script states:
 
@@ -78,5 +82,10 @@ rather than by the server for a completed workflow.
   stay, and so does the empty `turn_id` of an event published outside a turn (a state snapshot
   at registration, `turn_number` 0).
 - `timestamp` is dropped, after checking it never decreases within a stream.
-- Everything else stays, including `turn_number` and `from_offset`.
+- In exported rows, ids are numbered on from where the events and sends left off, the columns
+  that hold them named as in the events or as `subagent_workflow_id`, `child_workflow_id`,
+  `parent_workflow_id` (`workflow-`), `child_agent_id`, `parent_agent_id` (`agent-`),
+  `parent_turn_id` (`turn-`), and `first_execution_run_id`, `parent_first_execution_run_id`
+  (`run-`). `ts` and `exported_at` are dropped, and each row names its table in `table`.
+- Everything else stays, including `turn_number`, `from_offset`, `seq` and `position`.
 - One JSON object per line, keys sorted.

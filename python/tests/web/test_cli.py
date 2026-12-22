@@ -306,6 +306,14 @@ def test_schema_protocol_prints_the_event_protocol(capsys: pytest.CaptureFixture
     assert capsys.readouterr().out == dump_protocol_schema()
 
 
+def test_schema_event_sink_prints_the_sink_tables(capsys: pytest.CaptureFixture[str]) -> None:
+    from temporal_agent_kit.event_export.sink_schema import dump_sink_schema
+
+    main(["schema", "--event-sink"])
+
+    assert capsys.readouterr().out == dump_sink_schema()
+
+
 def test_schema_registry_prints_the_agents_toml_schema(capsys: pytest.CaptureFixture[str]) -> None:
     from temporal_agent_kit.web.registry import dump_registry_schema
 
@@ -323,5 +331,8 @@ def test_schema_registry_prints_the_agents_toml_schema(capsys: pytest.CaptureFix
     ],
 )
 def test_schema_needs_exactly_one_of_an_agent_protocol_or_registry(argv: list[str]) -> None:
-    with pytest.raises(SystemExit, match="give one of an agent class, --protocol, --registry or --registry-store"):
+    with pytest.raises(
+        SystemExit,
+        match="give one of an agent class, --protocol, --event-sink, --registry or --registry-store",
+    ):
         main(argv)

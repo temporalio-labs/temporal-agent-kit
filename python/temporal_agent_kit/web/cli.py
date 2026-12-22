@@ -22,8 +22,8 @@ eval suites.
 ``schema`` needs no Temporal connection: it imports one agent class and prints its handlers and
 declared state as JSON Schema (``harness.agent_schema``), the input to client codegen. Given an
 ``@agent.eval_suite_defn`` class instead, it prints the suite's checks and observations. With
-``--protocol`` it prints the event stream's wire types instead, with ``--registry`` the schema
-of an ``agents.toml`` registry, and with ``--registry-store`` the schema of the registry
+``--protocol`` it prints the event stream's wire types instead, with ``--event-sink`` the SQL
+tables an event sink writes, with ``--registry`` the schema of an ``agents.toml`` registry, and with ``--registry-store`` the schema of the registry
 store's Nexus operations. The running server exposes the HTTP contract at ``/openapi.json``.
 
 ``init`` copies a bundled starter; ``skills`` locates or installs this release's agent skill.
@@ -150,14 +150,19 @@ def _schema(args: argparse.Namespace) -> None:
         load_agent_class,
     )
 
-    if [args.agent is not None, args.protocol, args.registry, args.registry_store].count(True) != 1:
+    choices = [args.agent is not None, args.protocol, args.event_sink, args.registry]
+    if [*choices, args.registry_store].count(True) != 1:
         raise SystemExit(
-            "temporal-agent-kit schema: give one of an agent class, --protocol, --registry or "
-            "--registry-store"
+            "temporal-agent-kit schema: give one of an agent class, --protocol, --event-sink, "
+            "--registry or --registry-store"
         )
     try:
         if args.protocol:
             text = dump_protocol_schema()
+        elif args.event_sink:
+            from temporal_agent_kit.event_export.sink_schema import dump_sink_schema
+
+            text = dump_sink_schema()
         elif args.registry:
             from temporal_agent_kit.web.registry import dump_registry_schema
 
@@ -404,6 +409,12 @@ def main(argv: list[str] | None = None) -> None:
         "--protocol",
         action="store_true",
         help="Print the event stream's wire types (every agent publishes the same ones) "
+        "instead of one agent's schema.",
+    )
+    schema.add_argument(
+        "--event-sink",
+        action="store_true",
+        help="Print the SQL tables an event sink writes, generated from the event protocol, "
         "instead of one agent's schema.",
     )
     schema.add_argument(

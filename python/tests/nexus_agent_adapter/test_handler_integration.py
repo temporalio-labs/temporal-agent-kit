@@ -46,6 +46,8 @@ from temporal_agent_kit.nexus_agent_adapter.generated import (
     StartConfig,
 )
 from temporal_agent_kit.nexus_agent_adapter.handler import AgentServiceHandler, Config
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 _DEV_SERVER_ARGS = [
     "--dynamic-config-value",
@@ -175,6 +177,7 @@ async def test_poll_messages_delivers_the_reply_via_async_callback(env: Workflow
         client,
         task_queue=agent_task_queue,
         workflows=[ProbeAgent],
+        activities=[EventExportActivities(client, NullEventSink()).export_events],
     ), Worker(
         client,
         task_queue=nexus_task_queue,
@@ -248,7 +251,10 @@ async def test_send_agent_message_survives_handler_worker_restart(
     session_id = str(uuid.uuid4())
 
     async with Worker(
-        client, task_queue=agent_task_queue, workflows=[ProbeAgent]
+        client,
+        task_queue=agent_task_queue,
+        workflows=[ProbeAgent],
+        activities=[EventExportActivities(client, NullEventSink()).export_events],
     ), Worker(
         client, task_queue=caller_task_queue, workflows=[SendOnlyCallerWorkflow]
     ):
@@ -584,6 +590,7 @@ async def test_full_operation_surface(env: WorkflowEnvironment) -> None:
         client,
         task_queue=agent_task_queue,
         workflows=[GatedProbeAgent],
+        activities=[EventExportActivities(client, NullEventSink()).export_events],
     ), Worker(
         client,
         task_queue=nexus_task_queue,
@@ -684,7 +691,10 @@ async def test_send_agent_message_starts_the_agent_with_start_config_and_data(
     )
 
     async with Worker(
-        client, task_queue=agent_task_queue, workflows=[GreetingProbeAgent]
+        client,
+        task_queue=agent_task_queue,
+        workflows=[GreetingProbeAgent],
+        activities=[EventExportActivities(client, NullEventSink()).export_events],
     ), Worker(
         client,
         task_queue=nexus_task_queue,

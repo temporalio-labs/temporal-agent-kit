@@ -39,6 +39,8 @@ from temporal_agent_kit.agent_protocol import (
     TextReply,
     ToolApprovalPolicy,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 HELLO = AgentMessage(type="ask", payload={"text": "hello"})
 
@@ -64,16 +66,19 @@ async def client_and_queue():
     # The dev server, since the time-skipping server has no Schedules.
     env = await WorkflowEnvironment.start_local(data_converter=pydantic_data_converter)
     task_queue = f"initial-message-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[StartedAgent],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    # The server stops after the worker: a worker polling for Activities never finishes
+    # shutting down once its server is gone.
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[StartedAgent],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _start(client: Client, task_queue: str, config: AgentConfig) -> WorkflowHandle:

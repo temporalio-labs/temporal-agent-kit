@@ -63,6 +63,8 @@ from temporal_agent_kit.agent_protocol import (
     AutoApprovalContext,
     ToolApprovalPolicy,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 
 def _criteria(**kwargs) -> AutoApprovalCriteria:
@@ -602,21 +604,22 @@ async def _jev_env(transport: Transport):
             data_converter=pydantic_data_converter
         )
         task_queue = f"jev-approval-test-{uuid.uuid4()}"
-        async with Worker(
-            env.client,
-            task_queue=task_queue,
-            workflows=[JevApprovalProbeAgent],
-            activities=[
-                agent.tool_activity(refund_customer),
-                agent.tool_activity(refund_with_credential),
-            ],
-            plugins=[TypeSafePlugin(typesafe)],
-            workflow_runner=UnsandboxedWorkflowRunner(),
-        ):
-            try:
+        try:
+            async with Worker(
+                env.client,
+                task_queue=task_queue,
+                workflows=[JevApprovalProbeAgent],
+                activities=[
+                    agent.tool_activity(refund_customer),
+                    agent.tool_activity(refund_with_credential),
+                    EventExportActivities(env.client, NullEventSink()).export_events,
+                ],
+                plugins=[TypeSafePlugin(typesafe)],
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ):
                 yield env.client, task_queue
-            finally:
-                await env.shutdown()
+        finally:
+            await env.shutdown()
 
 
 async def _run_once(

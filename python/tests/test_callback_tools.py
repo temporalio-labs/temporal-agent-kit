@@ -49,6 +49,8 @@ from temporal_agent_kit.agent_protocol import (
     TextMessage,
     TextReply,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 
 # ---------------------------------------------------------------------------
@@ -137,16 +139,17 @@ async def env_and_client():
     )
     task_queue = f"callback-test-{uuid.uuid4()}"
     # Callback tools are inline (tool_defn) — no activities to register.
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[CallbackProbeAgent],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[CallbackProbeAgent],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _start(

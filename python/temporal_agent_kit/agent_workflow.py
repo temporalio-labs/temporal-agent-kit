@@ -52,6 +52,7 @@ from temporalio.contrib.workflow_streams import (
 from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
 from temporalio.workflow import ActivityConfig
 
+from temporal_agent_kit.event_export.exporter import EventExporter
 from temporal_agent_kit.state import StateRef
 from temporal_agent_kit.state.decl import declared_states, state_ref
 from temporal_agent_kit.state.events import StateEvent, StateSnapshot
@@ -2100,6 +2101,10 @@ class AgentWorkflowRunner:
         self._events: WorkflowTopicHandle[AgentEvent] = stream.topic(
             TURN_EVENTS_TOPIC, type=AgentEvent
         )
+        # Copies the stream to the worker's event sink; started by ``run``.
+        self._exporter = EventExporter(
+            stream_offset=stream._on_offset, busy=lambda: self._status.turn_active
+        )
         _assert_async_auto_mode_evaluator(auto_mode_evaluator)
         _assert_auto_mode_has_an_evaluator(approval_policy, auto_mode_evaluator)
         self._auto_mode_evaluator = auto_mode_evaluator
@@ -3146,7 +3151,19 @@ class AgentWorkflowRunner:
 
         On close, the loop waits for in-flight participants to finish before returning, so a
         joined handler's work is never silently discarded.
+
+        Throughout, the agent exports its stream to the worker's event sink in the background:
+        after every turn, while a long turn runs, and, waiting a bounded time, before it returns.
         """
+        self._exporter.start()
+        try:
+            await self._run_turns(agent)
+        except asyncio.CancelledError:
+            await self._exporter.finish()
+            raise
+        await self._exporter.finish()
+
+    async def _run_turns(self, agent: object) -> None:
         while not self._closed:
             await self._wait_for_work()
             if self._closed:
@@ -3275,6 +3292,7 @@ class AgentWorkflowRunner:
                     turn_id, turn_number, SteeringDropped(steering_ids=dropped), message_id=None
                 )
             self._pub(turn_id, turn_number, TurnEnded(), message_id=None)
+            self._exporter.request()
 
     async def _dispatch_turn(
         self, agent: object, admitted: _Admission, *, joined: bool

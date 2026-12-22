@@ -76,6 +76,8 @@ from temporal_agent_kit.agent_workflow import (
     AgentInitData,
     agent_init_data,
 )
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 
 def _ctx(tool_name: str, **kwargs) -> AutoApprovalContext:
@@ -317,23 +319,24 @@ async def client_and_queue():
         data_converter=pydantic_data_converter
     )
     task_queue = f"agent-workflow-runner-test-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[
-            TypedProbeAgent,
-            MidTurnProbeAgent,
-            NoEvaluatorProbeAgent,
-            LifecycleProbeAgent,
-        ],
-        # Unsandboxed so the test module's imports (pydantic, harness, pytest) don't
-        # trip the workflow sandbox; the runner logic under test is unaffected.
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[
+                TypedProbeAgent,
+                MidTurnProbeAgent,
+                NoEvaluatorProbeAgent,
+                LifecycleProbeAgent,
+            ],
+            activities=[EventExportActivities(env.client, NullEventSink()).export_events],
+            # Unsandboxed so the test module's imports (pydantic, harness, pytest) don't
+            # trip the workflow sandbox; the runner logic under test is unaffected.
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env.client, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _start(client: Client, task_queue: str, wf: Any) -> WorkflowHandle:

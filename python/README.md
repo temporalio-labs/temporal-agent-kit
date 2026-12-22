@@ -579,10 +579,59 @@ The worker declares only its workflows. Adding the plugin brings:
   client, worker, and server in the deployment so they all agree on it;
 - the durable **activity body** of each `@agent.activity_tool_defn` tool in `tools=` (pass your
   whole toolset — tools with no worker-side body are skipped);
-- the **subagent** and **Code Mode** activities.
+- the **subagent** and **Code Mode** activities;
+- the **event export** activity, which copies every agent's event stream to `event_sink=` (see
+  below).
 
 Order it last, after any AI SDK's plugin, so that SDK's payload converter wins. Registering it
 on the client is enough — Temporal applies a client's plugins to workers built from it.
+
+## Querying every session's events
+
+Every agent copies its event stream to the worker's event sink: after each turn, every 30
+seconds while a turn runs, after every 1,000 events, and once more before it closes. A turn
+never waits for the copy, and an unreachable sink only delays it: the events stay in the
+stream, and the export keeps retrying.
+
+The [event export README](https://github.com/temporal-community/temporal-agent-kit/blob/main/python/temporal_agent_kit/event_export/README.md)
+covers the tables, example queries, writing your own sink, and running a lake in production.
+
+By default the sink is a [DuckLake](https://ducklake.select) on the worker's machine, in
+`~/.temporal-agent-kit/events` (or `$AGENT_KIT_EVENTS_DIR`). It holds one table per event
+type, with a typed column per field (`tool_end`, `model_interaction_ended`, …), `events` with
+every event's envelope in stream order, and views with one row per span: `turns`, `messages`,
+`model_calls`, `tool_calls`, `approvals`, `subagent_turns` and `turn_ancestry`, which places
+every turn in its session's subagent tree. Tables and columns carry their descriptions in the
+catalog. Query it with DuckDB:
+
+```python
+import duckdb
+
+from temporal_agent_kit.event_export import default_events_dir
+
+con = duckdb.connect()
+catalog = default_events_dir() / "catalog.sqlite"
+con.execute(f"ATTACH 'ducklake:sqlite:{catalog}' AS events (READ_ONLY)")
+con.sql("SELECT agent_type, sum(usage_total_tokens) FROM events.model_calls GROUP BY ALL").show()
+```
+
+The default lake starts again, empty, when an upgrade changes its tables. In production, pass
+a lake over Postgres and a bucket, which keeps its data across upgrades; schedule its
+`checkpoint()` to fold small writes into Parquet files. To export somewhere else, subclass
+`EventSink`; to export nothing, pass `NullEventSink()`. A production lake looks like this:
+
+```python
+from temporal_agent_kit.event_export import DuckLakeEventSink
+
+AgentKitPlugin(
+    tools=MY_TOOLS,
+    event_sink=DuckLakeEventSink(
+        "ducklake:postgres:dbname=events host=db.internal",
+        data_path="s3://my-bucket/events/",
+        setup=["INSTALL httpfs", "CREATE SECRET (TYPE s3, PROVIDER credential_chain)"],
+    ),
+)
+```
 
 
 ## Further reading

@@ -1,0 +1,105 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel:committed_files.bzl", "committed_files")
+
+# The span views ship in the package as a copy of the hand-written contract file.
+committed_files(
+    name = "views",
+    srcs = ["views.sql"],
+    generated = {"views.sql": "//contract:event-sink-views.sql"},
+)
+
+py_library(
+    name = "__init__",
+    srcs = ["__init__.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":ducklake",
+        ":sink",
+        ":stream",
+    ],
+)
+
+py_library(
+    name = "activity",
+    srcs = ["activity.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":sink",
+        ":stream",
+        ":workflow_stream_reader",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "ducklake",
+    srcs = ["ducklake.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":sink",
+        ":sink_schema",
+        ":stream",
+        "@pypi//duckdb",
+    ],
+)
+
+py_library(
+    name = "exporter",
+    srcs = ["exporter.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":activity",
+        ":stream",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "sink",
+    srcs = ["sink.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [":stream"],
+)
+
+py_library(
+    name = "sink_schema",
+    srcs = ["sink_schema.py"],
+    data = ["views.sql"],  # keep
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":stream",
+        "//python/temporal_agent_kit:agent_schema",
+        "//python/temporal_agent_kit/agent_protocol:events",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "stream",
+    srcs = ["stream.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "//python/temporal_agent_kit/agent_protocol:events",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "workflow_stream_reader",
+    srcs = ["workflow_stream_reader.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":stream",
+        "//python/temporal_agent_kit/agent_protocol:events",
+        "@pypi//temporalio",
+    ],
+)

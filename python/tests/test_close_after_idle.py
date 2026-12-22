@@ -39,6 +39,8 @@ from temporal_agent_kit.agent_protocol import (
     ToolApprovalPolicy,
 )
 from temporal_agent_kit.subagent_activities import SubagentActivities
+from temporal_agent_kit.event_export import NullEventSink
+from temporal_agent_kit.event_export.activity import EventExportActivities
 
 IDLE_DEFAULT = timedelta(minutes=10)
 
@@ -165,17 +167,20 @@ class IdleParentAgent:
 async def env_and_queue():
     env = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
     task_queue = f"close-after-idle-{uuid.uuid4()}"
-    async with Worker(
-        env.client,
-        task_queue=task_queue,
-        workflows=[IdleProbeAgent, IdleChildAgent, IdleParentAgent],
-        activities=[SubagentActivities(env.client).run_subagent_turn],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        try:
+    try:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[IdleProbeAgent, IdleChildAgent, IdleParentAgent],
+            activities=[
+                SubagentActivities(env.client).run_subagent_turn,
+                EventExportActivities(env.client, NullEventSink()).export_events,
+            ],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
             yield env, task_queue
-        finally:
-            await env.shutdown()
+    finally:
+        await env.shutdown()
 
 
 async def _start(
