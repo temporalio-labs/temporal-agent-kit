@@ -64,19 +64,18 @@ def parse_task(
     task_id: str, instruction: bytes, settings_toml: bytes, *, sandbox_files_uri: str | None
 ) -> Task:
     """Read a task from its ``instruction.md`` and ``task.toml``. ``sandbox_files_uri`` names its
-    ``environment`` folder, or is ``None`` without one."""
+    ``environment`` folder, or is ``None`` without one, whatever ``task.toml`` says."""
     text = instruction.decode("utf-8")
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
     with _errors_name("task.toml"):
         settings = tomllib.loads(settings_toml.decode("utf-8"))
         task = Task.model_validate({**settings, "id": task_id, "instruction": text})
-        environment = task.environment or SandboxConfig()
-        if reserved := environment.model_fields_set & {"sandbox_id", "sandbox_files_uri"}:
-            raise ValueError(f"environment: {', '.join(sorted(reserved))} cannot be set by a task")
-    if sandbox_files_uri is None:
+    if task.environment is None and sandbox_files_uri is None:
         return task
-    environment = environment.model_copy(update={"sandbox_files_uri": sandbox_files_uri})
+    environment = (task.environment or SandboxConfig()).model_copy(
+        update={"sandbox_files_uri": sandbox_files_uri}
+    )
     return task.model_copy(update={"environment": environment})
 
 

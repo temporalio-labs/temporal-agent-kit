@@ -2219,7 +2219,7 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
         "[environment]\n"
         'docker_image = "alpine"\n'
         "build_timeout_sec = 20\ncpus = 2\nmemory_mb = 4096\nstorage_mb = 10240\n"
-        'network = { mode = "none" }\n'
+        'sandbox_id = "mine"\nnetwork = { mode = "none" }\n'
         "[agent]\ntimeout_sec = 30\n",
         encoding="utf-8",
     )
@@ -2307,7 +2307,7 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
     assert loaded["instruction"] == "alpha"
     assert loaded["eval"]["suite"] == "ExperimentTestEvals"
     sandbox = loaded["environment"]
-    assert sandbox["sandbox_id"] is None
+    assert sandbox["sandbox_id"] == "mine"
     assert sandbox["sandbox_files_uri"] == (tmp_path.resolve() / "environment").as_uri()
     assert completed[read_manifest].event_id < load_task
     assert completed[load_task].event_id < validate_suite

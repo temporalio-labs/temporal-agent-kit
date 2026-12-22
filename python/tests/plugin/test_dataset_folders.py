@@ -115,6 +115,7 @@ memory_mb = 4096
 storage_mb = 10240
 gpus = 2
 build_timeout_sec = 1200
+sandbox_files_uri = "file:///elsewhere"
 network = { mode = "none" }
 [agent]
 timeout_sec = 60.5
@@ -153,7 +154,6 @@ environment_mode = "shared"
     [
         ("eval = false\n", "eval"),
         ("[environment]\ngpus = -1\n", "environment.gpus"),
-        ("[environment]\nsandbox_id = 'mine'\n", "environment"),
         ('[agent]\ntimeout_sec = "30"\n', "agent.timeout_sec"),
         ("[verifier]\ntimeout_sec = inf\n", "verifier.timeout_sec"),
         ("[eval]\nsuite = false\n", "eval.suite"),
