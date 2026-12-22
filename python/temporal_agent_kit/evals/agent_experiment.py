@@ -52,6 +52,7 @@ from temporal_agent_kit.evals.datasets import (
     LOAD_DATASET_TASK_ACTIVITY,
     READ_DATASET_ACTIVITY,
     UNSUPPORTED_TASK_ERROR,
+    AgentTaskSettings,
     DatasetManifest,
     DatasetRef,
     Task,
@@ -137,6 +138,9 @@ class AgentTaskInput(BaseModel):
     # Whether the agent's init data has a ``sandbox`` field. When it has none, a task that needs a
     # sandbox is reported as unsupported.
     accepts_sandbox: bool = False
+    # Whether the agent's init data has a ``task_settings`` field. When it has none, the agent runs
+    # without seeing the task's ``AgentTaskSettings``.
+    accepts_task_settings: bool = False
 
 
 class AgentExperimentInput(BaseModel):
@@ -348,6 +352,8 @@ class _RunnableTask:
     data: ExperimentTask
     timeouts: _TrialTimeouts
     sandbox: SandboxConfig | None = None
+    # ``None`` when the task sets none or the agent does not accept them.
+    agent_settings: AgentTaskSettings | None = None
 
     @property
     def id(self) -> str:
@@ -538,9 +544,14 @@ class AgentExperiment:
                 return None
 
         loaded = await asyncio.gather(*(load(ref) for ref in manifest.tasks))
-        sandbox_variants = [
-            repr(variant.id) for variant in request.variants if "sandbox" in (variant.start_data or {})
-        ]
+
+        def variants_setting(field: str) -> str:
+            return ", ".join(
+                repr(variant.id) for variant in request.variants if field in (variant.start_data or {})
+            )
+
+        sandbox_variants = variants_setting("sandbox")
+        settings_variants = variants_setting("task_settings")
         tasks: list[_RunnableTask | _UnsupportedTask] = []
         params_by_suite: dict[str, dict[str, dict[str, JsonValue] | None]] = {}
         for task in loaded:
@@ -571,7 +582,17 @@ class AgentExperiment:
             if task.environment is not None and sandbox_variants:
                 problems[task.id].append(
                     "sets a sandbox, but the start_data of these variants sets one too: "
-                    f"{', '.join(sandbox_variants)}"
+                    + sandbox_variants
+                )
+            agent_settings = (
+                task.agent
+                if task_input.accepts_task_settings and task.agent != AgentTaskSettings()
+                else None
+            )
+            if agent_settings is not None and settings_variants:
+                problems[task.id].append(
+                    "has [agent] settings, but the start_data of these variants sets task_settings "
+                    f"too: {settings_variants}"
                 )
             tasks.append(
                 _RunnableTask(
@@ -584,6 +605,7 @@ class AgentExperiment:
                     ),
                     timeouts,
                     task.environment,
+                    agent_settings,
                 )
             )
 
@@ -706,6 +728,11 @@ class AgentExperiment:
                     start_data = {
                         **(start_data or {}),
                         "sandbox": trial_sandbox.model_dump(mode="json"),
+                    }
+                if runnable.agent_settings is not None:
+                    start_data = {
+                        **(start_data or {}),
+                        "task_settings": runnable.agent_settings.model_dump(mode="json"),
                     }
                 if start_data is not None:
                     args.append(start_data)

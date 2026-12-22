@@ -542,11 +542,11 @@ cpus = 2
 | `task.toml` table | Fields |
 | --- | --- |
 | `[eval]` | `suite` and `params`. Any other field is an error. |
-| `[agent]` | `timeout_sec`, how long the agent may run. |
+| `[agent]` | `timeout_sec`, how long the agent may run, and settings for [the agent to apply](#apply-a-tasks-agent-settings), such as `user`, `network_mode` and `allowed_hosts`. |
 | `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is [unsupported](#tasks-the-agent-cannot-run). |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb` and `build_timeout_sec`. Other fields reach the agent as they are. |
 
-Harbor's other tables, such as `[metadata]`, and its other `[agent]` and `[verifier]` fields are ignored.
+Harbor's other tables, such as `[metadata]`, and its other `[verifier]` fields are ignored.
 
 Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` folder.
 
@@ -559,8 +559,9 @@ for gets `trial_timeout_seconds`.
 The experiment loads and checks every task before its first trial. A task with no instruction,
 invalid suite params, a suite its queue's worker does not register, or no suite at all fails the
 experiment with one `DatasetPreparationFailed` that names every task at fault. So does a task that
-sets a sandbox when a variant's `start_data` sets one too. `load_timeout_seconds` limits
-reading the dataset, loading each task, and checking each suite's params; it defaults to 300.
+sets a sandbox or `[agent]` settings when a variant's `start_data` sets them too.
+`load_timeout_seconds` limits reading the dataset, loading each task, and checking each suite's
+params; it defaults to 300.
 
 #### Tasks the agent cannot run
 
@@ -621,6 +622,34 @@ class SupportAgent:
 Any other error in setup is an `agent_failed` trial, which counts as a failure. Evaluators open the
 same sandbox by `evaluation.trial_uuid`, after the agent has closed, so keep it until they are
 done.
+
+### Apply a task's agent settings
+
+Declare `task_settings` on the agent's startup model to receive a task's `[agent]` table as an
+`AgentTaskSettings`. It is `None` for a task that sets none:
+
+```python
+from pydantic import BaseModel
+
+from temporal_agent_kit.evals.datasets import AgentTaskSettings
+from temporal_agent_kit.sandbox import SandboxConfig
+
+
+class StartupData(BaseModel):
+    sandbox: SandboxConfig | None = None
+    task_settings: AgentTaskSettings | None = None
+```
+
+| Field | Meaning |
+| --- | --- |
+| `timeout_sec` | How long the agent may run. The experiment enforces it, so the agent only needs it to pace itself. |
+| `user` | The sandbox user to run as, by name or UID. |
+| `network_mode`, `allowed_hosts` | The network access to have while running. They replace the ones in `[environment]`. |
+
+Any other field is in `model_extra`. The experiment does not check that the agent applies a setting:
+raise `UnsupportedSandbox` in setup for one it must not run without. An agent whose startup model has
+no `task_settings` field runs the task without them. The same goes for `SandboxConfig` fields the
+agent does not know, which are in its `model_extra`.
 
 ### Write a dataset loader
 

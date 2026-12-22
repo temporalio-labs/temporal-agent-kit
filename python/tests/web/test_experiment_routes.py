@@ -297,6 +297,7 @@ async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run
         "handler": "solve",
         "instruction_field": "text",
         "accepts_sandbox": False,
+        "accepts_task_settings": False,
     }
     assert "tasks" not in detail["input"]
     assert detail["result"]["experiment_id"] == handle.id

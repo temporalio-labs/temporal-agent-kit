@@ -62,7 +62,7 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   "agent": "SupportAgent",
   "agent_task_queue": "support",
   "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
-  "task_input": {"handler": "ask", "instruction_field": "text", "accepts_sandbox": false},
+  "task_input": {"handler": "ask", "instruction_field": "text", "accepts_sandbox": false, "accepts_task_settings": false},
   "eval_task_queues": {"ShortAnswerEvals": "support-evals"},
   "variants": [{"id": "baseline"}]
 }
@@ -70,15 +70,19 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 
 - **`dataset` says what to run, `task_input` how this agent takes it.** The builder reads
   `task_input` from the agent class: the handler, the one string field of its input, and whether
-  its init data has a `sandbox` field.
+  its init data has a `sandbox` and a `task_settings` field.
+- **The agent decides which settings matter.** It receives the task's `[environment]` as `sandbox`
+  and its `[agent]` table as `task_settings`, unknown fields included, and applies, ignores or
+  refuses each one. The experiment itself enforces only the time limits, and rejects only a separate
+  verifier environment.
 - **The handler is typed.** A type checker rejects a handler from another agent class, and the
   builder rejects one that isn't an `@agent.accepts` method with a single string field.
 - **The dataset picks the suites.** A task names its own, or uses the dataset's default. The builder
   only says which queue a suite's worker polls, which depends on the deployment.
 - **A `Task` has the shape of `task.toml`.** Its `eval`, `environment`, `agent` and `verifier` are
   the file's tables, so the file is validated as a `Task` and an error names the field as its
-  author wrote it. Harbor's other fields are ignored, except in `[eval]`, which is ours: a
-  misspelled field there would score the task the wrong way.
+  author wrote it. Harbor's other tables and `[verifier]` fields are ignored. An unknown field in
+  `[eval]`, which is ours, is an error: a misspelled one would score the task the wrong way.
 - **The loader is registered on the plugin**, like tools and evaluators. A worker has one.
 
 ## Loading

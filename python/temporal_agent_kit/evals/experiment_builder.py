@@ -208,13 +208,15 @@ class DatasetExperimentBuilder:
         if definition is None or definition.name is None:
             raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
         init_data = agent_init_data(agent)
+        init_fields = init_data.model.model_fields if init_data is not None else {}
         self._ref = ref
         self._agent = definition.name
         self._agent_task_queue = agent_task_queue
         self._task_input = AgentTaskInput(
             handler=name,
             instruction_field=_instruction_field(accepted.input_type),
-            accepts_sandbox=init_data is not None and "sandbox" in init_data.model.model_fields,
+            accepts_sandbox="sandbox" in init_fields,
+            accepts_task_settings="task_settings" in init_fields,
         )
         self._repetitions = repetitions
         self._max_concurrency = max_concurrency

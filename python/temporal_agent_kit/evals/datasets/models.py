@@ -71,12 +71,22 @@ class TaskEval(BaseModel):
 
 
 class AgentTaskSettings(BaseModel):
-    """How to run the agent on a task: ``[agent]`` in its ``task.toml``."""
+    """How to run the agent on a task: ``[agent]`` in its ``task.toml``.
 
-    model_config = ConfigDict(frozen=True, strict=True)
+    The experiment enforces ``timeout_sec``. The rest is for the agent, which receives these
+    settings when its init data has a ``task_settings`` field. Extra fields are kept as they are."""
+
+    model_config = ConfigDict(extra="allow", frozen=True, strict=True)
+    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
 
     # How long it may run. ``None`` for the experiment's trial timeout.
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # The sandbox user it runs as, by name or UID.
+    user: str | int | None = None
+    # The network access it has while it runs, such as "no-network", and the hosts an "allowlist"
+    # allows. Harbor applies these over the ones in ``[environment]``.
+    network_mode: str | None = None
+    allowed_hosts: list[str] | None = None
 
 
 class VerifierTaskSettings(BaseModel):
@@ -93,7 +103,7 @@ class Task(BaseModel):
     """One task: what to ask an agent, how to score it, and what running it takes.
 
     Its fields are the tables of a Harbor ``task.toml``, plus the task's ID and instruction. Harbor
-    keeps settings for its other tools in the same file, so fields not named here are ignored."""
+    keeps settings for its other tools in the same file, so tables not named here are ignored."""
 
     model_config = ConfigDict(frozen=True, strict=True)
 
