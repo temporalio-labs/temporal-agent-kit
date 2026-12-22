@@ -28,6 +28,7 @@ py_library(
         "//python/temporal_agent_kit/evals:trial_usage",
         "//python/temporal_agent_kit/event_export:__init__",
         "//python/temporal_agent_kit/event_export:activity",
+        "//python/temporal_agent_kit/event_export:metrics_activity",
         "//python/temporal_agent_kit/utils:large_payload",
         "@pypi//temporalio",
     ],

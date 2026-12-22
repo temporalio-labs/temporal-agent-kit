@@ -61,5 +61,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":AutoModeTravelAgent"],
+    metrics_task_queue = "auto-mode-agent",
     visibility = ["//python/tests/web:__pkg__"],
 )

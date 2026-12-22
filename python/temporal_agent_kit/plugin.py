@@ -187,6 +187,8 @@ class AgentKitPlugin(SimplePlugin):
       can drive child agents. Every agent built with ``agent.subagent_toolset(...)`` needs it.
     * **Event export** — ``export_events``, which every agent schedules to copy its stream to
       ``event_sink``, bound to the worker's ``Client`` so it can read the agent's stream.
+    * **Metrics** — ``read_metrics``, which the console runs to read its metrics page from
+      ``event_sink``.
     * **Tool activities** — the durable body of each ``@agent.activity_tool_defn`` tool in
       ``tools``.
     * **Filesystem activities** — the ``vfs.<name>.*`` activities of each
@@ -267,6 +269,7 @@ class AgentKitPlugin(SimplePlugin):
             return config
 
         from temporal_agent_kit.event_export.activity import EventExportActivities
+        from temporal_agent_kit.event_export.metrics_activity import MetricsActivities
         from temporal_agent_kit.subagent_activities import (
             SubagentActivities,
         )
@@ -276,6 +279,7 @@ class AgentKitPlugin(SimplePlugin):
             [
                 SubagentActivities(client).run_subagent_turn,
                 EventExportActivities(client, self._event_sink).export_events,
+                MetricsActivities(self._event_sink).read_metrics,
             ],
         )
         workflows = list(config.get("workflows") or [])

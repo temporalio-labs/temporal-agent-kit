@@ -24,3 +24,6 @@ A hello-world OpenAI Agents SDK agent using nexus_native_mcp_server():
 
 Needs `just setup-nexus`, the MCP proxy, and both tool services/servers run first —
 see examples/nexus_hello/README.md."""
+
+[metrics]
+task_queue = "nexus-hello"

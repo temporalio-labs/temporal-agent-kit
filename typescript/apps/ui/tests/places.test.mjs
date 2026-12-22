@@ -1,6 +1,7 @@
-// ABOUTME: The console's three places in App: Home, the overview of registered agents and eval
-// suites; agents, their sessions; and evals, its eval runs or its experiments. Each place has its
-// own desk, left panel and top-bar launcher, and the URL names the place and what is open in it.
+// ABOUTME: The console's places in App: Home, the overview of registered agents and eval suites;
+// agents, their sessions; evals, its eval runs or its experiments; and metrics, the deployment read
+// from the event lake. Each place has its own desk, left panel and top-bar launcher, and the URL
+// names the place and what is open in it.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,7 +19,7 @@ describe("the console's places", () => {
       /\{#if atExperiments\}\s*<ExperimentsPane api=\{evalApi\} \/>[\s\S]*?\{:else if atEvals\}\s*<RunsPane api=\{evalApi\} \/>[\s\S]*?\{:else\}\s*<SessionControls\s+display="pane"/,
       "evals lists its experiments or its runs; agents lists sessions"
     );
-    assert.match(app, /\{#if !home && !atEvalsHome\}\s*<button\s+type="button"\s+class=\{\["head-button session-drawer-trigger"/, "Home has no panel to toggle");
+    assert.match(app, /\{#if !home && !atEvalsHome && !atMetrics\}\s*<button\s+type="button"\s+class=\{\["head-button session-drawer-trigger"/, "Home has no panel to toggle");
   });
 
   it("switches evals between its eval runs and its experiments in the trail, each on its own desk", () => {
@@ -33,9 +34,22 @@ describe("the console's places", () => {
     assert.match(app, /current: evalsView === "overview" \? null : evalsView,/);
     assert.match(app, /function goTo\(next: Place\): void \{[\s\S]*?if \(next === "evals"\) evalsView = "overview";/);
     assert.match(app, /const deskStack = \$derived\(home \? homeStack : atEvalsHome \? evalsHomeStack : /);
-    assert.match(app, /const sidebarShown = \$derived\(sessionManagerHeld && !home && !atEvalsHome\);/);
+    assert.match(app, /const sidebarShown = \$derived\(sessionManagerHeld && !home && !atEvalsHome && !atMetrics\);/);
     assert.match(app, /\{:else if pane\.kind === "evalsOverview"\}\s*<EvalsOverview[\s\S]*?onSection=\{\(section\) => \(evalsView = section\)\}/);
     assert.match(app, /if \(atEvalRuns\) url\.searchParams\.set\("r", evals\.selected \?\? ""\);/);
+  });
+
+  it("draws metrics on its own desk with no sidebar, every pane on one report, and opens a session from it in agents", () => {
+    assert.match(app, /let chosenPlace = \$state<Place>\(viewParam === "agents" \|\| viewParam === "evals" \|\| viewParam === "metrics" \? viewParam : "home"\);/);
+    assert.match(app, /const atMetrics = \$derived\(place === "metrics"\);/);
+    assert.match(app, /atEvals \? evalsStack : atMetrics \? metricsStack : listing/);
+    assert.match(app, /atEvals \? "evals" : atMetrics \? "metrics" : "home"/, "its panes are the metrics desk's");
+    assert.match(
+      app,
+      /initial: \[\[makePane\(\{ kind: "metricsActivity" \}\)\], \[makePane\(\{ kind: "metricsTools" \}\)\], \[makePane\(\{ kind: "metricsSessions" \}\)\]\]/,
+      "activity, its models included, then tools, then sessions"
+    );
+    assert.match(app, /\{:else if pane\.kind === "metricsSessions"\}\s*<MetricsSessions\s+api=\{evalApi\}\s+onOpenSession=\{\(sessionId\) => \{\s*chosenPlace = "agents";\s*void run\.selectSession\(sessionId\);/);
   });
 
   it("starts sessions only in agents, runs in evals, and experiments in its experiments", () => {

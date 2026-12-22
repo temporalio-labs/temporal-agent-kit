@@ -249,6 +249,9 @@ task_queue = "my-agent-task-queue"
 label = "My Agent"
 description = "A short description shown in the UI."
 schema = "MyAgent.schema.json"   # optional; see below
+
+[metrics]                        # optional: the task queue the console reads its metrics on
+task_queue = "my-agent-task-queue"
 ```
 
 `schema` is the agent's schema document, relative to the registry, which the
@@ -632,6 +635,14 @@ AgentKitPlugin(
     ),
 )
 ```
+
+The console's **metrics** page is drawn from the same sink: sessions, turns, tokens and cost over
+time, each agent type's turn time and each model's tokens and cost over time, each tool's calls,
+failures and run time, the approvals they waited for, and the sessions that used the most tokens
+or ran the slowest turns, over the last hour, day, week, month or everything. A worker on the
+registry's `[metrics]` task queue reads it, so the server needs no access to the sink or its
+credentials. Cost is priced with `genai-prices`, from the `experiments` extra on the
+worker. See [Metrics for the console](temporal_agent_kit/event_export/README.md#metrics-for-the-console).
 
 
 ## Further reading

@@ -1,10 +1,12 @@
 <script lang="ts" module>
-  /** Where the console is: the overview, the agents and their sessions, or the evals and their runs. */
-  export type Place = "home" | "agents" | "evals";
+  /** Where the console is: the overview, the agents and their sessions, the evals and their runs,
+      or the deployment's metrics. */
+  export type Place = "home" | "agents" | "evals" | "metrics";
 
   export const PLACES: { place: Exclude<Place, "home">; label: string }[] = [
     { place: "agents", label: "agents" },
-    { place: "evals", label: "evals" }
+    { place: "evals", label: "evals" },
+    { place: "metrics", label: "metrics" }
   ];
 
   /** A place's own parts, such as evals' eval runs and experiments, each a crumb after the place. */
@@ -26,7 +28,7 @@
   /**
    * The top bar's trail: Temporal Agent Kit, then the place, then the place's section when it has
    * them, then what is open there by its ID. The root leads home; the place and the section are
-   * menus that switch to their siblings. On Home both places are offered as links, and on a
+   * menus that switch to their siblings. On Home every place is offered as a link, and on a
    * place's landing so are its sections.
    */
   interface Props {
@@ -71,7 +73,7 @@
       aria-current={openId || section ? undefined : "page"}
       aria-haspopup="menu"
       popovertarget={menuId}
-      data-tip="Switch between agents and evals"
+      data-tip="Switch between agents, evals and metrics"
       data-tip-below
     >
       {current.label}<ChevronDown size={11} aria-hidden="true" />

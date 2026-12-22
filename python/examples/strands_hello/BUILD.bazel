@@ -57,5 +57,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":StrandsHelloAgent"],
+    metrics_task_queue = "strands-hello",
     visibility = ["//python/tests/web:__pkg__"],
 )

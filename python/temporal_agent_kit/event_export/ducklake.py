@@ -20,6 +20,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
+from temporal_agent_kit.event_export.metrics import (
+    MetricsNoEvents,
+    MetricsReport,
+    MetricsUnreadable,
+    MetricsWindow,
+)
 from temporal_agent_kit.event_export.sink import EventSink
 from temporal_agent_kit.event_export.stream import ExportedStream, StreamItem
 
@@ -158,6 +164,29 @@ class DuckLakeEventSink(EventSink):
             return
         await self._run(lambda con: _append(con, stream, first_seq, items))
 
+    async def read_metrics(self, window: MetricsWindow) -> MetricsReport:
+        return await asyncio.to_thread(self._read_metrics, window, time.time())
+
+    def _read_metrics(self, window: MetricsWindow, now: float) -> MetricsReport:
+        """Read on a read-only connection of its own, so a report never waits for an export, or
+        an export for a report, and reading never creates or recreates a lake."""
+        import duckdb
+
+        from temporal_agent_kit.event_export.ducklake_metrics import read_report
+
+        location = self._location()
+        source = _source_label(location)
+        if location.directory is not None and not (location.directory / "catalog.sqlite").exists():
+            return MetricsNoEvents(source=source)
+        try:
+            con = self._open(location, ["READ_ONLY"])
+            try:
+                return read_report(con, source, window, now)
+            finally:
+                con.close()
+        except duckdb.Error as e:
+            return MetricsUnreadable(source=source, error=_without_options(str(e), location))
+
     async def checkpoint(self) -> None:
         """Flush rows stored in the catalog into Parquet files, merge small files, expire old
         snapshots and delete files nothing references. Queries are correct without it; they
@@ -206,27 +235,49 @@ class DuckLakeEventSink(EventSink):
         return self._connection
 
     def _attach(self, location: _Location) -> duckdb.DuckDBPyConnection:
-        import duckdb
-
         if location.directory is not None:
             (location.directory / "data").mkdir(parents=True, exist_ok=True)
+        return self._open(location, [f"DATA_INLINING_ROW_LIMIT {self._inlining_row_limit}"])
+
+    def _open(self, location: _Location, options: Sequence[str]) -> duckdb.DuckDBPyConnection:
+        import duckdb
+
         con = duckdb.connect()
         try:
             for statement in self._setup:
                 con.execute(statement)
             con.execute("INSTALL ducklake")
             con.execute("LOAD ducklake")
-            options = [f"DATA_INLINING_ROW_LIMIT {self._inlining_row_limit}"]
+            options = [*options]
             if location.data_path is not None:
                 options.append(f"DATA_PATH {_sql_string(location.data_path)}")
-            con.execute(
-                f"ATTACH {_sql_string(location.lake)} AS {_ALIAS} ({', '.join(options)})"
-            )
+            con.execute(f"ATTACH {_sql_string(location.lake)} AS {_ALIAS} ({', '.join(options)})")
             con.execute(f"USE {_ALIAS}")
         except BaseException:
             con.close()
             raise
         return con
+
+
+def _catalog_options(location: _Location) -> str | None:
+    """The attach string's connection options, which can hold a password; ``None`` for a catalog
+    that is a file."""
+    kind, _, rest = location.lake.removeprefix("ducklake:").partition(":")
+    return None if kind in ("sqlite", "duckdb") or not rest else rest
+
+
+def _source_label(location: _Location) -> str:
+    """What to call the lake where anyone can read it: never its connection options."""
+    if location.directory is not None:
+        return str(location.directory)
+    options = _catalog_options(location)
+    return location.lake if options is None else location.lake.removesuffix(options) + "…"
+
+
+def _without_options(message: str, location: _Location) -> str:
+    """``message`` with the connection options it may quote left out."""
+    options = _catalog_options(location)
+    return message if options is None else message.replace(options, "…")
 
 
 DEFAULT_EVENT_SINK = DuckLakeEventSink.default()

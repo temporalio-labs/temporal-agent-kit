@@ -203,6 +203,20 @@
       "title": "RegisteredEvalSuite",
       "type": "object"
     },
+    "RegisteredMetrics": {
+      "description": "Where the deployment's metrics are read.",
+      "properties": {
+        "task_queue": {
+          "title": "Task Queue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_queue"
+      ],
+      "title": "RegisteredMetrics",
+      "type": "object"
+    },
     "RegistryRead": {
       "description": "A ``read``'s input, which carries nothing.",
       "properties": {},
@@ -210,7 +224,7 @@
       "type": "object"
     },
     "RegistrySnapshot": {
-      "description": "The whole registry: every agent type and every eval suite, each by key.",
+      "description": "The whole registry: every agent type and every eval suite, each by key, and where the\ndeployment's metrics are read.",
       "properties": {
         "agents": {
           "additionalProperties": {
@@ -225,11 +239,23 @@
           },
           "title": "Eval Suites",
           "type": "object"
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegisteredMetrics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "agents",
-        "eval_suites"
+        "eval_suites",
+        "metrics"
       ],
       "title": "RegistrySnapshot",
       "type": "object"

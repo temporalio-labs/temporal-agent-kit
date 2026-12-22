@@ -10,6 +10,7 @@ Live UIs should keep reading the stream; the sink is for history, metrics and ev
 
 - [Query the events](#query-the-events)
 - [Choose a sink](#choose-a-sink)
+- [Metrics for the console](#metrics-for-the-console)
 - [What the sink holds](#what-the-sink-holds)
 - [How export works](#how-export-works)
 - [Operating a lake](#operating-a-lake)
@@ -149,6 +150,47 @@ class PrintingSink(EventSink):
 events again under the same `seq`. Raise to have the export retried. A SQL sink can reuse
 `sink_schema.flatten`, which turns a page into rows for the tables below, and check itself against
 [`conformance/goldens/*.rows.jsonl`](../../../conformance/README.md).
+
+## Metrics for the console
+
+The console's metrics page is an `EventSink.read_metrics` call. The plugin registers it as the
+`agentkit.read_metrics` Activity, and the web server runs that as a standalone Activity on the one
+task queue the registry names in `agents.toml`:
+
+```toml
+[metrics]
+task_queue = "my-agent"
+```
+
+An agent's own queue will do, since its worker has the Activity already. The query therefore runs on the worker, with the connection and credentials the
+sink already has, and the server never opens the sink.
+
+- **A DuckLake sink** answers it, on a read-only connection of its own, so reading never blocks an
+  export.
+- **Your own sink** answers "unsupported" until you override it. Return a `MetricsReady` built from
+  your store:
+
+  ```python
+  from temporal_agent_kit.event_export import EventSink
+  from temporal_agent_kit.event_export.metrics import MetricsReport, MetricsWindow
+
+
+  class WarehouseSink(EventSink):
+      ...  # append, as above
+
+      async def read_metrics(self, window: MetricsWindow) -> MetricsReport: ...
+  ```
+
+- **The page covers that worker's sink.** Agents that export to another sink aren't in it, and no
+  other queue is asked when that worker is down.
+
+To see the page with data, seed a lake with a month of made-up sessions and run any agent's worker
+over it:
+
+```bash
+bazel run //python/tests/web:seed_metrics_lake -- /tmp/agent-kit-demo-lake
+AGENT_KIT_EVENTS_DIR=/tmp/agent-kit-demo-lake just worker
+```
 
 ## What the sink holds
 

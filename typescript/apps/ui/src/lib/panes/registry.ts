@@ -18,10 +18,13 @@ export type PaneKind =
   | "experimentResults"
   | "experimentDiagnostics"
   | "experimentCost"
-  | "experimentOverview";
+  | "experimentOverview"
+  | "metricsActivity"
+  | "metricsTools"
+  | "metricsSessions";
 
 /** The desks shown with no session open, each a place or one of evals' sections. */
-export type Desk = "home" | "evalsHome" | "evals" | "experiments";
+export type Desk = "home" | "evalsHome" | "evals" | "experiments" | "metrics";
 
 /** An experiment's reports: the experiments desk shows one at a time beside the experiment. */
 export const EXPERIMENT_REPORTS = ["experimentResults", "experimentDiagnostics", "experimentCost"] as const satisfies readonly PaneKind[];
@@ -235,7 +238,11 @@ export const PANE_META: Record<PaneKind, PaneMeta> = {
   experimentDiagnostics: { kindLabel: "Evaluator diagnostics", accent: "--accent", defaultSize: 560, minSize: 400, content: "document", flexible: true, titleNames: "subject", desk: "experiments" },
   /* The experiment's top-level view: its setup, and the switch for the one report beside it. */
   experimentOverview: { kindLabel: "Experiment", accent: "--accent", defaultSize: 480, minSize: 340, content: "document", titleNames: "subject", desk: "experiments" },
-  experimentCost: { kindLabel: "Cost and performance", accent: "--model", defaultSize: 560, minSize: 400, content: "document", flexible: true, titleNames: "subject", desk: "experiments" }
+  experimentCost: { kindLabel: "Cost and performance", accent: "--model", defaultSize: 560, minSize: 400, content: "document", flexible: true, titleNames: "subject", desk: "experiments" },
+  /* The metrics desk: the deployment read from the event lake, over one window every pane shares. */
+  metricsActivity: { kindLabel: "Activity", accent: "--accent", defaultSize: 720, minSize: 360, content: "document", flexible: true, titleNames: "kind", desk: "metrics" },
+  metricsTools: { kindLabel: "Tools", accent: "--tool", defaultSize: 460, minSize: 340, content: "document", titleNames: "kind", desk: "metrics" },
+  metricsSessions: { kindLabel: "Sessions", accent: "--accent", defaultSize: 480, minSize: 340, content: "document", titleNames: "kind", desk: "metrics" }
 };
 
 /**
@@ -275,7 +282,10 @@ const SINGLETON_KINDS = new Set<PaneKind>([
   "experimentResults",
   "experimentDiagnostics",
   "experimentCost",
-  "experimentOverview"
+  "experimentOverview",
+  "metricsActivity",
+  "metricsTools",
+  "metricsSessions"
 ]);
 
 export function isSingletonKind(kind: PaneKind): boolean {

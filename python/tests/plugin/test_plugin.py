@@ -26,6 +26,7 @@ from temporal_agent_kit.agent_protocol import RUN_SUBAGENT_TURN_ACTIVITY
 from temporal_agent_kit.evals import AgentExperiment, EvaluatorInput, EvaluatorResult, EvalSuite
 from temporal_agent_kit.evals.trajectory_activities import CAPTURE_TRAJECTORY_ACTIVITY
 from temporal_agent_kit.event_export.activity import EXPORT_EVENTS_ACTIVITY
+from temporal_agent_kit.event_export.metrics_activity import READ_METRICS_ACTIVITY
 from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY
 from temporal_agent_kit.plugin import AgentKitPlugin
 from temporal_agent_kit.utils.large_payload import (
@@ -185,6 +186,7 @@ async def test_worker_gets_every_harness_activity_from_the_plugin():
             "durable_tool",
             RUN_SUBAGENT_TURN_ACTIVITY,
             EXPORT_EVENTS_ACTIVITY,
+            READ_METRICS_ACTIVITY,
         }
 
 
@@ -205,6 +207,7 @@ async def test_worker_with_only_inline_evaluators_registers_capture_and_usage_pr
             PRICE_USAGE_ACTIVITY,
             RUN_SUBAGENT_TURN_ACTIVITY,
             EXPORT_EVENTS_ACTIVITY,
+            READ_METRICS_ACTIVITY,
         }
 
 
@@ -303,11 +306,12 @@ async def test_hand_registered_harness_activities_are_not_duplicated():
         )
         activities = worker.config(active_config=True)["activities"]
         # Each hand-passed activity is kept and not added again; only the export is new.
-        assert len(activities) == len(hand_written) + 1
+        assert len(activities) == len(hand_written) + 2
         assert _registered_activity_names(worker) == {
             "durable_tool",
             RUN_SUBAGENT_TURN_ACTIVITY,
             EXPORT_EVENTS_ACTIVITY,
+            READ_METRICS_ACTIVITY,
         }
 
 
@@ -329,6 +333,7 @@ async def test_unrelated_worker_activities_survive():
             "unrelated",
             RUN_SUBAGENT_TURN_ACTIVITY,
             EXPORT_EVENTS_ACTIVITY,
+            READ_METRICS_ACTIVITY,
         }
 
 
@@ -358,6 +363,7 @@ async def test_client_registered_plugin_reaches_the_worker():
             "durable_tool",
             RUN_SUBAGENT_TURN_ACTIVITY,
             EXPORT_EVENTS_ACTIVITY,
+            READ_METRICS_ACTIVITY,
         }
 
 

@@ -19,6 +19,8 @@ import type {
   ExperimentRunsPage,
   FileChunk,
   FileViewRequest,
+  MetricsReport,
+  MetricsWindow,
   OKFGraph,
   OKFGraphRequest,
   RegisterAgentsResponse,
@@ -391,5 +393,9 @@ export class HttpAgentApi implements AgentApi {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason })
     });
+  }
+
+  async metrics(window: MetricsWindow): Promise<MetricsReport> {
+    return json<MetricsReport>(apiPath(`metrics?window=${encodeURIComponent(window)}`));
   }
 }

@@ -19,6 +19,8 @@ import type {
   ExperimentRunsPage,
   FileChunk,
   FileViewRequest,
+  MetricsReport,
+  MetricsWindow,
   OKFGraph,
   OKFGraphRequest,
   RegisterAgentsResponse,
@@ -101,4 +103,6 @@ export interface AgentApi {
   /** Stop a running experiment: no further trial starts and the trials running are cancelled.
       Rejects with `experiment_not_running` when it has already closed. */
   stopExperiment(workflowId: WorkflowId, reason: string | null): Promise<StopExperimentAck>;
+  /** Deployment metrics over `window`, read from its event sink by a worker on the registry's metrics task queue. */
+  metrics(window: MetricsWindow): Promise<MetricsReport>;
 }

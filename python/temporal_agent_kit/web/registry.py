@@ -39,6 +39,7 @@ from temporal_agent_kit.web.registry_store import (
     AgentStart,
     RegisteredAgent,
     RegisteredEvalSuite,
+    RegisteredMetrics,
     RegistrySnapshot,
 )
 
@@ -101,6 +102,8 @@ class AgentRegistry:
 
     agents: list[AgentDescriptor] = field(default_factory=list)
     eval_suites: list[EvalSuiteDescriptor] = field(default_factory=list)
+    # Under this process's TASK_QUEUE_PREFIX. ``None`` when the registry names no queue.
+    metrics_task_queue: str | None = None
 
     def by_workflow_type(self, workflow_type: str) -> AgentDescriptor | None:
         return next(
@@ -151,6 +154,9 @@ def registry_view(snapshot: RegistrySnapshot) -> AgentRegistry:
             )
             for suite in sorted(snapshot.eval_suites.values(), key=lambda suite: suite.key)
         ],
+        metrics_task_queue=(
+            None if snapshot.metrics is None else task_queue_name(snapshot.metrics.task_queue)
+        ),
     )
 
 
@@ -359,6 +365,16 @@ class EvalSuiteRegistryEntry(BaseModel):
     )
 
 
+class MetricsRegistryEntry(BaseModel):
+    """The ``[metrics]`` table of an ``agents.toml`` registry: where the console reads the
+    deployment's metrics."""
+
+    task_queue: _Required = Field(
+        description="The task queue whose workers read the metrics from the event sink their "
+        "AgentKitPlugin exports to. An agent's own queue will do."
+    )
+
+
 class AgentRegistryFile(BaseModel):
     """An ``agents.toml`` registry: agents and eval suites to register with
     ``temporal-agent-kit``."""
@@ -375,6 +391,10 @@ class AgentRegistryFile(BaseModel):
 
     agents: list[AgentRegistryEntry] = Field(default_factory=list)
     eval_suites: list[EvalSuiteRegistryEntry] = Field(default_factory=list)
+    # TOML has no null: the table is there or absent.
+    metrics: MetricsRegistryEntry | SkipJsonSchema[None] = Field(
+        default=None, json_schema_extra=lambda schema: schema.pop("default")
+    )
 
     @model_validator(mode="after")
     def _registers_something(self) -> AgentRegistryFile:
@@ -389,6 +409,7 @@ class Registrations:
 
     agents: list[AgentRegistration] = field(default_factory=list)
     eval_suites: list[EvalSuiteRegistration] = field(default_factory=list)
+    metrics: RegisteredMetrics | None = None
 
 
 def registry_schema() -> dict[str, Any]:
@@ -441,6 +462,11 @@ def load_registrations(path: Path) -> Registrations:
             )
             for entry in registry.eval_suites
         ],
+        metrics=(
+            None
+            if registry.metrics is None
+            else RegisteredMetrics(task_queue=registry.metrics.task_queue)
+        ),
     )
 
 

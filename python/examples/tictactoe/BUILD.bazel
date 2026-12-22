@@ -91,6 +91,7 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":TicTacToeAgent"],
+    metrics_task_queue = "tictactoe-agent",
     visibility = [
         "//python/tests:__pkg__",
         "//python/tests/web:__pkg__",

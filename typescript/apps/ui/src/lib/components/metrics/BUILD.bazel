@@ -1,0 +1,116 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("//bazel:vitest.bzl", "vitest_test")
+
+# The metrics place's panes and the charts they draw. One target per file.
+
+js_library(
+    name = "ColumnChart",
+    srcs = ["ColumnChart.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = ["//typescript/apps/ui/src/lib/state:metricsView"],
+)
+
+js_library(
+    name = "MetricsActivity",
+    srcs = ["MetricsActivity.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":ColumnChart",
+        ":MetricsFrame",
+        ":ModelsBreakdown",
+        ":chartSeries",
+        "//typescript/apps/ui/src/lib/components/primitives:MetricStrip",
+        "//typescript/apps/ui/src/lib/state:metrics.svelte",
+        "//typescript/apps/ui/src/lib/state:metricsView",
+    ],
+)
+
+js_library(
+    name = "MetricsFrame",
+    srcs = ["MetricsFrame.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui:node_modules/svelte",
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/components/primitives:IconButton",
+        "//typescript/apps/ui/src/lib/state:metrics.svelte",
+    ],
+)
+
+js_library(
+    name = "ModelsBreakdown",
+    srcs = ["ModelsBreakdown.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":RangeMark",
+        ":StackBar",
+        ":chartSeries",
+        "//typescript/apps/ui/src/lib/state:metricsView",
+    ],
+)
+
+js_library(
+    name = "chartSeries",
+    srcs = ["chartSeries.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui/src/lib/components/flow:usageChart",
+        "//typescript/apps/ui/src/lib/state:metricsView",
+    ],
+)
+
+js_library(
+    name = "MetricsSessions",
+    srcs = ["MetricsSessions.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":ColumnChart",
+        ":MetricsFrame",
+        ":StackBar",
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/state:metricsView",
+    ],
+)
+
+js_library(
+    name = "MetricsTools",
+    srcs = ["MetricsTools.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":MetricsFrame",
+        ":RangeMark",
+        ":StackBar",
+        "//typescript/apps/ui/src/lib/state:metricsView",
+    ],
+)
+
+js_library(
+    name = "RangeMark",
+    srcs = ["RangeMark.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = ["//typescript/apps/ui/src/lib/state:metricsView"],
+)
+
+js_library(
+    name = "StackBar",
+    srcs = ["StackBar.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)
+
+vitest_test(
+    name = "MetricsPanes_test",
+    src = "MetricsPanes.test.mjs",
+    deps = [
+        ":ColumnChart",
+        ":MetricsActivity",
+        ":MetricsFrame",
+        ":MetricsSessions",
+        ":MetricsTools",
+        ":StackBar",
+        "//typescript/apps/ui:node_modules/svelte",
+        "//typescript/apps/ui/src/lib/mock:metricsScenario",
+        "//typescript/apps/ui/src/lib/state:metrics.svelte",
+    ],
+)

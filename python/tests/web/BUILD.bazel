@@ -1,3 +1,4 @@
+load("//bazel:binary.bzl", "agent_kit_module_binary")
 load("//bazel:pytest.bzl", "agent_kit_pytest_test")
 
 # Loads the tic-tac-toe example by module path (the `# keep` deps).
@@ -48,6 +49,28 @@ agent_kit_pytest_test(
         "//python/tests:conftest",
         "@pypi//fastapi",
         "@pypi//pytest",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_metrics",
+    srcs = ["test_metrics.py"],
+    imports = ["../.."],
+    deps = [
+        ":seed_metrics_lake_lib",
+        "//python/temporal_agent_kit:plugin",
+        "//python/temporal_agent_kit/ai_sdks/openai_agents",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:metrics",
+        "//python/temporal_agent_kit/web:app",
+        "//python/temporal_agent_kit/web:memory_registry_store",
+        "//python/temporal_agent_kit/web:metrics",
+        "//python/temporal_agent_kit/web:registry_store",
+        "//python/tests:conftest",
+        "@pypi//httpx",
+        "@pypi//pytest",
+        "@pypi//pytest_asyncio",
+        "@pypi//temporalio",
     ],
 )
 
@@ -165,6 +188,8 @@ agent_kit_pytest_test(
     imports = ["../.."],
     deps = [
         "//python/temporal_agent_kit/web:registry",
+        "//python/temporal_agent_kit/web:registry_store",
+        "//python/temporal_agent_kit/web:serve",
         "//python/tests:conftest",
         "@pypi//jsonschema",
         "@pypi//pytest",
@@ -258,6 +283,7 @@ agent_kit_pytest_test(
     data = [
         "registry_workflow_revision_1.history.json",
         "registry_workflow_revision_2.history.json",
+        "registry_workflow_revision_3.history.json",
     ],
     imports = ["../.."],
     deps = [
@@ -334,5 +360,26 @@ agent_kit_pytest_test(
         "@pypi//pytest",
         "@pypi//pytest_asyncio",
         "@pypi//temporalio",
+    ],
+)
+
+# Fills a local event lake with a month of made-up sessions: `bazel run` it with a directory, then
+# run any agent's worker with AGENT_KIT_EVENTS_DIR set to it to see the metrics page with data.
+agent_kit_module_binary(
+    name = "seed_metrics_lake",
+    srcs = ["metrics_lake.py"],
+    data = [
+        "//bazel/duckdb:ducklake",
+        "//bazel/duckdb:sqlite_scanner",
+    ],
+    env = {
+        "DUCKDB_EXTENSIONS": "$(rootpath //bazel/duckdb:ducklake) $(rootpath //bazel/duckdb:sqlite_scanner)",
+    },
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/tests:duckdb_extensions",
     ],
 )

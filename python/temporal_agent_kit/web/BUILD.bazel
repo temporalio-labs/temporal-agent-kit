@@ -31,6 +31,7 @@ py_library(
         ":evals",
         ":experiments",
         ":file_view",
+        ":metrics",
         ":nexus_registry_store",
         ":registry",
         ":registry_changes",
@@ -43,6 +44,7 @@ py_library(
         "//python/temporal_agent_kit:plugin",
         "//python/temporal_agent_kit/agent_protocol:__init__",
         "//python/temporal_agent_kit/evals:__init__",
+        "//python/temporal_agent_kit/event_export:metrics",
         "//python/temporal_agent_kit/ui:__init__",
         "//python/temporal_agent_kit/utils:large_payload",
         "@pypi//fastapi",
@@ -135,6 +137,7 @@ py_library(
         ":client",
         ":nexus_registry_store",
         ":registry",
+        ":registry_store",
         ":registry_workflow",
         "//python/temporal_agent_kit/ui:__init__",
         "@pypi//fastapi",
@@ -190,6 +193,19 @@ py_library(
     deps = [
         ":registry",
         "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "metrics",
+    srcs = ["metrics.py"],
+    imports = ["../.."],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//python/temporal_agent_kit/event_export:metrics",
+        "//python/temporal_agent_kit/event_export:metrics_activity",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
     ],
 )
 

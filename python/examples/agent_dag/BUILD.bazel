@@ -118,6 +118,7 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":DagBuilderAgent"],
+    metrics_task_queue = "agent-dag",
     visibility = ["//python/tests/web:__pkg__"],
 )
 

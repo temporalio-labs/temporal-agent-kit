@@ -20,6 +20,8 @@ import type {
   ExperimentRunsPage,
   FileChunk,
   FileViewRequest,
+  MetricsReport,
+  MetricsWindow,
   OKFConcept,
   OKFGraph,
   OKFGraphRequest,
@@ -36,6 +38,7 @@ import type {
   WorkflowId
 } from "./types";
 import type { AgentApi } from "./client";
+import { metricsFixture } from "$lib/mock/metricsScenario";
 import { frame, meta, realisticQaScenario, type MockScenario } from "$lib/mock/scenarios";
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -459,5 +462,11 @@ export class MockAgentApi implements AgentApi {
 
   async stopExperiment(_workflowId: WorkflowId, _reason: string | null): Promise<StopExperimentAck> {
     throw new Error("This fixture registers no eval suites.");
+  }
+
+  /* A month of made-up deployment, or the scenario's own answer, such as no lake yet. */
+  async metrics(window: MetricsWindow): Promise<MetricsReport> {
+    await sleep(120);
+    return this.#scenario.metrics ?? metricsFixture(window, Date.now() / 1000);
   }
 }

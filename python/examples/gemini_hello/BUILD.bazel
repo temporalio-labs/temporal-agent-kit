@@ -51,4 +51,5 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":GeminiHelloAgent"],
+    metrics_task_queue = "gemini-hello",
 )

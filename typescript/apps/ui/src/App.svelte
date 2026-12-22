@@ -27,6 +27,9 @@
   import ScoresPane from "$lib/components/evals/ScoresPane.svelte";
   import ExperimentsPane from "$lib/components/evals/ExperimentsPane.svelte";
   import EvalsOverview, { type EvalsSection } from "$lib/components/evals/EvalsOverview.svelte";
+  import MetricsActivity from "$lib/components/metrics/MetricsActivity.svelte";
+  import MetricsSessions from "$lib/components/metrics/MetricsSessions.svelte";
+  import MetricsTools from "$lib/components/metrics/MetricsTools.svelte";
   import ExperimentResultsPane from "$lib/components/evals/ExperimentResultsPane.svelte";
   import ExperimentDiagnosticsPane from "$lib/components/evals/ExperimentDiagnosticsPane.svelte";
   import ExperimentCostPane from "$lib/components/evals/ExperimentCostPane.svelte";
@@ -182,6 +185,22 @@
       "experimentResults"
   );
 
+  /* The metrics desk: the deployment over time and its models, then its tool calls, then its
+     sessions and turns. Fixed and kept like evals'. */
+  const METRICS_PANES = ["metricsActivity", "metricsTools", "metricsSessions"] as const;
+  const metricsStack = createPaneStack({
+    initial: [[makePane({ kind: "metricsActivity" })], [makePane({ kind: "metricsTools" })], [makePane({ kind: "metricsSessions" })]],
+    fixed: true
+  });
+  const metricsDrawer = createPaneStack({ initial: [], single: true, fixed: true, peer: metricsStack });
+  metricsStack.enterSession("metrics-desk");
+  metricsDrawer.enterSession("metrics-desk-drawer");
+  keepDesk(metricsStack, METRICS_PANES);
+  keepDesk(metricsDrawer, METRICS_PANES);
+  for (const kind of METRICS_PANES) {
+    if (!metricsStack.has(kind) && !metricsDrawer.has(kind)) metricsStack.openPane({ kind });
+  }
+
   /* Both the smallest drawer worth drawing and the point below which it shuts, which
      is one constant on purpose: the drawer is either shut or tall enough for a trace,
      with no range in between where a header and a scale note are the only things that
@@ -230,6 +249,12 @@
     experimentsStack.persistActiveDesk();
     experimentsDrawer.persistActiveDesk();
   });
+  $effect(() => {
+    void metricsStack.groups;
+    void metricsDrawer.groups;
+    metricsStack.persistActiveDesk();
+    metricsDrawer.persistActiveDesk();
+  });
 
   let rail = $state<PaneRail | null>(null);
   let drawerRail = $state<PaneRail | null>(null);
@@ -239,15 +264,17 @@
      Temporal's UI lists workflows before one is opened. A link names its session, so
      while boot opens one the desk waits for it instead. */
   const linkedAtLoad = readUrlSessionId() != null;
-  /* Where the console is: Home, the overview; agents, their sessions; or evals, their runs.
-     `?v=agents` or `?v=evals` names a place; a session open is always in agents. */
+  /* Where the console is: Home, the overview; agents, their sessions; evals, their runs; or
+     metrics, the deployment read from its event sink. `?v=agents`, `?v=evals` or `?v=metrics`
+     names a place; a session open is always in agents. */
   const viewParam = new URLSearchParams(window.location.search).get("v");
-  let chosenPlace = $state<Place>(viewParam === "agents" || viewParam === "evals" ? viewParam : "home");
+  let chosenPlace = $state<Place>(viewParam === "agents" || viewParam === "evals" || viewParam === "metrics" ? viewParam : "home");
   /* No session on screen: none open, and none a link is opening. */
   const listing = $derived(!run.session && !(booting && linkedAtLoad));
   const place = $derived<Place>(listing ? chosenPlace : "agents");
   const home = $derived(place === "home");
   const atEvals = $derived(place === "evals");
+  const atMetrics = $derived(place === "metrics");
 
   /* A link to evals can name its open run. */
   const linkedRun = new URLSearchParams(window.location.search).get("r");
@@ -262,7 +289,7 @@
   const atEvalRuns = $derived(atEvals && evalsView === "runs");
   const atExperiments = $derived(atEvals && evalsView === "experiments");
   /* The desk on screen with no session open, which says which panes it can open. */
-  const listingDesk = $derived<Desk>(atEvalsHome ? "evalsHome" : atExperiments ? "experiments" : atEvals ? "evals" : "home");
+  const listingDesk = $derived<Desk>(atEvalsHome ? "evalsHome" : atExperiments ? "experiments" : atEvals ? "evals" : atMetrics ? "metrics" : "home");
   /* The trail names which of the two evals shows, and switches between them; on the landing it
      offers both. */
   const evalsSections = $derived<Sections<EvalsSection> | null>(
@@ -381,8 +408,8 @@
   /* The rail and drawer on screen: the home desk's with no session open, the session's
      otherwise. One rail, one drawer and one transport row draw either, so the home desk
      gets every behavior a session's desk has, not a copy of it. */
-  const deskStack = $derived(home ? homeStack : atEvalsHome ? evalsHomeStack : atExperiments ? experimentsStack : atEvals ? evalsStack : listing ? vacantStack : stack);
-  const deskDrawer = $derived(home ? homeDrawer : atEvalsHome ? evalsHomeDrawer : atExperiments ? experimentsDrawer : atEvals ? evalsDrawer : listing ? vacantDrawer : drawer);
+  const deskStack = $derived(home ? homeStack : atEvalsHome ? evalsHomeStack : atExperiments ? experimentsStack : atEvals ? evalsStack : atMetrics ? metricsStack : listing ? vacantStack : stack);
+  const deskDrawer = $derived(home ? homeDrawer : atEvalsHome ? evalsHomeDrawer : atExperiments ? experimentsDrawer : atEvals ? evalsDrawer : atMetrics ? metricsDrawer : listing ? vacantDrawer : drawer);
 
   /* A session opened from anywhere is in agents, and closing it stays there. */
   $effect(() => {
@@ -678,6 +705,10 @@
       case "experimentCost":
       case "experimentOverview":
         return { title: experiments.current?.workflow_id ?? PANE_META[pane.kind].kindLabel };
+      case "metricsActivity":
+      case "metricsTools":
+      case "metricsSessions":
+        return { title: PANE_META[pane.kind].kindLabel };
       default: {
         const _exhaustive: never = pane.kind;
         throw new Error(`unhandled pane kind: ${_exhaustive}`);
@@ -963,7 +994,7 @@
 
   /* The left panel is a place's own list, sessions in agents and runs in evals; Home has none. */
   /* Home and evals' landing list nothing to pick from, so neither has a sidebar. */
-  const sidebarShown = $derived(sessionManagerHeld && !home && !atEvalsHome);
+  const sidebarShown = $derived(sessionManagerHeld && !home && !atEvalsHome && !atMetrics);
   /* Each place's list keeps its own width. */
   const sidebarWidth = $derived(atEvals ? evalRunsWidth : sessionDrawerWidth);
   const sidebarDefaultWidth = $derived(atEvals ? EVAL_RUNS_DEFAULT_W : SESSION_DRAWER_DEFAULT_W);
@@ -1112,7 +1143,7 @@
       atHome={home}
     >
       {#snippet lead()}
-        {#if !home && !atEvalsHome}
+        {#if !home && !atEvalsHome && !atMetrics}
         <button
           type="button"
           class={["head-button session-drawer-trigger", sessionDrawerOpen && "on"]}
@@ -1468,6 +1499,18 @@
         <ExperimentCostPane api={evalApi} onNewExperiment={() => (newExperimentOpen = true)} />
       {:else if pane.kind === "experimentOverview"}
         <ExperimentOverviewPane api={evalApi} report={experimentReport} onReport={showReport} onNewExperiment={() => (newExperimentOpen = true)} />
+      {:else if pane.kind === "metricsActivity"}
+        <MetricsActivity api={evalApi} />
+      {:else if pane.kind === "metricsTools"}
+        <MetricsTools api={evalApi} />
+      {:else if pane.kind === "metricsSessions"}
+        <MetricsSessions
+          api={evalApi}
+          onOpenSession={(sessionId) => {
+            chosenPlace = "agents";
+            void run.selectSession(sessionId);
+          }}
+        />
       {/if}
     </div>
   {/snippet}

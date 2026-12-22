@@ -27,8 +27,8 @@ describe("the console with no session open", () => {
      no session open, so every behavior and every fix reaches both. A fixed stack only hides
      close and pin. */
   it("draws the home panes on the session desk's own rail, drawer and transport row", () => {
-    assert.match(app, /const deskStack = \$derived\(home \? homeStack : atEvalsHome \? evalsHomeStack : atExperiments \? experimentsStack : atEvals \? evalsStack : listing \? vacantStack : stack\);/);
-    assert.match(app, /const deskDrawer = \$derived\(home \? homeDrawer : atEvalsHome \? evalsHomeDrawer : atExperiments \? experimentsDrawer : atEvals \? evalsDrawer : listing \? vacantDrawer : drawer\);/);
+    assert.match(app, /const deskStack = \$derived\(home \? homeStack : atEvalsHome \? evalsHomeStack : atExperiments \? experimentsStack : atEvals \? evalsStack : atMetrics \? metricsStack : listing \? vacantStack : stack\);/);
+    assert.match(app, /const deskDrawer = \$derived\(home \? homeDrawer : atEvalsHome \? evalsHomeDrawer : atExperiments \? experimentsDrawer : atEvals \? evalsDrawer : atMetrics \? metricsDrawer : listing \? vacantDrawer : drawer\);/);
     assert.match(app, /<PaneRail\s+bind:this=\{rail\}\s+stack=\{deskStack\}/);
     assert.match(app, /\{#if deskDrawer\.groups\.length > 0\}\s*<section class="drawer"[\s\S]*?stack=\{deskDrawer\}/);
     assert.equal(app.match(/^\s*<PaneRail$/gm)?.length, 2, "one rail and one drawer, whichever desk is up");

@@ -54,6 +54,8 @@ def main(spec_path: Path, out_path: Path) -> None:
             f"schema = {_string(suite['schema'])}",
             f"description = {_multiline(suite['description'])}",
         ]
+    if spec["metrics_task_queue"]:
+        lines += ["", "[metrics]", f"task_queue = {_string(spec['metrics_task_queue'])}"]
     out_path.write_text("\n".join(lines) + "\n")
 
 

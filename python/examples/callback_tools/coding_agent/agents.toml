@@ -12,3 +12,6 @@ A conversational coding agent that works on your project. Ask it to explain code
 feature, write tests, or run a command; an LLM reasons and calls bash / read / write / edit / grep
 / glob. Those are CALLBACK tools: the agent has no disk of its own, so a client on your machine
 (the OpenCode shim) executes each call — after you approve it — against your local project."""
+
+[metrics]
+task_queue = "coding-agent"

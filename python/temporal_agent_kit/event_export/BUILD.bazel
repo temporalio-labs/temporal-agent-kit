@@ -40,9 +40,24 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
+        ":ducklake_metrics",
+        ":metrics",
         ":sink",
         ":sink_schema",
         ":stream",
+        "@pypi//duckdb",
+    ],
+)
+
+py_library(
+    name = "ducklake_metrics",
+    srcs = ["ducklake_metrics.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":metrics",
+        ":sink_schema",
+        "//python/temporal_agent_kit/evals:trial_usage",
         "@pypi//duckdb",
     ],
 )
@@ -60,11 +75,35 @@ py_library(
 )
 
 py_library(
+    name = "metrics",
+    srcs = ["metrics.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = ["@pypi//pydantic"],
+)
+
+py_library(
+    name = "metrics_activity",
+    srcs = ["metrics_activity.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":metrics",
+        ":sink",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
     name = "sink",
     srcs = ["sink.py"],
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
-    deps = [":stream"],
+    deps = [
+        ":metrics",
+        ":stream",
+    ],
 )
 
 py_library(

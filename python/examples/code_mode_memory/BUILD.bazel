@@ -72,5 +72,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":CodeModeMemoryAgent"],
+    metrics_task_queue = "code-mode-memory",
     visibility = ["//python/tests/web:__pkg__"],
 )

@@ -66,5 +66,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":CodingAgent"],
+    metrics_task_queue = "coding-agent",
     visibility = ["//python/tests/web:__pkg__"],
 )

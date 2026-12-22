@@ -5,6 +5,11 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
+from temporal_agent_kit.event_export.metrics import (
+    MetricsReport,
+    MetricsUnsupported,
+    MetricsWindow,
+)
 from temporal_agent_kit.event_export.stream import ExportedStream, StreamItem
 
 
@@ -23,6 +28,12 @@ class EventSink(ABC):
         self, stream: ExportedStream, first_seq: int, items: Sequence[StreamItem]
     ) -> None:
         """Store ``items``, or raise to have the export retried."""
+
+    async def read_metrics(self, window: MetricsWindow) -> MetricsReport:
+        """The deployment's metrics over ``window``, for the console's metrics page. It runs on
+        the worker, so with the sink's own credentials. Override it to give a sink the page; one
+        that doesn't is shown as not supporting it."""
+        return MetricsUnsupported(source=type(self).__name__)
 
 
 class NullEventSink(EventSink):

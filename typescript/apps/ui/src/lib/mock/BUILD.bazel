@@ -49,6 +49,12 @@ js_library(
     visibility = ["//typescript/apps/ui:__subpackages__"],
 )
 
+js_library(
+    name = "metricsScenario",
+    srcs = ["metricsScenario.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)
+
 # One target per test file, depending on what it imports and the files it reads by path.
 vitest_test(
     name = "catalog_test",

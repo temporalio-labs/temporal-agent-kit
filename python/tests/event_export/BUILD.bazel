@@ -35,3 +35,19 @@ agent_kit_pytest_test(
         "@pypi//temporalio",
     ],
 )
+
+agent_kit_pytest_test(
+    name = "test_ducklake_metrics",
+    srcs = ["test_ducklake_metrics.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:metrics",
+        "//python/tests:conftest",
+        "//python/tests/web:seed_metrics_lake_lib",
+        "@pypi//duckdb",
+        "@pypi//genai_prices",
+        "@pypi//pytest",
+    ],
+)

@@ -90,5 +90,6 @@ agent_kit_agent_registry(
         "agents.toml",
     ],
     agents = [":ReactAgent"],
+    metrics_task_queue = "react-agent",
     visibility = ["//python/tests/web:__pkg__"],
 )
