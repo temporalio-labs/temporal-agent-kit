@@ -1,6 +1,5 @@
 """Configuration for provisioning an agent sandbox."""
 
-from datetime import timedelta
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -19,4 +18,4 @@ class SandboxConfig(BaseModel):
     gpus: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, gt=0)
     storage_mb: int | None = Field(default=None, gt=0)
-    build_timeout_sec: float | None = Field(default=None, ge=1e-6, lt=timedelta.max.total_seconds())
+    build_timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)

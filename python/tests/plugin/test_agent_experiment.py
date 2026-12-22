@@ -23,8 +23,12 @@ from pydantic import (
     ValidationError,
 )
 from temporalio import activity, workflow
-from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
-from temporalio.common import RetryPolicy
+from temporalio.client import (
+    WithStartWorkflowOperation,
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+)
+from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowStreamClient
 from temporalio.testing import WorkflowEnvironment
@@ -1323,7 +1327,6 @@ def test_builder_summary_names_effective_shared_suite():
             "Specify exactly one of tasks or dataset",
         ),
         ({"trial_timeout_seconds": 0}, "trial_timeout_seconds"),
-        ({"trial_timeout_seconds": timedelta.max // timedelta(seconds=1)}, "trial_timeout_seconds"),
         (
             {"tasks": [{"id": "same", "handler": "reply", "payload": {}}] * 2},
             "experiment task IDs must be unique",
@@ -1359,7 +1362,6 @@ def test_builder_summary_names_effective_shared_suite():
         "neither-tasks-nor-dataset",
         "both-tasks-and-dataset",
         "zero-timeout",
-        "timeout-overflow-with-shutdown-grace",
         "duplicate-task-ids",
         "duplicate-variant-ids",
         "tasks-missing-suite",
@@ -1603,6 +1605,7 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
         ("invalid", "alpha"),
         ("combined-timeout", "alpha"),
         ("shutdown-grace-timeout", "alpha"),
+        ("sandbox-build-timeout", "alpha"),
     ):
         folder = tmp_path / task_id
         folder.mkdir()
@@ -1614,6 +1617,10 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
     max_seconds = timedelta.max // timedelta(seconds=1)
     (tmp_path / "shutdown-grace-timeout" / "task.toml").write_text(
         f"[agent]\ntimeout_sec = {max_seconds - 2}\n[verifier]\ntimeout_sec = 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "sandbox-build-timeout" / "task.toml").write_text(
+        f"[environment]\nbuild_timeout_sec = {max_seconds + 1}\n",
         encoding="utf-8",
     )
     (tmp_path / "invalid" / "task.toml").write_text(
@@ -1665,7 +1672,7 @@ async def test_dataset_reports_loading_setup_and_handler_errors(experiment_env, 
     assert isinstance(missing_instruction, TrialTaskLoadFailed)
     assert "instruction.md is missing" in missing_instruction.error
     load_failures = {"invalid": invalid, "missing-instruction": missing_instruction}
-    for task_id in ("combined-timeout", "shutdown-grace-timeout"):
+    for task_id in ("combined-timeout", "shutdown-grace-timeout", "sandbox-build-timeout"):
         overflow = outcomes[task_id]
         assert isinstance(overflow, TrialTaskLoadFailed)
         assert f"Task {task_id!r}: combined timeouts exceed the supported duration" in overflow.error
@@ -1979,6 +1986,47 @@ async def test_unreadable_dataset_fails_preparation(experiment_env, tmp_path):
     assert isinstance(cause, ApplicationError)
     assert cause.type == "DatasetPreparationFailed"
     assert "dataset.toml" in cause.message
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_stop_at_start_cancels_dataset_preparation(experiment_env, tmp_path):
+    (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
+    queue = "stop-dataset-at-start"
+    request = (
+        ExperimentBuilder.from_dataset(
+            DatasetRef(uri=tmp_path.as_uri()),
+            agent=ExperimentTestAgent,
+            handler=ExperimentTestAgent.reply_to_prompt,
+            agent_task_queue="experiment-agents",
+        )
+        .variant(AgentVariant(id="baseline"))
+        .build()
+    )
+    start = WithStartWorkflowOperation(
+        AgentExperiment.run,
+        request,
+        id=queue,
+        task_queue=queue,
+        id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+    )
+    async with Worker(
+        experiment_env,
+        task_queue=queue,
+        workflows=[AgentExperiment],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+    ):
+        async with asyncio.timeout(20):
+            ack = await experiment_env.execute_update_with_start_workflow(
+                AgentExperiment.stop_experiment,
+                StopExperimentRequest(reason="stop at start"),
+                start_workflow_operation=start,
+            )
+            result = await (await start.workflow_handle()).result()
+
+    assert ack == StopExperimentAck(already_stopping=False, in_flight=0, not_started=0)
+    assert result.stop is not None and result.stop.reason == "stop at start"
+    assert result.trials == []
 
 
 @pytest.mark.asyncio(loop_scope="module")

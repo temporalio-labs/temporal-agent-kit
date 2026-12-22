@@ -166,9 +166,7 @@ class AgentExperimentInput(BaseModel):
     variants: list[AgentVariant] = Field(min_length=1)
     repetitions: int = Field(default=1, ge=1)
     max_concurrency: int = Field(default=4, ge=1)
-    trial_timeout_seconds: int = Field(
-        default=300, ge=1, le=timedelta.max // timedelta(seconds=1) - _CLOSE_GRACE_SECONDS
-    )
+    trial_timeout_seconds: int = Field(default=300, ge=1)
     stream_model_deltas: bool = Field(
         default=False,
         description="Whether trial agents stream model text deltas. Off by default: nobody "
@@ -295,12 +293,21 @@ class AgentExperiment:
             EXPERIMENT_EVENTS_TOPIC, type=ExperimentEvent
         )
         self._stop: ExperimentStop | None = None
-        self._preparation: asyncio.Future[_Manifest] | None = None
+        self._preparation: workflow.ActivityHandle[_Manifest] | None = None
         self._task_loads: dict[str, asyncio.Task[LoadedTask | TrialTaskLoadFailed]] = {}
-        self._preparing = request.dataset is not None
         self._trials: list[_Trial] = []
         if request.tasks is not None:
             self._build_matrix(request, request.tasks)
+        elif request.dataset is not None:
+            timeout = timedelta(seconds=request.dataset.load_timeout_seconds)
+            self._preparation = workflow.start_activity(
+                READ_DATASET_ACTIVITY,
+                request.dataset.ref,
+                result_type=_Manifest,
+                schedule_to_close_timeout=timeout,
+                start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
+                retry_policy=RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS),
+            )
 
     def _build_matrix(
         self,
@@ -327,8 +334,8 @@ class AgentExperiment:
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
         manifest = None
         summary = ExperimentSummary.of(request)
-        if request.dataset is not None:
-            manifest = await self._read_dataset(request.dataset)
+        if self._preparation is not None:
+            manifest = await self._read_dataset(self._preparation)
             if manifest is not None:
                 self._build_matrix(request, manifest.tasks)
                 summary.tasks = len(manifest.tasks)
@@ -372,20 +379,9 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _read_dataset(self, dataset: ExperimentDataset) -> _Manifest | None:
+    async def _read_dataset(self, preparation: workflow.ActivityHandle[_Manifest]) -> _Manifest | None:
         try:
-            if self._stop is not None:
-                return None
-            timeout = timedelta(seconds=dataset.load_timeout_seconds)
-            self._preparation = workflow.start_activity(
-                READ_DATASET_ACTIVITY,
-                dataset.ref,
-                result_type=_Manifest,
-                schedule_to_close_timeout=timeout,
-                start_to_close_timeout=timeout / _LOAD_ATTEMPTS,
-                retry_policy=RetryPolicy(maximum_attempts=_LOAD_ATTEMPTS),
-            )
-            return await self._preparation
+            return await preparation
         except (ActivityError, asyncio.CancelledError) as exc:
             if self._stop is not None and (isinstance(exc, asyncio.CancelledError) or is_cancelled_exception(exc)):
                 return None
@@ -398,7 +394,6 @@ class AgentExperiment:
             ) from exc
         finally:
             self._preparation = None
-            self._preparing = False
 
     async def _load_trial_task(
         self, trial: _Trial, request: AgentExperimentInput, default_suite: str | None
@@ -466,7 +461,7 @@ class AgentExperiment:
         recorded; a stop once every trial has ended records nothing."""
         in_flight = [trial for trial in self._trials if trial.started and not trial.done]
         not_started = sum(not trial.started for trial in self._trials)
-        if self._stop is not None or not (self._preparing or in_flight or not_started):
+        if self._stop is not None or not (self._preparation is not None or in_flight or not_started):
             return StopExperimentAck(
                 already_stopping=self._stop is not None,
                 in_flight=len(in_flight),
@@ -524,19 +519,20 @@ class AgentExperiment:
         task: ExperimentTask,
         settings: TrialSettings,
     ) -> None:
-        timeout = timedelta(seconds=request.trial_timeout_seconds)
         agent_timeout = settings.agent_timeout
         verifier_timeout = settings.verifier_timeout
         sandbox = settings.sandbox
         setup_timeout_sec = sandbox.build_timeout_sec if sandbox is not None else None
         try:
+            timeout = timedelta(seconds=request.trial_timeout_seconds)
             setup_timeout = timedelta(seconds=setup_timeout_sec or 0)
-            agent_budget = setup_timeout + (agent_timeout or timeout)
+            agent_run_timeout = agent_timeout or timeout
+            agent_setup_and_run_timeout = setup_timeout + agent_run_timeout
             eval_timeout = verifier_timeout or timeout
-            trial_budget = timeout
+            trial_timeout = timeout
             if any(value is not None for value in (setup_timeout_sec, agent_timeout, verifier_timeout)):
-                trial_budget = agent_budget + eval_timeout
-            agent_execution_timeout = agent_budget + timedelta(seconds=_CLOSE_GRACE_SECONDS)
+                trial_timeout = agent_setup_and_run_timeout + eval_timeout
+            agent_execution_timeout = agent_setup_and_run_timeout + timedelta(seconds=_CLOSE_GRACE_SECONDS)
         except OverflowError:
             trial.outcome = TrialTaskLoadFailed(
                 error=f"Task {task.id!r}: combined timeouts exceed the supported duration, "
@@ -552,7 +548,7 @@ class AgentExperiment:
         completed_agent: WorkflowExecution | None = None
         evaluation: WorkflowExecution | None = None
         scored: tuple[WorkflowExecution, WorkflowExecution, EvalSuiteResult] | None = None
-        deadline = asyncio.timeout(trial_budget.total_seconds())
+        deadline = asyncio.timeout(trial_timeout.total_seconds())
         try:
             async with deadline:
                 args: list[Any] = [
@@ -637,18 +633,22 @@ class AgentExperiment:
                 trial.outcome = TrialStopped(agent=agent, eval=evaluation)
             else:
                 if deadline.expired() or isinstance(exc, TimeoutError):
-                    error = f"Trial exceeded its {_seconds(trial_budget)} timeout"
+                    error = f"Trial exceeded its {trial_timeout.total_seconds():.15g}s timeout"
                 elif not _ran_out_of_time(exc):
                     error = _failure_message(exc)
                 elif completed_agent is not None:
-                    error = f"Eval suite exceeded its {_seconds(eval_timeout)} timeout"
+                    error = f"Eval suite exceeded its {eval_timeout.total_seconds():.15g}s timeout"
                 else:
-                    budget = f"{_seconds(agent_budget - setup_timeout)} to run"
+                    timeout_breakdown = f"{agent_run_timeout.total_seconds():.15g}s to run"
                     if setup_timeout:
-                        budget = f"{_seconds(setup_timeout)} to build its sandbox, {budget}"
+                        timeout_breakdown = (
+                            f"{setup_timeout.total_seconds():.15g}s to build its sandbox, "
+                            f"{timeout_breakdown}"
+                        )
                     error = (
-                        f"Agent exceeded its {_seconds(agent_execution_timeout)} execution timeout "
-                        f"({budget} and {_CLOSE_GRACE_SECONDS}s shutdown grace)"
+                        f"Agent exceeded its {agent_execution_timeout.total_seconds():.15g}s "
+                        "execution timeout "
+                        f"({timeout_breakdown} and {_CLOSE_GRACE_SECONDS}s shutdown grace)"
                     )
                 if scored is not None:
                     scored_agent, scored_eval, result = scored
@@ -676,10 +676,6 @@ class AgentExperiment:
         # stop the experiment through the same path as stop_experiment. See
         # docs/design/experiment-progress-stream.md.
         self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
-
-
-def _seconds(duration: timedelta) -> str:
-    return f"{duration.total_seconds():.15g}s"
 
 
 def _ran_out_of_time(exc: FailureError) -> bool:

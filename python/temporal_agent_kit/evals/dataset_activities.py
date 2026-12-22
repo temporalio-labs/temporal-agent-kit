@@ -1,7 +1,5 @@
 """Read dataset task references and load their inputs on the experiment worker."""
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from inspect import signature
 from typing import Any, get_type_hints
 
@@ -28,21 +26,25 @@ from temporal_agent_kit.evals.datasets import (
 class DatasetActivities:
     def __init__(self, loader: DatasetLoader[Any]) -> None:
         self._loader = loader
-        self._task_ref = TypeAdapter(_task_ref_type(loader))
+        [parameter, *_] = signature(loader.load_task).parameters
+        annotations = get_type_hints(loader.load_task)
+        self._task_ref = TypeAdapter(annotations.get(parameter, TaskRef[JsonValue]))
 
     @activity.defn(name=READ_DATASET_ACTIVITY)
     async def read(self, ref: DatasetRef) -> DatasetManifest[Any]:
-        with _loading("InvalidExperimentDataset"):
+        try:
             manifest = await self._loader.read_dataset(ref)
             if not manifest.tasks or len({task.id for task in manifest.tasks}) != len(manifest.tasks):
                 raise ValueError("Dataset must contain a nonempty list of unique task IDs")
             return manifest
+        except (FileNotFoundError, ValueError, OverflowError) as exc:
+            raise ApplicationError(str(exc), type="InvalidExperimentDataset", non_retryable=True) from exc
 
     @activity.defn(name=LOAD_DATASET_TASK_ACTIVITY)
     async def load_task(
         self, dataset: ExperimentDataset, ref: TaskRef[JsonValue], default_suite: str | None
     ) -> LoadedTask:
-        with _loading("InvalidExperimentTask", prefix=f"Task {ref.id!r}: "):
+        try:
             task = await self._loader.load_task(self._task_ref.validate_json(ref.model_dump_json()))
             if task.id != ref.id:
                 raise ValueError(f"loader returned task {task.id!r}")
@@ -63,17 +65,7 @@ class DatasetActivities:
                     verifier_timeout=task.verifier_timeout,
                 ),
             )
-
-
-def _task_ref_type(loader: DatasetLoader[Any]) -> Any:
-    """The type ``loader.load_task`` declares for its reference; any JSON data when it has none."""
-    [parameter, *_] = signature(loader.load_task).parameters
-    return get_type_hints(loader.load_task).get(parameter, TaskRef[JsonValue])
-
-
-@contextmanager
-def _loading(error_type: str, prefix: str = "") -> Iterator[None]:
-    try:
-        yield
-    except (FileNotFoundError, ValueError, OverflowError) as exc:
-        raise ApplicationError(f"{prefix}{exc}", type=error_type, non_retryable=True) from exc
+        except (FileNotFoundError, ValueError, OverflowError) as exc:
+            raise ApplicationError(
+                f"Task {ref.id!r}: {exc}", type="InvalidExperimentTask", non_retryable=True
+            ) from exc

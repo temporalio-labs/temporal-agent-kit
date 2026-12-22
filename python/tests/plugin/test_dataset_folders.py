@@ -136,10 +136,12 @@ environment_mode = "shared"
 @pytest.mark.parametrize(
     ("settings", "field"),
     [
+        ("eval = false\n", "must be tables"),
         ("[environment]\ngpus = -1\n", "sandbox.gpus"),
         ("[eval]\nsuite = false\n", "eval_suite"),
         ("[agent]\ntimeout_sec = true\n", "agent.timeout_sec"),
         ('[verifier]\ntimeout_sec = "30"\n', "verifier.timeout_sec"),
+        ("[verifier.environment]\ncpus = 1\n", "verifier.environment"),
     ],
 )
 async def test_invalid_task_fields_report_their_location(tmp_path, settings, field):

@@ -11,11 +11,10 @@ from temporal_agent_kit.evals.datasets.models import DatasetManifest, Task
 
 
 class _TaskEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(strict=True)
 
     name: str = Field(min_length=1)
     path: str | None = Field(default=None, min_length=1)
-    digest: str | None = None
 
 
 _TASK_ENTRIES = TypeAdapter(list[_TaskEntry])
@@ -26,9 +25,10 @@ def parse_manifest(
 ) -> tuple[DatasetManifest, dict[str, PurePosixPath] | None]:
     try:
         data: dict[str, object] = tomllib.loads(raw.decode("utf-8"))
-        _check_fields(data, {"dataset", "eval", "tasks", "metadata"}, "dataset.toml")
-        dataset = _table(data, "dataset")
-        evaluation = _table(data, "eval", {"default_suite"})
+        dataset = data.get("dataset", {})
+        evaluation = data.get("eval", {})
+        if not isinstance(dataset, dict) or not isinstance(evaluation, dict):
+            raise ValueError("[dataset] and [eval] must be tables")
         manifest = DatasetManifest.model_validate(
             {
                 "name": dataset.get("name", default_name),
@@ -65,15 +65,19 @@ def parse_task(
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
     data: dict[str, object] = tomllib.loads(settings_toml.decode("utf-8"))
-    _check_fields(
-        data,
-        {"eval", "environment", "agent", "verifier", "schema_version", "task", "metadata", "artifacts"},
-        "task.toml",
-    )
-    evaluation = _table(data, "eval", {"suite", "params"})
-    environment = _table(data, "environment")
-    agent = _table(data, "agent", {"timeout_sec"})
-    verifier = _table(data, "verifier", {"timeout_sec", "environment_mode"})
+    evaluation = data.get("eval", {})
+    environment = data.get("environment", {})
+    agent = data.get("agent", {})
+    verifier = data.get("verifier", {})
+    if (
+        not isinstance(evaluation, dict)
+        or not isinstance(environment, dict)
+        or not isinstance(agent, dict)
+        or not isinstance(verifier, dict)
+    ):
+        raise ValueError("[eval], [environment], [agent], and [verifier] must be tables")
+    if "environment" in verifier:
+        raise ValueError("[verifier.environment] is unsupported")
     if reserved := environment.keys() & {"sandbox_id", "sandbox_files_uri"}:
         raise ValueError(f"Reserved fields in [environment]: {', '.join(sorted(reserved))}")
     sandbox = (
@@ -92,22 +96,6 @@ def parse_task(
             "verifier_timeout": _duration(verifier.get("timeout_sec"), "verifier.timeout_sec"),
         }
     )
-
-
-def _table(
-    data: dict[str, object], name: str, fields: set[str] | None = None
-) -> dict[str, object]:
-    table = data.get(name, {})
-    if not isinstance(table, dict):
-        raise ValueError(f"[{name}] must be a table")
-    if fields is not None:
-        _check_fields(table, fields, f"[{name}]")
-    return table
-
-
-def _check_fields(data: dict[str, object], allowed: set[str], source: str) -> None:
-    if unknown := data.keys() - allowed:
-        raise ValueError(f"Unsupported fields in {source}: {', '.join(sorted(unknown))}")
 
 
 def _duration(seconds: object, field: str) -> timedelta | None:
