@@ -207,7 +207,7 @@ class TrialNotRun(BaseModel):
 
 class TrialUnsupported(BaseModel):
     status: Literal["unsupported"] = "unsupported"
-    agent: WorkflowExecution | None  # None: no agent was started
+    agent: WorkflowExecution  # the agent that refused its sandbox
     reason: str
 
 

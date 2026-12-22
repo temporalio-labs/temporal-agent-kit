@@ -543,7 +543,7 @@ cpus = 2
 | --- | --- |
 | `[eval]` | `suite` and `params`. Any other field is an error. |
 | `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, for [the agent to apply](#apply-a-tasks-settings). Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
-| `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is [unsupported](#tasks-the-agent-cannot-run). |
+| `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb` and `build_timeout_sec`. Other fields reach the agent as they are. |
 
 Harbor's other tables, such as `[metadata]`, and its other `[verifier]` fields are ignored.
@@ -567,10 +567,8 @@ params; it defaults to 300.
 
 A task can be valid and still be one this agent cannot run, such as a task that needs a GPU. Its
 trials end as `unsupported` with a `reason`, count neither as passes nor as failures, and the other
-tasks run. That happens when:
-
-- The agent raises `UnsupportedSandbox` during setup.
-- The loader raises `UnsupportedTask`, as the built-in ones do for a separate verifier environment.
+tasks run. The agent decides this, by [raising `UnsupportedSandbox`](#provision-a-trial-sandbox)
+during setup.
 
 The experiment does not check that an agent applies a task's settings. An agent that ignores a
 sandbox it was asked for runs the task without one, and is scored on the result.
@@ -691,7 +689,6 @@ Register it with `AgentKitPlugin(dataset_loader=SupportDatasetLoader())`, and ru
 | Raised | Result |
 | --- | --- |
 | `ValueError`, `FileNotFoundError` or `OverflowError` | The dataset or task is wrong. It is not retried, and the experiment fails before its first trial. |
-| `UnsupportedTask`, from `load_task` | The task's trials are `unsupported` and the others run. |
 | Anything else | Tried three times, then the experiment fails. |
 
 ### Experiment results
@@ -711,7 +708,7 @@ The workflow returns `AgentExperimentResult` with five fields.
 | `outcome.status` | Type | What it has |
 | --- | --- | --- |
 | `scored` | `TrialScored` | The `agent` and `eval` executions, the suite's `result`, and `usage`, a `TrialUsage` with the agent's model usage and cost, or `usage_error` when it could not be priced or the suite reported none. A usage error does not fail the trial or its evaluation; see [Token usage and cost](#token-usage-and-cost). A turn whose handler reported an error is scored too. |
-| `unsupported` | `TrialUnsupported` | The `reason` the agent [cannot run the task](#tasks-the-agent-cannot-run), and the `agent` execution that refused its sandbox, `null` if none was started. |
+| `unsupported` | `TrialUnsupported` | The `reason` the agent [cannot run the task](#tasks-the-agent-cannot-run), and the `agent` execution that refused its sandbox. |
 | `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a rejected message, invalid start data, or the trial's timeout. |
 | `eval_failed` | `TrialEvalFailed` | The `agent` execution, the `eval` execution, `null` if it never started, and the `error`. |
 | `stopped` | `TrialStopped` | The `agent` execution, and the `eval` execution when the stop came while the suite ran. |

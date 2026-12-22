@@ -378,7 +378,7 @@ describe("experiment panes", () => {
   });
 
   it("an_unsupported_trial_is_read_as_not_run", () => {
-    const some = trials.map((t) => (t.trial.repetition === 3 ? { ...t, outcome: { status: "unsupported", agent: null, reason: "needs a GPU" } } : t));
+    const some = trials.map((t) => (t.trial.repetition === 3 ? { ...t, outcome: { status: "unsupported", agent: t.outcome.agent, reason: "needs a GPU" } } : t));
     open(RUN, { ...DETAIL, input: LIVE_INPUT, result: { ...DETAIL.result, trials: some } });
     const { body } = render(ExperimentOverviewPane);
     assert.match(body, /8 of 12 trials ran/);

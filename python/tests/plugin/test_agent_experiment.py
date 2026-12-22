@@ -1903,12 +1903,8 @@ async def test_tasks_the_agent_cannot_run_are_unsupported_and_the_others_run(
     ):
         refused = outcomes[task_id]
         assert isinstance(refused, TrialUnsupported)
-        assert refused.agent is not None
         assert refused.reason == reason
-    assert outcomes["separate-verifier"] == TrialUnsupported(
-        agent=None,
-        reason="needs a separate verifier environment, but evaluators use the agent's sandbox",
-    )
+    assert isinstance(outcomes["separate-verifier"], TrialScored)
     short = outcomes["short"]
     assert isinstance(short, TrialAgentFailed)
     assert short.error.startswith("MalformedMessage: Payload for function 'reply_to_prompt'")
@@ -1918,7 +1914,7 @@ async def test_tasks_the_agent_cannot_run_are_unsupported_and_the_others_run(
     assert {event.trial.task_id: event.outcome for event in ended} == outcomes
     assert {
         event.event.trial.task_id for event in events if event.event.type == "trial_agent_ended"
-    } == {"short", "valid"}
+    } == {"separate-verifier", "short", "valid"}
 
 
 @pytest.mark.asyncio(loop_scope="module")

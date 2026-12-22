@@ -32,7 +32,6 @@ py_library(
     deps = [
         "//python/temporal_agent_kit:sandbox",
         "@pypi//pydantic",
-        "@pypi//temporalio",
         "@pypi//typing_extensions",
     ],
 )

@@ -78,7 +78,7 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   production needs no field that only an experiment sets. A field the agent doesn't have is ignored,
   so the dataset still runs with any agent. One that a variant also sets is an error.
 - **The agent decides which settings matter.** It applies, ignores or refuses each one. The
-  experiment itself enforces only the time limits, and rejects only a separate verifier environment.
+  experiment itself enforces only the time limits.
 - **The handler is typed.** A type checker rejects a handler from another agent class, and the
   builder rejects one that isn't an `@agent.accepts` method with a single string field.
 - **The dataset picks the suites.** A task names its own, or uses the dataset's default. The builder
@@ -123,17 +123,16 @@ input. The plugin's large-payload storage offloads the big ones.
 
 ## Tasks the agent cannot run
 
-A valid task can need something this agent or worker doesn't have. That isn't a mistake in the
+A valid task can need something this agent doesn't have. That isn't a mistake in the
 dataset and says nothing about the agent's quality, so its trials end as `unsupported` with a
-`reason`, count neither as passes nor failures, and cost nothing. Two places decide it:
-
-| Who knows | How it says so |
-| --- | --- |
-| The agent: it can't provide this sandbox | Raises `UnsupportedSandbox` in `@agent.setup`, or in an Activity setup calls |
-| The loader: no agent can run it here | Raises `UnsupportedTask` from `load_task` |
+`reason`, count neither as passes nor failures, and cost nothing. Only the agent
+decides it, by raising `UnsupportedSandbox` in `@agent.setup`, or in an Activity setup calls.
 
 Any other setup error is `agent_failed`, which counts as a failure. An agent that ignores a sandbox it
 was asked for isn't detected: it runs the task without one, and is scored on the result.
+
+A task's separate verifier environment is ignored. The agent can't refuse it, since it doesn't see
+`[verifier]`, and evaluators open the agent's sandbox.
 
 ## Results
 

@@ -3,17 +3,12 @@
 from typing import Any, Generic, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
-from temporalio.exceptions import ApplicationError
 from typing_extensions import TypeVar
 
 from temporal_agent_kit.sandbox import SandboxConfig
 
 LoaderData = TypeVar("LoaderData", default=None)
 """What a loader records about each task, such as a Pydantic model; ``None`` for nothing."""
-
-UNSUPPORTED_TASK_ERROR = "UnsupportedTask"
-"""The error type of :class:`UnsupportedTask`, which an experiment reads to mark a task's trials
-``unsupported`` instead of failing to prepare the dataset."""
 
 
 class DatasetRef(BaseModel):
@@ -92,7 +87,8 @@ class AgentTaskSettings(BaseModel):
 
 class VerifierTaskSettings(BaseModel):
     """How to run a task's eval suite, which does the verifier's work here: ``[verifier]`` in its
-    ``task.toml``."""
+    ``task.toml``. The suite's evaluators open the agent's sandbox, so a task's separate verifier
+    environment is ignored."""
 
     model_config = ConfigDict(frozen=True, strict=True)
 
@@ -115,11 +111,3 @@ class Task(BaseModel):
     environment: SandboxConfig | None = None
     agent: AgentTaskSettings = AgentTaskSettings()
     verifier: VerifierTaskSettings = VerifierTaskSettings()
-
-
-class UnsupportedTask(ApplicationError):
-    """A valid task that no agent can run here. Raise it from ``DatasetLoader.load_task``: the
-    experiment reports the task's trials as ``unsupported`` and runs the others."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason, type=UNSUPPORTED_TASK_ERROR, non_retryable=True)

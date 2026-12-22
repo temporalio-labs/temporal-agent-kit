@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from temporal_agent_kit.evals.datasets import DatasetRef, UnsupportedTask
+from temporal_agent_kit.evals.datasets import DatasetRef, VerifierTaskSettings
 from temporal_agent_kit.evals.datasets.folder_loader import FolderDatasetLoader
 
 
@@ -172,11 +172,13 @@ async def test_invalid_task_fields_report_their_location(tmp_path, settings, fie
     ['[verifier]\nenvironment_mode = "separate"\n', "[verifier.environment]\ncpus = 1\n"],
     ids=["mode", "environment"],
 )
-async def test_a_task_with_a_separate_verifier_environment_is_unsupported(tmp_path, settings):
+async def test_a_separate_verifier_environment_is_ignored(tmp_path, settings):
     _task(tmp_path, "food", settings=settings)
 
-    with pytest.raises(UnsupportedTask, match="needs a separate verifier environment"):
-        await _load_only_task(tmp_path)
+    task = await _load_only_task(tmp_path)
+
+    assert task.verifier == VerifierTaskSettings()
+    assert task.environment is None
 
 
 async def test_a_manifest_path_outside_the_dataset_is_rejected(tmp_path):

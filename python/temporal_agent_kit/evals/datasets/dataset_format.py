@@ -11,7 +11,6 @@ from temporal_agent_kit.evals.datasets.models import (
     DatasetManifest,
     Task,
     TaskRef,
-    UnsupportedTask,
 )
 from temporal_agent_kit.evals.eval_workflow import _value_error_message
 from temporal_agent_kit.sandbox import SandboxConfig
@@ -75,11 +74,6 @@ def parse_task(
         environment = task.environment or SandboxConfig()
         if reserved := environment.model_fields_set & {"sandbox_id", "sandbox_files_uri"}:
             raise ValueError(f"environment: {', '.join(sorted(reserved))} cannot be set by a task")
-    verifier = settings.get("verifier", {})
-    if "environment" in verifier or verifier.get("environment_mode") == "separate":
-        raise UnsupportedTask(
-            "needs a separate verifier environment, but evaluators use the agent's sandbox"
-        )
     if sandbox_files_uri is None:
         return task
     environment = environment.model_copy(update={"sandbox_files_uri": sandbox_files_uri})

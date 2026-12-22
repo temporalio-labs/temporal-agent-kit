@@ -51,7 +51,6 @@ from temporal_agent_kit.evals.agent_experiment_events import (
 from temporal_agent_kit.evals.datasets import (
     LOAD_DATASET_TASK_ACTIVITY,
     READ_DATASET_ACTIVITY,
-    UNSUPPORTED_TASK_ERROR,
     AgentTaskSettings,
     DatasetManifest,
     DatasetRef,
@@ -357,16 +356,10 @@ class _RunnableTask:
         return self.data.id
 
 
-@dataclass(frozen=True)
-class _UnsupportedTask:
-    id: str
-    reason: str
-
-
 @dataclass
 class _Trial:
     ref: TrialRef
-    task: _RunnableTask | _UnsupportedTask
+    task: _RunnableTask
     variant: AgentVariant
     outcome: TrialOutcome = field(default_factory=TrialNotRun)
     started: bool = False
@@ -401,16 +394,12 @@ class AgentExperiment:
         self._trials: list[_Trial] = []
         # Whether the dataset's tasks are still to be loaded, so there is no matrix yet.
         self._preparing = request.dataset is not None
-        self._preparation: asyncio.Task[list[_RunnableTask | _UnsupportedTask]] | None = None
+        self._preparation: asyncio.Task[list[_RunnableTask]] | None = None
         if request.tasks is not None:
             timeouts = _TrialTimeouts.of(request.trial_timeout_seconds)
             self._build_matrix(request, [_RunnableTask(task, timeouts) for task in request.tasks])
 
-    def _build_matrix(
-        self,
-        request: AgentExperimentInput,
-        tasks: Sequence[_RunnableTask | _UnsupportedTask],
-    ) -> None:
+    def _build_matrix(self, request: AgentExperimentInput, tasks: Sequence[_RunnableTask]) -> None:
         matrix = product(tasks, request.variants, range(1, request.repetitions + 1))
         self._trials = [
             _Trial(
@@ -435,7 +424,7 @@ class AgentExperiment:
             tasks = await self._prepare(request, request.dataset, request.task_input)
             self._build_matrix(request, tasks)
             self._preparing = False
-            suites = {task.data.eval_suite for task in tasks if isinstance(task, _RunnableTask)}
+            suites = {task.data.eval_suite for task in tasks}
             summary.dataset = self._dataset
             summary.eval_suite = next(iter(suites)) if len(suites) == 1 else None
             summary.tasks = len(tasks)
@@ -452,11 +441,6 @@ class AgentExperiment:
             async with slots:
                 if self._stop is None:
                     trial.started = True
-                    if isinstance(trial.task, _UnsupportedTask):
-                        trial.outcome = TrialUnsupported(agent=None, reason=trial.task.reason)
-                        trial.done = True
-                        self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
-                        return
                     trial_id = f"agent-experiment/{info.run_id}/{trial.ref.index}"
                     await self._run_trial(request, trial_id, trial, trial.task)
 
@@ -477,7 +461,7 @@ class AgentExperiment:
 
     async def _prepare(
         self, request: AgentExperimentInput, dataset: DatasetRef, task_input: AgentTaskInput
-    ) -> list[_RunnableTask | _UnsupportedTask]:
+    ) -> list[_RunnableTask]:
         """The dataset's tasks once every one is ready, or none when a stop came first."""
         if self._stop is not None:
             return []
@@ -491,7 +475,7 @@ class AgentExperiment:
 
     async def _load_dataset(
         self, request: AgentExperimentInput, dataset: DatasetRef, task_input: AgentTaskInput
-    ) -> list[_RunnableTask | _UnsupportedTask]:
+    ) -> list[_RunnableTask]:
         """Load every task and check it against its eval suite and the agent. Raises one
         ``DatasetPreparationFailed`` naming every task at fault."""
         self._publish(ExperimentPreparing(dataset=dataset))
@@ -520,7 +504,7 @@ class AgentExperiment:
         problems: dict[str, list[str]] = {ref.id: [] for ref in manifest.tasks}
         slots = asyncio.Semaphore(request.max_concurrency)
 
-        async def load(ref: TaskRef[JsonValue]) -> Task | _UnsupportedTask | None:
+        async def load(ref: TaskRef[JsonValue]) -> Task | None:
             try:
                 async with slots:
                     return await workflow.execute_activity(
@@ -534,20 +518,14 @@ class AgentExperiment:
             except ActivityError as exc:
                 if is_cancelled_exception(exc):
                     raise
-                cause = exc.cause or exc
-                if isinstance(cause, ApplicationError) and cause.type == UNSUPPORTED_TASK_ERROR:
-                    return _UnsupportedTask(ref.id, cause.message)
-                problems[ref.id].append(_error_message(cause))
+                problems[ref.id].append(_error_message(exc.cause or exc))
                 return None
 
         loaded = await asyncio.gather(*(load(ref) for ref in manifest.tasks))
-        tasks: list[_RunnableTask | _UnsupportedTask] = []
+        tasks: list[_RunnableTask] = []
         params_by_suite: dict[str, dict[str, dict[str, JsonValue] | None]] = {}
         for task in loaded:
             if task is None:
-                continue
-            if isinstance(task, _UnsupportedTask):
-                tasks.append(task)
                 continue
             suite = task.eval.suite or manifest.default_eval_suite
             if suite is None:
@@ -771,7 +749,7 @@ class AgentExperiment:
             unsupported = _unsupported_sandbox(exc)
             if trial.stopped and agent is not None and is_cancelled_exception(exc):
                 trial.outcome = TrialStopped(agent=agent, eval=evaluation)
-            elif unsupported is not None and completed_agent is None:
+            elif unsupported is not None and agent is not None and completed_agent is None:
                 trial.outcome = TrialUnsupported(agent=agent, reason=unsupported)
             else:
                 if deadline.expired() or isinstance(exc, TimeoutError):

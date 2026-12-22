@@ -356,8 +356,7 @@ export interface TrialNotRun {
 /** The agent cannot run the trial's task, so nothing was scored. */
 export interface TrialUnsupported {
   status: "unsupported";
-  /** null when no agent was started. */
-  agent: WorkflowExecutionRef | null;
+  agent: WorkflowExecutionRef;
   reason: string;
 }
 
