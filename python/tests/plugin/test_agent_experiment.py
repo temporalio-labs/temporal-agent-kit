@@ -947,7 +947,7 @@ async def test_each_variant_runs_its_own_agent_type_on_its_own_queue(experiment_
     assert summary.agents == ["ExperimentTestAgent", "GreetingTestAgent"]
 
 
-def test_builder_reports_everything_the_agents_cannot_take_at_once():
+def test_builder_reports_everything_the_agents_and_suites_refuse_at_once():
     builder = (
         ExperimentBuilder(default_eval_suite=ExperimentTestEvals)
         .variant(
@@ -963,9 +963,19 @@ def test_builder_reports_everything_the_agents_cannot_take_at_once():
         .task("fits-two", handler="reply", payload={"text": "alpha"})
         .task("bad-payload", handler="reply", payload={"txt": "alpha"})
         .task("fits-one", handler="ask", payload={"text": "alpha"})
+        .task("no-params", handler="reply", payload={"text": "alpha"}, eval_suite=RequiredEvals)
+        .task(
+            "wrong-params",
+            handler="reply",
+            payload={"text": "alpha"},
+            eval_suite=RequiredEvals,  # pyright: ignore[reportArgumentType]
+            eval_params=ReplyParams(),
+        )
+        .task("fits-two", handler="reply", payload={"text": "alpha"})
+        .eval_suite(RemoteQueueEvals, task_queue="unused")
     )
 
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, match="^Invalid experiment:") as error:
         builder.build()
 
     message = str(error.value)
@@ -978,13 +988,30 @@ def test_builder_reports_everything_the_agents_cannot_take_at_once():
         "task 'bad-payload': GreetingTestAgent.reply refuses its payload: ",
         "task 'fits-one': ExperimentTestAgent has no handler 'ask', only reply",
         "task 'fits-one': GreetingTestAgent has no handler 'ask', only reply",
+        "task 'no-params': RequiredEvals refuses its eval_params: 1 validation error",
+        "task 'wrong-params': RequiredEvals requires RequiredParams, not ReplyParams",
+        "RemoteQueueEvals has a task queue but no task uses it",
+        "experiment task IDs must be unique",
     ):
         assert problem in message
 
 
-def test_builder_refuses_a_variant_that_is_not_an_agent():
-    with pytest.raises(TypeError, match="Settings is not an @agent.defn class"):
-        ExperimentBuilder().variant("default", agent=Settings, agent_task_queue="agents")
+class UndecoratedSubclass(ExperimentTestAgent):
+    pass
+
+
+@pytest.mark.parametrize(
+    "not_an_agent",
+    [
+        pytest.param(Settings, id="plain-class"),
+        pytest.param(ExperimentTestEvals, id="eval-suite"),
+        pytest.param(AgentExperiment, id="workflow"),
+        pytest.param(UndecoratedSubclass, id="undecorated-subclass-of-an-agent"),
+    ],
+)
+def test_builder_refuses_a_variant_that_is_not_an_agent(not_an_agent):
+    with pytest.raises(TypeError, match=f"{not_an_agent.__name__} is not an @agent.defn class"):
+        ExperimentBuilder().variant("default", agent=not_an_agent, agent_task_queue="agents")
 
 
 @activity.defn(name=PRICE_USAGE_ACTIVITY)
@@ -1135,13 +1162,12 @@ def test_input_rejects_zero_repetitions_or_concurrency(field_name):
 
 
 @pytest.mark.parametrize(
-    ("params", "error", "message"),
+    ("params", "message"),
     [
-        pytest.param(None, ValueError, "expected_json", id="required-field"),
+        pytest.param(None, "expected_json", id="required-field"),
         pytest.param(
             ReplyParams(),
-            TypeError,
-            "Task 'alpha' uses RequiredEvals, which requires RequiredParams",
+            "task 'alpha': RequiredEvals requires RequiredParams, not ReplyParams",
             id="wrong-model",
         ),
     ],
@@ -1154,14 +1180,14 @@ def test_input_rejects_zero_repetitions_or_concurrency(field_name):
     ],
 )
 def test_builder_rejects_invalid_suite_params_before_start(
-    params, error, message, default_suite, suite_override
+    params, message, default_suite, suite_override
 ):
     builder = ExperimentBuilder(default_eval_suite=default_suite)
     builder.variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
     builder.task(
         "alpha", handler="reply", payload={"text": "alpha"}, eval_params=params, **suite_override
     )
-    with pytest.raises(error, match=message):
+    with pytest.raises(ValueError, match=message):
         builder.build()
 
 
@@ -1178,7 +1204,7 @@ def test_builder_rejects_params_incompatible_with_a_criterion():
     )
 
     with pytest.raises(
-        ValueError, match="Task 'alpha': Check 'count_replies': AtMost requires a numeric threshold"
+        ValueError, match="task 'alpha': Check 'count_replies': AtMost requires a numeric threshold"
     ):
         builder.build()
 
@@ -1282,7 +1308,7 @@ def test_builder_rejects_distinct_suites_with_the_same_workflow_type(use_default
     builder.task("beta", handler="reply", payload={"text": "alpha"}, eval_suite=AlternateEvals)
 
     with pytest.raises(
-        ValueError, match="Task 'beta': Workflow Type 'ExperimentTestEvals'.*AlternateEvals"
+        ValueError, match="task 'beta': Workflow Type 'ExperimentTestEvals'.*AlternateEvals"
     ):
         builder.build()
 
@@ -1296,7 +1322,7 @@ def test_builder_reports_all_tasks_missing_a_suite():
         .task("beta", handler="reply", payload={"text": "alpha"})
     )
 
-    with pytest.raises(ValidationError, match="tasks missing an eval suite: alpha, beta"):
+    with pytest.raises(ValueError, match="tasks missing an eval suite: alpha, beta"):
         builder.build()
 
 

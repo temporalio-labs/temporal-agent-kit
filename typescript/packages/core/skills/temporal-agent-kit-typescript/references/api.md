@@ -149,8 +149,10 @@ Each variant names its own agent, so one experiment can compare agent types on t
 
 Before the experiment starts, every task's `handler` and `payload` are checked against the
 published schema of every variant's agent, and each variant's `start_data` against its own agent's.
-Everything the agents refuse returns in one 422 (`invalid_agent_input`), and so does an agent
-registered without a schema document.
+Each task's `eval_params` are checked against its suite's published params schema. Everything the
+published schemas refuse returns in one 422 (`invalid_experiment`), and so does an agent registered
+without a schema document. Rules a schema can't express, such as a custom Pydantic validator, are
+checked only when a trial runs.
 
 A task can name its own suite by registry key in `eval_suite`, and tune it with `eval_params`.
 Without a `default_eval_suite`, every task names its own. Each suite runs on the task queue it was
@@ -167,10 +169,8 @@ curl --fail-with-body http://localhost:8000/api/experiments \
        "variants":[{"id":"default","agent":"openai-hello"}]}'
 ```
 
-Each task's `eval_params` are checked against its suite's published params schema before the
-experiment starts; params it refuses return 422 (`invalid_eval_params`). Two suites with the same
-workflow type on different task queues cannot be used together, and return 422
-(`eval_suite_conflict`).
+Two suites with the same workflow type on different task queues cannot be used together, and return
+422 (`eval_suite_conflict`).
 
 `repetitions`, `max_concurrency` and `trial_timeout_seconds` default as in `AgentExperimentInput`,
 and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown

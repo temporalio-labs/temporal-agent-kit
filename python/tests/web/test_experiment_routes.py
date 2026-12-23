@@ -473,10 +473,15 @@ async def test_each_variant_names_its_own_agent_by_key(env, task_queue) -> None:
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_everything_the_agents_schemas_refuse_is_reported_at_once(env, task_queue) -> None:
+async def test_everything_the_published_schemas_refuse_is_reported_at_once(env, task_queue) -> None:
     body = _body(
         tasks=[
-            {"id": "alpha", "handler": "reply", "payload": {"text": 1}},
+            {
+                "id": "alpha",
+                "handler": "reply",
+                "payload": {"text": 1},
+                "eval_params": {"limit": "3"},
+            },
             {"id": "beta", "handler": _WAIT, "payload": {}},
         ],
         variants=[
@@ -491,8 +496,10 @@ async def test_everything_the_agents_schemas_refuse_is_reported_at_once(env, tas
 
     assert response.status_code == 422, response.text
     assert response.json() == {
-        "error": "invalid_agent_input",
-        "message": "Invalid agent input: "
+        "error": "invalid_experiment",
+        "message": "Invalid experiment: "
+        "task 'alpha': 'route-evals' refuses its eval_params: $.limit: '3' is not of type "
+        "'integer'; "
         "variant 'wrong-style': $.style: 2 is not of type 'string'; "
         "variant 'no-style': 'terse-agent' requires start_data; "
         "task 'alpha': 'route-agent' refuses its payload: $.text: 1 is not of type 'string'; "
@@ -555,7 +562,7 @@ async def test_tasks_name_their_own_suites_by_key_and_each_runs_on_its_queue(
             [_suite("q", key="limited-evals", workflow_type="LimitedEvals")],
             {"eval_suite": "limited-evals", "eval_params": {"limit": True}},
             422,
-            "invalid_eval_params",
+            "invalid_experiment",
             id="params-for-the-task-suite",
         ),
         pytest.param(
@@ -620,7 +627,7 @@ async def test_task_params_the_suite_schema_refuses_start_nothing(
 
     assert response.status_code == 422, response.text
     body = response.json()
-    assert body["error"] == "invalid_eval_params"
+    assert body["error"] == "invalid_experiment"
     assert "task 'alpha'" in body["message"] and reason in body["message"]
 
 

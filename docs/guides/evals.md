@@ -367,7 +367,7 @@ task queue. You can also register `AgentExperiment` yourself.
 Every task needs its own suite or an experiment default. Before the experiment starts, `build()`
 validates each task against its suite and against every variant's agent, which must have the task's
 handler and accept its payload, and each variant's `start_data` against its own agent. It reports
-everything the agents refuse in one error. The builder writes Workflow Type names and JSON params to the request, and the suite validates and records the resolved params.
+everything the agents and suites refuse in one error. The builder writes Workflow Type names and JSON params to the request, and the suite validates and records the resolved params.
 
 For example, declare a numeric limit that varies across tasks while keeping the same evaluator
 and criterion in the suite.

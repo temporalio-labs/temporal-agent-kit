@@ -520,7 +520,8 @@ export type ExperimentEventFrame = ExperimentEventBody & {
   resume_offset: number;
 };
 
-/** What `POST /api/experiments` takes: an agent and a default suite by registry key. */
+/** What `POST /api/experiments` takes: a default suite and each variant's agent, by
+    registry key. */
 export interface StartExperimentRequest {
   default_eval_suite: string;
   tasks: Omit<ExperimentTask, "eval_suite" | "eval_params">[];

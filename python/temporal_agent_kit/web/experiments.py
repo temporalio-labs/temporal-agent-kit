@@ -45,7 +45,6 @@ from temporal_agent_kit.web.evals import (
     UNREADABLE_RESULT,
     EvalRunFailure,
     EvalSuiteRetired,
-    InvalidEvalParams,
     eval_params_errors,
     run_failure,
     schema_errors,
@@ -145,8 +144,9 @@ class EvalSuiteConflict(ValueError):
         )
 
 
-class InvalidAgentInput(ValueError):
-    """Tasks or start data that do not fit the schemas of the agents that would take them."""
+class InvalidExperiment(ValueError):
+    """Tasks or start data that do not fit the schemas of the agents and suites that would take
+    them."""
 
 
 class AgentRetired(ValueError):
@@ -193,9 +193,8 @@ async def start_experiment(
     one, and each suite on the queue it was registered with.
 
     Raises :class:`UnknownAgent` and :class:`UnknownEvalSuite` for a variant's agent key and a task
-    suite key the registry does not know, :class:`InvalidAgentInput` for every task and start data
-    an agent's published schema refuses and every agent that publishes none,
-    :class:`InvalidEvalParams` for task params their suite's params schema refuses,
+    suite key the registry does not know, one :class:`InvalidExperiment` for every task, start data
+    and eval params a published schema refuses and every agent that publishes none,
     :class:`EvalSuiteConflict` for two suites with one workflow type on different task queues,
     and ``ValidationError`` for a matrix ``AgentExperimentInput`` refuses.
     """
@@ -220,15 +219,12 @@ async def start_experiment(
     for suite in used:
         if suite.retired:
             raise EvalSuiteRetired(suite.key)
-    errors = [
-        f"task {task.id!r}: {error}"
+    problems = [
+        f"task {task.id!r}: {suite.key!r} refuses its eval_params: {error}"
         for task, suite in zip(start.tasks, suites, strict=True)
         if suite is not None and task.eval_params is not None
         for error in eval_params_errors(suite, task.eval_params)
     ]
-    if errors:
-        raise InvalidEvalParams("Invalid eval params: " + "; ".join(errors))
-    problems: list[str] = []
     for variant, agent in zip(start.variants, agents, strict=True):
         if agent.start is None:
             # Reported once for the agent, with its missing handlers.
@@ -268,7 +264,7 @@ async def start_experiment(
                 for error in schema_errors(handler.input, task.payload)
             ]
     if problems:
-        raise InvalidAgentInput("Invalid agent input: " + "; ".join(problems))
+        raise InvalidExperiment("Invalid experiment: " + "; ".join(problems))
     # With no suite at all, AgentExperimentInput reports the tasks missing one.
     experiment_queue = used[0].task_queue if used else ""
     # Tasks without a suite of their own run the default suite on the experiment's queue.

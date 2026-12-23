@@ -54,7 +54,7 @@ from temporal_agent_kit.web.experiments import (
     ExperimentNotRunning,
     EvalSuiteConflict,
     ExperimentStart,
-    InvalidAgentInput,
+    InvalidExperiment,
     experiment_events,
     get_experiment,
     list_experiments,
@@ -813,16 +813,16 @@ def create_agent_kit_app(
 
     @app.exception_handler(InvalidEvalParams)
     async def invalid_eval_params_handler(request, exc):
-        # 422: the experiment was not started.
+        # 422: the eval run was not started.
         return JSONResponse(
             status_code=422, content={"error": "invalid_eval_params", "message": str(exc)}
         )
 
-    @app.exception_handler(InvalidAgentInput)
-    async def invalid_agent_input_handler(request, exc):
+    @app.exception_handler(InvalidExperiment)
+    async def invalid_experiment_handler(request, exc):
         # 422: the experiment was not started.
         return JSONResponse(
-            status_code=422, content={"error": "invalid_agent_input", "message": str(exc)}
+            status_code=422, content={"error": "invalid_experiment", "message": str(exc)}
         )
 
     @app.exception_handler(EvalSuiteConflict)
