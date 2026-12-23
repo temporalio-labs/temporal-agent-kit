@@ -300,7 +300,8 @@ class AgentKitPlugin(SimplePlugin):
         if runs_suites and _workflow_name(AgentExperiment) not in names:
             workflows.append(AgentExperiment)
             config["workflows"] = workflows
-        if self._has_evaluators or runs_suites:
+        runs_experiments = AgentExperiment in workflows
+        if self._has_evaluators or runs_suites or runs_experiments:
             # Like the other Kit activities, a capture or pricing Activity the worker passes
             # itself is kept. Evaluator Activities must not collide with any of them.
             activities = _merge_activities(
@@ -316,11 +317,8 @@ class AgentKitPlugin(SimplePlugin):
                     raise ValueError(f"duplicate Activity name {name!r} in AgentKitPlugin")
                 registered[name] = fn
                 activities.append(fn)
-        runs_experiments = AgentExperiment in workflows
         if runs_experiments or runs_suites:
-            activities = _merge_activities(
-                activities, [EvalSuiteActivities(suites).validate, price_usage]
-            )
+            activities = _merge_activities(activities, [EvalSuiteActivities(suites).validate])
         if runs_experiments and self._dataset_loader is not None:
             dataset = DatasetActivities(self._dataset_loader)
             activities = _merge_activities(activities, [dataset.read, dataset.load_task])

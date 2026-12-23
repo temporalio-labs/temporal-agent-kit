@@ -234,8 +234,9 @@ def _registered_workflow_names(worker: Worker) -> list[str]:
         ([_StubWorkflow], ["PluginTestWorkflow"]),
         ([_PluginTestEvals], ["PluginTestEvals", "AgentExperiment"]),
         ([_PluginTestEvals, AgentExperiment], ["PluginTestEvals", "AgentExperiment"]),
+        ([AgentExperiment], ["AgentExperiment"]),
     ],
-    ids=["no-suite", "suite", "suite-and-explicit-experiment"],
+    ids=["no-suite", "suite", "suite-and-explicit-experiment", "experiment-only"],
 )
 async def test_a_worker_running_an_eval_suite_also_runs_agent_experiment(workflows, expected):
     async with await WorkflowEnvironment.start_time_skipping() as env:
