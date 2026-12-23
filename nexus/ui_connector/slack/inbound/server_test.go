@@ -1,7 +1,9 @@
 package slackinbound
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -202,6 +204,78 @@ func TestHandleEventsMarksFirstContact(t *testing.T) {
 			assert.Equal(t, !known, got.Request.Message.FirstContact)
 		})
 	}
+}
+
+func TestHandleEventForwardsAVerifiedMention(t *testing.T) {
+	mockClient := mocks.NewClient(t)
+	got := expectInput(mockClient, "connector-oncall-slack:C1:100.000-100.000")
+	handler := NewEventHandler(mockClient, "task-queue", Options{Identity: "oncall", BotUserID: testBotUserID})
+
+	err := handler.HandleEvent(context.Background(), []byte(`{"type":"event_callback","event":{"type":"message","channel":"C1","user":"U1","ts":"100.000","text":"<@BOT123> hi"}}`))
+
+	require.NoError(t, err)
+	require.NotNil(t, got.Request.Message)
+	assert.Equal(t, "hi", got.Request.Message.Text)
+	assert.False(t, got.Request.Message.RequiresExistingSession)
+	assert.JSONEq(t, `{"sessionId":"slack:C1:100.000","channel":"C1","threadTs":"100.000","userId":"U1"}`, string(got.Address))
+}
+
+func TestHandleEventForwardsAReplyInAThreadWithASession(t *testing.T) {
+	mockClient := mocks.NewClient(t)
+	expectThreadSessionLookup(t, mockClient, "connector-default-slack:C1:100.000-", true)
+	expectRouterWorkflowStart(t, mockClient, "connector-default-slack:C1:100.000-300.000", true)
+	handler := NewEventHandler(mockClient, "task-queue", Options{BotUserID: testBotUserID})
+
+	require.NoError(t, handler.HandleEvent(context.Background(), []byte(`{"type":"event_callback","event":{"type":"message","channel":"C1","user":"U1","ts":"300.000","thread_ts":"100.000","text":"just a reply"}}`)))
+}
+
+func TestHandleEventIgnoresEventsItDoesNotForward(t *testing.T) {
+	cases := map[string]string{
+		"URL check":    `{"type":"url_verification","challenge":"abc"}`,
+		"bot":          `{"type":"event_callback","event":{"type":"message","channel":"C1","bot_id":"OTHERBOT","ts":"100.000","text":"<@BOT123> hi"}}`,
+		"no mention":   `{"type":"event_callback","event":{"type":"message","channel":"C1","user":"U1","ts":"100.000","text":"just chatting"}}`,
+		"reaction":     `{"type":"event_callback","event":{"type":"reaction_added","user":"U1","reaction":"eyes","item":{"type":"message","channel":"C1","ts":"100.000"}}}`,
+		"rate limited": `{"type":"app_rate_limited","team_id":"T1","minute_rate_limited":1518467820,"api_app_id":"A1"}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			mockClient := mocks.NewClient(t)
+			handler := NewEventHandler(mockClient, "task-queue", Options{BotUserID: testBotUserID})
+
+			require.NoError(t, handler.HandleEvent(context.Background(), []byte(body)))
+			mockClient.AssertNotCalled(t, "ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		})
+	}
+}
+
+func TestHandleEventRejectsABodyThatDoesNotParse(t *testing.T) {
+	for _, body := range []string{`not json`, `{"type":"event_callback","event":{"type":"no_such_event"}}`} {
+		mockClient := mocks.NewClient(t)
+		handler := NewEventHandler(mockClient, "task-queue", Options{BotUserID: testBotUserID})
+
+		err := handler.HandleEvent(context.Background(), []byte(body))
+		assert.ErrorIs(t, err, ErrInvalidEvent, body)
+	}
+}
+
+// HandleEvent returns a failed start, so a caller can retry it. The webhook still
+// answers 200, so Slack does not redeliver.
+func TestFailedStartIsReturnedByHandleEventAndLoggedByTheWebhook(t *testing.T) {
+	const body = `{"type":"event_callback","event":{"type":"message","channel":"C1","user":"U1","ts":"100.000","text":"<@BOT123> hi"}}`
+	startFails := func() *mocks.Client {
+		mockClient := mocks.NewClient(t)
+		mockClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, router.WorkflowName, mock.Anything).
+			Return(nil, errors.New("unavailable")).Once()
+		return mockClient
+	}
+
+	err := NewEventHandler(startFails(), "task-queue", Options{BotUserID: testBotUserID}).
+		HandleEvent(context.Background(), []byte(body))
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrInvalidEvent)
+	assert.Contains(t, err.Error(), "connector-default-slack:C1:100.000-100.000")
+
+	postEvent(t, NewServer(startFails(), "task-queue", "", Options{BotUserID: testBotUserID}), body)
 }
 
 func postInteraction(t *testing.T, s *webhookServer, payload any) *httptest.ResponseRecorder {

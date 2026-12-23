@@ -79,6 +79,14 @@ The webhook reads these environment variables:
 Use handler commands inside bot mentions. Slack slash command registration is
 not required.
 
+Another service can check Slack's signature and answer its URL check instead of
+the webhook, such as a gateway that passes events on to a worker. Pass each
+event's raw body to `HandleEvent` of `slackinbound.NewEventHandler`. It forwards
+messages the same way as the webhook. It returns an error when the router
+workflow does not start, so the caller can retry. A body that does not parse
+returns `ErrInvalidEvent`. Approval buttons and forms still need the webhook's
+`/slack/interactions` route.
+
 ## Directory layout
 
 ```text

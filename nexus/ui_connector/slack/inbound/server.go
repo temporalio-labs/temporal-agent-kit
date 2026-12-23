@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -28,20 +29,32 @@ const (
 	defaultIdentity   = "default"
 )
 
-type webhookServer struct {
+// ErrInvalidEvent marks a body that HandleEvent cannot parse as an Events API
+// payload. Retrying the same body fails the same way.
+var ErrInvalidEvent = errors.New("invalid Slack event")
+
+// EventHandler forwards Slack Events API messages to router workflows. It does
+// not check Slack's signature: give it only events that were verified already,
+// such as those a webhook gateway passes on. NewServer uses one for its events
+// route.
+type EventHandler struct {
 	tc                  client.Client
 	taskQueue           string
 	identity            string
-	signingSecret       string
 	botUserID           string
 	allowedBotIDs       map[string]struct{}
 	guideOnFirstContact bool
-	slack               *slackapi.Client
-	responseClient      *http.Client
-	mux                 *http.ServeMux
 }
 
-// Options configures NewServer.
+type webhookServer struct {
+	events         *EventHandler
+	signingSecret  string
+	slack          *slackapi.Client
+	responseClient *http.Client
+	mux            *http.ServeMux
+}
+
+// Options configures NewServer and NewEventHandler.
 type Options struct {
 	// Identity separates workflow IDs in a shared namespace. Empty uses "default".
 	Identity string
@@ -53,12 +66,13 @@ type Options struct {
 	// GuideOnFirstContact posts the handler guide when a mention starts a session.
 	GuideOnFirstContact bool
 	// Slack opens a form directly from a guide button that carries its fields. Nil
-	// sends every form click through a router workflow.
+	// sends every form click through a router workflow. NewEventHandler ignores it.
 	Slack *slackapi.Client
 }
 
-// NewServer wires up a Slack webhook handler.
-func NewServer(tc client.Client, taskQueue, signingSecret string, opts Options) *webhookServer {
+// NewEventHandler returns a handler for Slack events whose signature the caller
+// has checked. Use the same task queue as the worker.
+func NewEventHandler(tc client.Client, taskQueue string, opts Options) *EventHandler {
 	identity := opts.Identity
 	if identity == "" {
 		identity = defaultIdentity
@@ -67,15 +81,22 @@ func NewServer(tc client.Client, taskQueue, signingSecret string, opts Options) 
 	for _, id := range opts.AllowedBotIDs {
 		allowedBotIDSet[id] = struct{}{}
 	}
-	s := &webhookServer{
+	return &EventHandler{
 		tc:                  tc,
 		taskQueue:           taskQueue,
 		identity:            identity,
-		signingSecret:       signingSecret,
 		botUserID:           opts.BotUserID,
 		allowedBotIDs:       allowedBotIDSet,
 		guideOnFirstContact: opts.GuideOnFirstContact,
-		slack:               opts.Slack,
+	}
+}
+
+// NewServer wires up a Slack webhook handler.
+func NewServer(tc client.Client, taskQueue, signingSecret string, opts Options) *webhookServer {
+	s := &webhookServer{
+		events:        NewEventHandler(tc, taskQueue, opts),
+		signingSecret: signingSecret,
+		slack:         opts.Slack,
 		responseClient: &http.Client{
 			Timeout: 2 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -126,14 +147,13 @@ func (s *webhookServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to read body", http.StatusBadRequest)
 		return
 	}
-	evt, err := slackevents.ParseEvent(json.RawMessage(body), slackevents.OptionNoVerifyToken())
+	evt, err := parseEvent(body)
 	if err != nil {
 		http.Error(w, "failed to parse event", http.StatusBadRequest)
 		return
 	}
 
-	switch evt.Type {
-	case slackevents.URLVerification:
+	if evt.Type == slackevents.URLVerification {
 		var challenge slackevents.EventsAPIURLVerificationEvent
 		if err := json.Unmarshal(body, &challenge); err != nil {
 			http.Error(w, "failed to parse challenge", http.StatusBadRequest)
@@ -141,48 +161,81 @@ func (s *webhookServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = fmt.Fprint(w, challenge.Challenge)
+		return
+	}
 
-	case slackevents.CallbackEvent:
-		if ev, ok := evt.InnerEvent.Data.(*slackevents.MessageEvent); ok {
-			// Return HTTP 200 for ignored events to prevent Slack retries.
-			if ev.BotID == "" || s.isAllowedBot(ev.BotID) {
-				mentioned := s.isMentioned(ev)
-				switch {
-				case mentioned:
-					s.signalIncomingMessage(r.Context(), ev, mentioned, s.isFirstContact(r.Context(), ev))
-				case ev.ThreadTimeStamp != "" && s.threadHasBotSession(r.Context(), ev.Channel, ev.ThreadTimeStamp):
-					s.signalIncomingMessage(r.Context(), ev, mentioned, false)
-				}
-			}
-		}
+	// Return HTTP 200 for ignored events and failed starts to prevent Slack retries.
+	if err := s.events.handle(r.Context(), evt); err != nil {
+		log.Printf("Failed to forward Slack event: %v", err)
 	}
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *webhookServer) isMentioned(ev *slackevents.MessageEvent) bool {
-	return s.botUserID == "" || strings.Contains(ev.Text, "<@"+s.botUserID+">")
+// HandleEvent handles one Events API request body. A message is forwarded when it
+// mentions the bot, or when it replies in a thread that has a router workflow.
+// Messages from bots not in Options.AllowedBotIDs are dropped. Other events,
+// including Slack's URL check, are ignored.
+//
+// It returns an error wrapping ErrInvalidEvent when the body does not parse, and
+// another error when the router workflow does not start.
+func (h *EventHandler) HandleEvent(ctx context.Context, body []byte) error {
+	evt, err := parseEvent(body)
+	if err != nil {
+		return err
+	}
+	return h.handle(ctx, evt)
+}
+
+func parseEvent(body []byte) (slackevents.EventsAPIEvent, error) {
+	evt, err := slackevents.ParseEvent(json.RawMessage(body), slackevents.OptionNoVerifyToken())
+	if err != nil {
+		return evt, fmt.Errorf("%w: %w", ErrInvalidEvent, err)
+	}
+	return evt, nil
+}
+
+func (h *EventHandler) handle(ctx context.Context, evt slackevents.EventsAPIEvent) error {
+	if evt.Type != slackevents.CallbackEvent {
+		return nil
+	}
+	ev, ok := evt.InnerEvent.Data.(*slackevents.MessageEvent)
+	if !ok || (ev.BotID != "" && !h.isAllowedBot(ev.BotID)) {
+		return nil
+	}
+	mentioned := h.isMentioned(ev)
+	switch {
+	case mentioned:
+		return h.signalIncomingMessage(ctx, ev, mentioned, h.isFirstContact(ctx, ev))
+	case ev.ThreadTimeStamp != "" && h.threadHasBotSession(ctx, ev.Channel, ev.ThreadTimeStamp):
+		return h.signalIncomingMessage(ctx, ev, mentioned, false)
+	}
+	return nil
+}
+
+func (h *EventHandler) isMentioned(ev *slackevents.MessageEvent) bool {
+	return h.botUserID == "" || strings.Contains(ev.Text, "<@"+h.botUserID+">")
 }
 
 // isFirstContact checks for a new thread or a thread with no router workflow.
-func (s *webhookServer) isFirstContact(ctx context.Context, ev *slackevents.MessageEvent) bool {
-	if !s.guideOnFirstContact {
+func (h *EventHandler) isFirstContact(ctx context.Context, ev *slackevents.MessageEvent) bool {
+	if !h.guideOnFirstContact {
 		return false
 	}
 	if ev.ThreadTimeStamp == "" || ev.ThreadTimeStamp == ev.TimeStamp {
 		return true
 	}
-	return !s.threadHasBotSession(ctx, ev.Channel, ev.ThreadTimeStamp)
+	return !h.threadHasBotSession(ctx, ev.Channel, ev.ThreadTimeStamp)
 }
 
-func (s *webhookServer) stripBotMention(text string) string {
-	if s.botUserID == "" {
+func (h *EventHandler) stripBotMention(text string) string {
+	if h.botUserID == "" {
 		return text
 	}
-	return strings.TrimSpace(strings.ReplaceAll(text, "<@"+s.botUserID+">", ""))
+	return strings.TrimSpace(strings.ReplaceAll(text, "<@"+h.botUserID+">", ""))
 }
 
-func (s *webhookServer) isAllowedBot(botID string) bool {
-	_, ok := s.allowedBotIDs[botID]
+func (h *EventHandler) isAllowedBot(botID string) bool {
+	_, ok := h.allowedBotIDs[botID]
 	return ok
 }
 
@@ -192,9 +245,9 @@ func threadSessionID(channel, threadRoot string) string {
 
 // threadHasBotSession checks for a router workflow in the thread. This avoids
 // backend queries for replies in threads that have no bot interaction.
-func (s *webhookServer) threadHasBotSession(ctx context.Context, channel, threadRoot string) bool {
-	prefix := router.RouterWorkflowIDPrefix(s.identity, threadSessionID(channel, threadRoot))
-	resp, err := s.tc.ListWorkflow(ctx, &workflowservice.ListWorkflowExecutionsRequest{
+func (h *EventHandler) threadHasBotSession(ctx context.Context, channel, threadRoot string) bool {
+	prefix := router.RouterWorkflowIDPrefix(h.identity, threadSessionID(channel, threadRoot))
+	resp, err := h.tc.ListWorkflow(ctx, &workflowservice.ListWorkflowExecutionsRequest{
 		Query:    fmt.Sprintf("WorkflowId STARTS_WITH %q", prefix),
 		PageSize: 1,
 	})
@@ -205,34 +258,42 @@ func (s *webhookServer) threadHasBotSession(ctx context.Context, channel, thread
 	return len(resp.GetExecutions()) > 0
 }
 
-func (s *webhookServer) signalIncomingMessage(ctx context.Context, ev *slackevents.MessageEvent, mentioned, firstContact bool) {
+func (h *EventHandler) signalIncomingMessage(ctx context.Context, ev *slackevents.MessageEvent, mentioned, firstContact bool) error {
 	threadRoot := ev.ThreadTimeStamp
 	if threadRoot == "" {
 		threadRoot = ev.TimeStamp
 	}
 	sessionID := threadSessionID(ev.Channel, threadRoot)
 	req := protocol.Request{SessionID: sessionID, Message: &protocol.Message{
-		Text:                    s.stripBotMention(ev.Text),
+		Text:                    h.stripBotMention(ev.Text),
 		Sender:                  ev.User,
 		RequiresExistingSession: !mentioned,
 		FirstContact:            firstContact,
 	}}
 	addr := slack.Address{SessionID: sessionID, Channel: ev.Channel, ThreadTS: threadRoot, UserID: ev.User}
-	s.startWorkflow(ctx, router.RouterWorkflowID(s.identity, sessionID, ev.TimeStamp), req, addr)
+	return h.startWorkflow(ctx, router.RouterWorkflowID(h.identity, sessionID, ev.TimeStamp), req, addr)
 }
 
-func (s *webhookServer) startWorkflow(ctx context.Context, wfID string, req protocol.Request, addr slack.Address) {
+func (h *EventHandler) startWorkflow(ctx context.Context, wfID string, req protocol.Request, addr slack.Address) error {
 	address, err := json.Marshal(addr)
 	if err != nil {
-		log.Printf("Failed to encode address for %s: %v", wfID, err)
-		return
+		return fmt.Errorf("encode address for %s: %w", wfID, err)
 	}
-	if _, err := s.tc.ExecuteWorkflow(ctx,
-		client.StartWorkflowOptions{ID: wfID, TaskQueue: s.taskQueue},
+	if _, err := h.tc.ExecuteWorkflow(ctx,
+		client.StartWorkflowOptions{ID: wfID, TaskQueue: h.taskQueue},
 		router.WorkflowName,
 		router.Input{Request: req, Address: address},
 	); err != nil {
-		log.Printf("Failed to start connector workflow %s: %v", wfID, err)
+		return fmt.Errorf("start connector workflow %s: %w", wfID, err)
+	}
+	return nil
+}
+
+// startWorkflow starts a router workflow for an interaction. Slack gets HTTP 200
+// either way, so a failure is only logged.
+func (s *webhookServer) startWorkflow(ctx context.Context, wfID string, req protocol.Request, addr slack.Address) {
+	if err := s.events.startWorkflow(ctx, wfID, req, addr); err != nil {
+		log.Printf("Failed to forward Slack interaction: %v", err)
 	}
 }
 
@@ -319,7 +380,7 @@ func (s *webhookServer) handleApprovalClick(ctx context.Context, payload slackap
 		Remember: val.Remember,
 		Reason:   reason,
 	}}
-	s.startWorkflow(ctx, router.RouterWorkflowID(s.identity, val.SessionID, "approval-"+val.ToolID), req, sessionAddress(val.SessionID))
+	s.startWorkflow(ctx, router.RouterWorkflowID(s.events.identity, val.SessionID, "approval-"+val.ToolID), req, sessionAddress(val.SessionID))
 }
 
 // postResponse sends an interaction response only to Slack's HTTPS hook hosts.
@@ -377,7 +438,7 @@ func (s *webhookServer) handleFormClick(ctx context.Context, payload slackapi.In
 	addr.UserID = payload.User.ID
 	addr.TriggerID = payload.TriggerID
 	req := protocol.Request{SessionID: val.SessionID, OpenForm: &protocol.FormRequest{Handler: val.Handler}}
-	s.startWorkflow(ctx, router.RouterWorkflowID(s.identity, val.SessionID, "form-"+payload.TriggerID), req, addr)
+	s.startWorkflow(ctx, router.RouterWorkflowID(s.events.identity, val.SessionID, "form-"+payload.TriggerID), req, addr)
 }
 
 // Return field errors in the modal, or send the payload to the handler.
@@ -403,6 +464,6 @@ func (s *webhookServer) handleFormSubmission(w http.ResponseWriter, ctx context.
 	addr.ThreadTS = meta.ThreadID
 	addr.UserID = payload.User.ID
 	req := protocol.Request{SessionID: meta.SessionID, Call: &protocol.HandlerCall{Name: meta.Handler, Payload: body}}
-	s.startWorkflow(ctx, router.RouterWorkflowID(s.identity, meta.SessionID, "call-"+payload.View.ID), req, addr)
+	s.startWorkflow(ctx, router.RouterWorkflowID(s.events.identity, meta.SessionID, "call-"+payload.View.ID), req, addr)
 	w.WriteHeader(http.StatusOK)
 }
