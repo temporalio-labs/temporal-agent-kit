@@ -100,3 +100,16 @@ agent_kit_pytest_test(
         "@pypi//pytest",
     ],
 )
+
+agent_kit_pytest_test(
+    name = "test_model_activity_shell_tool",
+    srcs = ["test_model_activity_shell_tool.py"],
+    imports = ["../../.."],
+    deps = [
+        "//python/temporal_agent_kit/ai_sdks/openai_agents",
+        "//python/tests:conftest",
+        "@pypi//openai_agents",
+        "@pypi//pytest",
+        "@pypi//temporalio",
+    ],
+)
