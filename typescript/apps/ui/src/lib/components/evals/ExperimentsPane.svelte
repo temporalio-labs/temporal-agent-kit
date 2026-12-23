@@ -33,7 +33,7 @@
   const matrixOf = (run: ExperimentRun) => (run.summary ? `${run.summary.tasks}×${run.summary.variants}×${run.summary.repetitions}` : "");
 
   const COLUMNS: DataColumn<ExperimentRun>[] = [
-    { id: "agent", header: "Agent", value: (run) => run.summary?.agent ?? run.workflow_id, cell: agentCell, rowHeader: true },
+    { id: "agent", header: "Agent", value: (run) => run.summary?.agents.join(", ") ?? run.workflow_id, cell: agentCell, rowHeader: true },
     { id: "suite", header: "Suite", value: (run) => run.summary?.eval_suite ?? "", cell: suiteCell, filter: true, size: 136, minSize: 88, hideBelow: 680 },
     { id: "matrix", header: "Trials", value: (run) => (run.summary ? run.summary.tasks * run.summary.variants * run.summary.repetitions : 0), cell: matrixCell, align: "end", size: 80, tip: "Tasks × agent variants × repetitions" },
     { id: "status", header: "Status", value: (run) => STATUS[statusOf(run)].label, cell: statusCell, filter: true, size: 112 },
@@ -80,7 +80,7 @@
 </div>
 
 {#snippet agentCell(run: ExperimentRun)}
-  <span class="one-line fade-end title">{run.summary?.agent ?? run.workflow_id}</span>
+  <span class="one-line fade-end title">{run.summary?.agents.join(", ") ?? run.workflow_id}</span>
 {/snippet}
 
 {#snippet suiteCell(run: ExperimentRun)}

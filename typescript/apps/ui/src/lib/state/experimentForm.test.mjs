@@ -36,10 +36,9 @@ describe("experiment form", () => {
     const result = draftRequest(draft, AGENT);
     assert.ok("request" in result, JSON.stringify(result));
     assert.deepEqual(result.request, {
-      agent: "support",
       default_eval_suite: "replies",
       tasks: [{ id: "task-1", handler: "ask", payload: { text: "Where is my order?" } }],
-      variants: [{ id: "baseline" }, { id: "concise", start_data: { system_prompt: "Be brief." } }],
+      variants: [{ id: "baseline", agent: "support" }, { id: "concise", agent: "support", start_data: { system_prompt: "Be brief." } }],
       repetitions: 5,
       max_concurrency: 4,
       trial_timeout_seconds: 300,

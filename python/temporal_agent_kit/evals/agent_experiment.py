@@ -63,7 +63,7 @@ __all__ = [
 
 EXPERIMENT_MEMO = f"{AGENT_KIT_MEMO_PREFIX}experiment"
 """The memo key under which every experiment records its ``ExperimentSummary`` as it starts, so a
-visibility listing shows each experiment's agent, suite, and matrix size without reading its
+visibility listing shows each experiment's agents, suite, and matrix size without reading its
 history."""
 
 EXPERIMENT_STOP_MEMO = f"{AGENT_KIT_MEMO_PREFIX}experiment_stop"
@@ -78,14 +78,20 @@ _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 
 
 class AgentVariant(BaseModel):
-    """An agent's complete initialization data for one variant."""
+    """One agent to compare: its Workflow Type, the task queue its worker polls, and its complete
+    initialization data in ``start_data``. Without it the agent starts with its defaults, as a new
+    session does."""
+
+    model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1)
+    agent: str = Field(min_length=1)
+    agent_task_queue: str = Field(min_length=1)
     start_data: dict[str, JsonValue] | None = None
 
 
 class ExperimentTask(BaseModel):
-    """One input to a named agent handler."""
+    """One input to a named handler, which every variant's agent must have."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -97,12 +103,10 @@ class ExperimentTask(BaseModel):
 
 
 class AgentExperimentInput(BaseModel):
-    """Run every task, variant, and repetition using one agent and a suite per trial."""
+    """Run every task, variant, and repetition using the variant's agent and a suite per trial."""
 
     model_config = ConfigDict(extra="forbid")
 
-    agent: str = Field(min_length=1)
-    agent_task_queue: str = Field(min_length=1)
     default_eval_suite: str | None = Field(default=None, min_length=1)
     default_eval_task_queue: str | None = Field(
         default=None,
@@ -157,9 +161,10 @@ class AgentExperimentInput(BaseModel):
 
 
 class ExperimentSummary(BaseModel):
-    """An experiment's agent, shared eval suite if set, and matrix dimensions."""
+    """An experiment's agents, shared eval suite if set, and matrix dimensions."""
 
-    agent: str
+    # Each agent's Workflow Type once, in variant order.
+    agents: list[str]
     eval_suite: str | None
     tasks: int
     variants: int
@@ -169,7 +174,7 @@ class ExperimentSummary(BaseModel):
     def of(cls, request: AgentExperimentInput) -> ExperimentSummary:
         suites = {task.eval_suite or request.default_eval_suite for task in request.tasks}
         return cls(
-            agent=request.agent,
+            agents=list(dict.fromkeys(variant.agent for variant in request.variants)),
             eval_suite=next(iter(suites)) if len(suites) == 1 else None,
             tasks=len(request.tasks),
             variants=len(request.variants),
@@ -361,10 +366,10 @@ class AgentExperiment:
                 if trial.variant.start_data is not None:
                     args.append(_fill_trial_uuid(trial.variant.start_data, trial.ref.trial_uuid))
                 handle = await workflow.start_child_workflow(
-                    request.agent,
+                    trial.variant.agent,
                     args=args,
                     id=f"{trial_id}/agent",
-                    task_queue=request.agent_task_queue,
+                    task_queue=trial.variant.agent_task_queue,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                     execution_timeout=timeout + timedelta(seconds=_CLOSE_GRACE_SECONDS),
                     cancellation_type=workflow.ChildWorkflowCancellationType.WAIT_CANCELLATION_COMPLETED,

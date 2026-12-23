@@ -73,7 +73,7 @@ instance.
 ```python
 from temporal_agent_kit import agent
 from temporal_agent_kit.evals import (
-    AgentVariant, AtMost, Check, Equals, EvalSuite, EvalSuiteParams, ExperimentBuilder,
+    AtMost, Check, Equals, EvalSuite, EvalSuiteParams, ExperimentBuilder,
 )
 
 class ShortAnswerParams(EvalSuiteParams):
@@ -95,9 +95,8 @@ class OrderJsonEvals(EvalSuite[OrderJsonParams]):
     )
 
 experiment = (
-    ExperimentBuilder(agent="SupportAgent", agent_task_queue="support",
-                      default_eval_suite=ShortAnswerEvals)
-    .variant(AgentVariant(id="baseline"))
+    ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
+    .variant("baseline", agent=SupportAgent, agent_task_queue="support")
     .task("brief_reply", handler="ask",
           payload={"text": "What is a Temporal Workflow?"},
           eval_params=ShortAnswerParams(max_words=20))
@@ -214,8 +213,7 @@ Pyright verifies the link between a task's suite and its params for every task t
 including tasks on the default suite:
 
 ```python
-b = ExperimentBuilder(agent="SupportAgent", agent_task_queue="support",
-                      default_eval_suite=ShortAnswerEvals)
+b = ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
 payload = {"text": "What is a Temporal Workflow?"}
 
 # OK: own suite, matching params
@@ -330,8 +328,6 @@ A queue belongs to a suite, not a task, so it is set once per suite. In Python:
 
 ```python
 ExperimentBuilder(
-    agent="SupportAgent",
-    agent_task_queue="support",
     default_eval_suite=ShortAnswerEvals,
     default_eval_task_queue="support-evals",  # optional
 ).eval_suite(RefundPolicyEvals, task_queue="billing-evals")  # optional, once per suite
@@ -343,20 +339,20 @@ queue, so HTTP callers never name queues.
 
 ## Building experiments: `ExperimentBuilder`
 
-Python code builds experiments through a typed builder that takes suite classes. Suite names
-exist only on the wire, in `AgentExperimentInput`, which the workflow, the console and the API
+Python code builds experiments through a typed builder that takes agent and suite classes. Their
+names exist only on the wire, in `AgentExperimentInput`, which the workflow, the console and the API
 share.
 
 ```python
 D = TypeVar("D", bound=EvalSuiteParams, default=NoParams)  # the default suite's params
 
 class ExperimentBuilder(Generic[D]):
-    def __init__(self, *, agent: str, agent_task_queue: str,
-                 default_eval_suite: type[EvalSuite[D]] | None = None,
+    def __init__(self, *, default_eval_suite: type[EvalSuite[D]] | None = None,
                  default_eval_task_queue: str | None = None, ...) -> None: ...
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self: ...
-    def variant(self, variant: AgentVariant) -> Self: ...
+    def variant(self, id: str, *, agent: type, agent_task_queue: str,
+                start_data: dict[str, JsonValue] | None = None) -> Self: ...
 
     @overload  # runs the default suite
     def task(self, id: str, *, handler: str, payload: dict[str, JsonValue],
@@ -375,10 +371,12 @@ class ExperimentBuilder(Generic[D]):
 - **`build()` validates the rest.** It validates each task's `eval_params` as its suite's `P`,
   which catches missing required params, and fills in each suite's criteria with them. It rejects
   two different suite classes with the same workflow type. Tasks with no suite, because none was
-  given and there is no default, fail with a `ValidationError` that names their IDs.
-- **The wire models stay with the workflow.** `ExperimentTask` and `AgentExperimentInput` live in
-  `evals/agent_experiment.py` beside the workflow that reads them, and only `AgentVariant` is
-  re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no static
+  given and there is no default, fail with a `ValidationError` that names their IDs. It also
+  checks every task's handler and payload against every variant's agent, and each variant's
+  `start_data` against its own.
+- **The wire models stay with the workflow.** `ExperimentTask`, `AgentVariant` and
+  `AgentExperimentInput` live in `evals/agent_experiment.py` beside the workflow that reads them,
+  and none is re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no static
   checks; the web route validates them against published schemas, or else the suite does when it
   runs.
 

@@ -30,6 +30,7 @@ from temporal_agent_kit.evals import (
     EXPERIMENT_MEMO,
     EXPERIMENT_STOP_MEMO,
     STOP_EXPERIMENT_UPDATE,
+    TRIAL_UUID,
     AgentExperimentResult,
     ExperimentEnded,
     ExperimentEvent,
@@ -162,6 +163,36 @@ def _suite(
     }
 
 
+def _agent_schema(
+    workflow_type: str, *handlers: str, init_required: bool = False
+) -> dict[str, Any]:
+    """An agent's schema document: init data with a string ``style``, and handlers that each take
+    an optional string ``text``."""
+    return {
+        "agent": workflow_type,
+        "source": f"tests:{workflow_type}",
+        "init_data": {"data": {"$ref": "#/$defs/Style"}, "required": init_required},
+        "handlers": {
+            name: {
+                "description": "Reply.",
+                "mid_turn": "reject",
+                "input": {"$ref": "#/$defs/Text"},
+                "output": {"$ref": "#/$defs/Text"},
+            }
+            for name in handlers
+        },
+        "states": {},
+        "$defs": {
+            "Style": {
+                "type": "object",
+                "properties": {"style": {"type": "string", "maxLength": 36}},
+                "required": ["style"],
+            },
+            "Text": {"type": "object", "properties": {"text": {"type": "string"}}},
+        },
+    }
+
+
 def _http(
     env: WorkflowEnvironment,
     task_queue: str,
@@ -177,8 +208,29 @@ def _http(
             task_queue=_AGENT_QUEUE,
             label="Route agent",
             description="The agent these experiments run.",
+            schema=_agent_schema(_AGENT_TYPE, "reply", _FAIL, _WAIT),
         )
     ).model_copy(update={"retired": agent_retired})
+    others = [
+        registered_agent(AgentRegistration.model_validate(registration))
+        for registration in (
+            {
+                "key": "terse-agent",
+                "workflow_type": "TerseAgent",
+                "task_queue": "terse-agents",
+                "label": "Terse agent",
+                "description": "Another agent that replies, with init data it requires.",
+                "schema": _agent_schema("TerseAgent", "reply", init_required=True),
+            },
+            {
+                "key": "schemaless-agent",
+                "workflow_type": "SchemalessAgent",
+                "task_queue": "schemaless-agents",
+                "label": "Schemaless agent",
+                "description": "An agent registered without a schema document.",
+            },
+        )
+    ]
     suite = registered_eval_suite(
         EvalSuiteRegistration.model_validate(_suite(task_queue))
     ).model_copy(update={"retired": suite_retired})
@@ -187,7 +239,9 @@ def _http(
         *(registered_eval_suite(EvalSuiteRegistration.model_validate(s)) for s in other_suites),
     ]
     store = InMemoryRegistryStore(
-        RegistrySnapshot(agents={agent.key: agent}, eval_suites={s.key: s for s in suites})
+        RegistrySnapshot(
+            agents={a.key: a for a in [agent, *others]}, eval_suites={s.key: s for s in suites}
+        )
     )
     app = create_agent_kit_app(registry_store=in_memory_registry_store(store))
     app.state.temporal = env.client
@@ -197,10 +251,12 @@ def _http(
 
 def _body(handler: str = "reply", **fields: Any) -> dict[str, Any]:
     return {
-        "agent": "route-agent",
         "default_eval_suite": "route-evals",
         "tasks": [{"id": "alpha", "handler": handler, "payload": {"text": "alpha"}}],
-        "variants": [{"id": "default"}, {"id": "terse", "start_data": {"style": "terse"}}],
+        "variants": [
+            {"id": "default", "agent": "route-agent"},
+            {"id": "terse", "agent": "route-agent", "start_data": {"style": "terse"}},
+        ],
         "repetitions": 2,
         "max_concurrency": 3,
         "trial_timeout_seconds": 60,
@@ -209,7 +265,7 @@ def _body(handler: str = "reply", **fields: Any) -> dict[str, Any]:
 
 
 _SUMMARY = {
-    "agent": _AGENT_TYPE,
+    "agents": [_AGENT_TYPE],
     "eval_suite": _SUITE_TYPE,
     "tasks": 1,
     "variants": 2,
@@ -256,12 +312,13 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
         "stop": None,
     }
     request = detail["input"]
-    assert (request["agent"], request["agent_task_queue"], request["default_eval_suite"]) == (
-        _AGENT_TYPE,
-        _AGENT_QUEUE,
-        _SUITE_TYPE,
-    )
-    assert request["variants"][1] == {"id": "terse", "start_data": {"style": "terse"}}
+    assert request["default_eval_suite"] == _SUITE_TYPE
+    assert request["variants"][1] == {
+        "id": "terse",
+        "agent": _AGENT_TYPE,
+        "agent_task_queue": _AGENT_QUEUE,
+        "start_data": {"style": "terse"},
+    }
     assert (request["repetitions"], request["max_concurrency"], request["trial_timeout_seconds"]) == (
         2,
         3,
@@ -329,7 +386,7 @@ async def test_a_running_experiment_id_cannot_start_another(env, task_queue) -> 
 @pytest.mark.parametrize(
     ("fields", "status", "error"),
     [
-        ({"agent": "nobody"}, 404, "unknown_agent"),
+        ({"variants": [{"id": "default", "agent": "nobody"}]}, 404, "unknown_agent"),
         ({"default_eval_suite": "nothing"}, 404, "unknown_eval_suite"),
     ],
     ids=["unknown-agent", "unknown-suite"],
@@ -365,9 +422,18 @@ async def test_retired_agents_and_suites_start_no_experiments(
         {"tasks": [{"id": "same", "handler": "reply", "payload": {}}] * 2},
         {"repetitions": 0},
         {"unexpected": True},
+        {"agent": "route-agent"},
+        {"variants": [{"id": "default"}]},
         {"default_eval_suite": None},
     ],
-    ids=["duplicate-task-ids", "zero-repetitions", "unknown-field", "no-suite-for-a-task"],
+    ids=[
+        "duplicate-task-ids",
+        "zero-repetitions",
+        "unknown-field",
+        "top-level-agent",
+        "variant-without-agent",
+        "no-suite-for-a-task",
+    ],
 )
 async def test_an_invalid_matrix_is_a_422(env, task_queue, fields) -> None:
     async with _http(env, task_queue) as http:
@@ -375,6 +441,67 @@ async def test_an_invalid_matrix_is_a_422(env, task_queue, fields) -> None:
 
     assert response.status_code == 422, response.text
     assert "detail" in response.json()
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_each_variant_names_its_own_agent_by_key(env, task_queue) -> None:
+    variants = [
+        {"id": "route", "agent": "route-agent"},
+        # TRIAL_UUID is longer than the 36 characters a style takes, but a trial's UUID fits.
+        {"id": "terse", "agent": "terse-agent", "start_data": {"style": TRIAL_UUID}},
+    ]
+    async with _http(env, task_queue) as http:
+        started = await http.post("/api/experiments", json=_body(variants=variants))
+        assert started.status_code == 200, started.text
+        detail = await _closed(http, started.json()["workflow_id"])
+
+    assert detail["input"]["variants"] == [
+        {
+            "id": "route",
+            "agent": _AGENT_TYPE,
+            "agent_task_queue": _AGENT_QUEUE,
+            "start_data": None,
+        },
+        {
+            "id": "terse",
+            "agent": "TerseAgent",
+            "agent_task_queue": "terse-agents",
+            "start_data": {"style": TRIAL_UUID},
+        },
+    ]
+    assert detail["experiment"]["summary"]["agents"] == [_AGENT_TYPE, "TerseAgent"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_everything_the_agents_schemas_refuse_is_reported_at_once(env, task_queue) -> None:
+    body = _body(
+        tasks=[
+            {"id": "alpha", "handler": "reply", "payload": {"text": 1}},
+            {"id": "beta", "handler": _WAIT, "payload": {}},
+        ],
+        variants=[
+            {"id": "wrong-style", "agent": "route-agent", "start_data": {"style": 2}},
+            {"id": "no-style", "agent": "terse-agent"},
+            {"id": "unchecked", "agent": "schemaless-agent", "start_data": {"anything": True}},
+        ],
+    )
+    async with _http(env, task_queue) as http:
+        response = await http.post("/api/experiments", json=body)
+        listed = (await http.get("/api/experiments")).json()["experiments"]
+
+    assert response.status_code == 422, response.text
+    assert response.json() == {
+        "error": "invalid_agent_input",
+        "message": "Invalid agent input: "
+        "variant 'wrong-style': $.style: 2 is not of type 'string'; "
+        "variant 'no-style': 'terse-agent' requires start_data; "
+        "task 'alpha': 'route-agent' refuses its payload: $.text: 1 is not of type 'string'; "
+        "task 'alpha': 'terse-agent' refuses its payload: $.text: 1 is not of type 'string'; "
+        "task 'beta': 'terse-agent' has no handler 'wait', only reply; "
+        "agent 'schemaless-agent' publishes no schema document, so its tasks and start_data "
+        "cannot be checked",
+    }
+    assert listed == []
 
 
 @pytest.mark.asyncio(loop_scope="module")

@@ -87,7 +87,7 @@
     const input = experiments.currentOpened?.detail?.input ?? null;
     if (run?.summary) return run.summary;
     if (!input) return null;
-    return { agent: input.agent, eval_suite: input.default_eval_suite, tasks: input.tasks.length, variants: input.variants.length, repetitions: input.repetitions };
+    return { agents: [...new Set(input.variants.map((v) => v.agent))], eval_suite: input.default_eval_suite, tasks: input.tasks.length, variants: input.variants.length, repetitions: input.repetitions };
   });
 
   const view = $derived.by((): ExperimentView | null => {
@@ -120,7 +120,7 @@
         <h2 class="mono">{run.workflow_id}</h2>
         <p class="sub">
           {#if shape}
-            <span>Agent <b class="mono">{shape.agent}</b></span>
+            <span>Agent <b class="mono">{shape.agents.join(", ")}</b></span>
             <span>Eval suite <b class="mono">{shape.eval_suite}</b></span>
             <span>{count(shape.tasks, "task")} × {count(shape.variants, "agent variant")} × {count(shape.repetitions, "repetition")}</span>
           {/if}

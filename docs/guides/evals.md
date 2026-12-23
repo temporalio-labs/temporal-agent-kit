@@ -331,7 +331,7 @@ newest first, but cannot list the runs of one session.
 
 ## Run an agent experiment
 
-Use `AgentExperiment` to compare agent configurations on the same inputs. A **trial** runs
+Use `AgentExperiment` to compare agents, or configurations of one agent, on the same inputs. A **trial** runs
 one task with one variant. After the agent closes, the suite evaluates the trial's final
 turn, including completed turns whose handler reported an error.
 
@@ -342,18 +342,16 @@ task queue. You can also register `AgentExperiment` yourself.
 
 ### Experiment inputs
 
-- `agent` is the agent's Workflow Type.
-- `agent_task_queue` is the queue the agent's worker polls. It can be the same queue as the
-  experiment and eval suite or a different queue.
 - `default_eval_suite` is the suite class used by tasks that omit `eval_suite`.
 - Add each task with its ID, handler, and payload. Supply `eval_suite` to choose a different
   suite and `eval_params` to supply typed values for the selected suite's criteria.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
-- `variants` lists the agent configurations to compare. Each variant has a unique ID and can
-  supply the agent's full initialization data in `start_data`, such as a system prompt. Omit
-  `start_data` to use the agent's normal startup behavior.
+- Add each agent configuration to compare with `.variant(...)`. A variant has a unique ID, its
+  `agent` class, and `agent_task_queue`, the queue that agent's worker polls, which can be the
+  experiment's or another. It can supply the agent's full initialization data in `start_data`,
+  such as a system prompt. Omit `start_data` to use the agent's normal startup behavior.
 - `repetitions` is the number of trials to run for each task and variant pair. It defaults to one.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
@@ -366,9 +364,10 @@ task queue. You can also register `AgentExperiment` yourself.
   `message_handler_end`, which `reply_text` reads. Set it to `True` for an evaluator that reads
   `ReplyDelta` events.
 
-Every task needs its own suite or an experiment default. The builder validates each task
-against the selected suite before the experiment starts. The builder writes Workflow Type
-names and JSON params to the request, and the suite validates and records the resolved params.
+Every task needs its own suite or an experiment default. Before the experiment starts, `build()`
+validates each task against its suite and against every variant's agent, which must have the task's
+handler and accept its payload, and each variant's `start_data` against its own agent. It reports
+everything the agents refuse in one error. The builder writes Workflow Type names and JSON params to the request, and the suite validates and records the resolved params.
 
 For example, declare a numeric limit that varies across tasks while keeping the same evaluator
 and criterion in the suite.
@@ -376,7 +375,6 @@ and criterion in the suite.
 ```python
 from temporal_agent_kit.evals import (
     AgentExperiment,
-    AgentVariant,
     AtMost,
     Check,
     EvalSuite,
@@ -394,10 +392,8 @@ class ShortAnswerEvals(EvalSuite[ShortAnswerParams]):
 
 
 request = (
-    ExperimentBuilder(
-        agent="SupportAgent", agent_task_queue="support", default_eval_suite=ShortAnswerEvals
-    )
-    .variant(AgentVariant(id="baseline"))
+    ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
+    .variant("baseline", agent=SupportAgent, agent_task_queue="support")
     .task("brief", handler="ask", payload={"text": "Explain Workflows."},
           eval_params=ShortAnswerParams(max_words=20))
     .task("standard", handler="ask", payload={"text": "Explain Activities."})
@@ -413,6 +409,33 @@ A stand-alone suite also takes `EvalSuiteInput`. Build it with `EvalSuiteInput.o
 
 Params models are frozen, strict, and forbid unknown fields. Params arrive as JSON, so a suite validates them as JSON: a `date` field accepts an ISO date string, but `true` or `"20"` never becomes the number 20.
 
+### Compare agent types
+
+Give each variant its own agent to run several agent types on the same tasks. The same agent can
+also appear on two queues, to compare two deployments of it.
+
+```python
+request = (
+    ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
+    .variant("openai", agent=OpenAISupportAgent, agent_task_queue="support-openai")
+    .variant(
+        "claude",
+        agent=ClaudeSupportAgent,
+        agent_task_queue="support-claude",
+        start_data={"max_turns": 5},
+    )
+    .task("brief", handler="ask", payload={"text": "Explain Workflows."})
+    .build()
+)
+```
+
+The process that builds the request imports every agent class, so it needs each agent's
+dependencies installed.
+
+A suite scores every variant the same way, from the events every agent publishes. For a fair
+comparison, check what all the agents produce, such as the reply. A check on one agent's own tool
+names fails for the others whatever they answered.
+
 ### Share a per-trial ID between the agent and its suite
 
 Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data` or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
@@ -425,7 +448,12 @@ class SandboxParams(EvalSuiteParams):
     sandbox_id: str = TRIAL_UUID
 
 
-AgentVariant(id="baseline", start_data={"sandbox_id": TRIAL_UUID})
+builder.variant(
+    "baseline",
+    agent=SupportAgent,
+    agent_task_queue="support",
+    start_data={"sandbox_id": TRIAL_UUID},
+)
 ```
 
 Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can find what the trial's agent left behind without taking any params: an evaluator always measures the same way, and only the checks' criteria vary with the params.
@@ -454,7 +482,7 @@ The workflow returns `AgentExperimentResult` with four fields.
 
 The turn a suite scored is `result.source`: always the first turn of the trial's agent.
 
-The experiment records its agent, eval suite, and matrix size in its memo under
+The experiment records its agents, eval suite, and matrix size in its memo under
 `EXPERIMENT_MEMO` as it starts, so a visibility listing shows them without reading its history.
 
 ### Watch an experiment's progress
@@ -548,13 +576,15 @@ an LLM judge's, are not recorded yet.
 Register the agent and the eval suite with the Agent Kit server. In the console, go to evals
 and pick **experiments**, from its landing page or its breadcrumb, to see every `AgentExperiment` on a registered
 suite's task queue, newest first, including those your own code starts. **New experiment** builds
-the tasks from the agent's handler schemas and the agent variants from its init data schema.
+the tasks from the agent's handler schemas and the agent variants from its init data schema. The
+form runs every variant on the one agent you pick. To [compare agent types](#compare-agent-types),
+start the experiment from code or the API.
 
 An experiment opens as its own pane with one report beside it, Experiment results to start.
 
 The **Experiment** pane names the experiment and shows what it ran, as it was started and while it
 still runs: its run settings, the init data keys whose values differ between agent variants, each
-agent variant's init data, and each task's handler and payload. Its **Reports** switch which report
+agent variant's agent and init data, and each task's handler and payload. Its **Reports** switch which report
 is shown beside it. Each report is split into numbered sections, and the reports share k, what
 counts as a pass, and whether eval errors are left out of the counts or counted as fails:
 

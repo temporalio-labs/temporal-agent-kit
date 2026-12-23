@@ -123,14 +123,14 @@ export function draftRequest(
   const variants = draft.variants.map((variant, i) => {
     const where = `Agent variant ${variant.id.trim() || `#${i + 1}`}`;
     if (!variant.id.trim()) messages.push(`Agent variant #${i + 1}: an ID is required`);
-    if (variant.useDefaults && !required) return { id: variant.id.trim() };
+    if (variant.useDefaults && !required) return { id: variant.id.trim(), agent: draft.agent };
     const schema = initFields(agent);
     const problems = validate(schema, variant.values);
     if (Object.keys(problems).length) {
       fields[variant.key] = problems;
       messages.push(`${where}: ${Object.keys(problems).length === 1 ? "a field needs" : "fields need"} attention`);
     }
-    return { id: variant.id.trim(), start_data: safePayload(schema, variant.values) };
+    return { id: variant.id.trim(), agent: draft.agent, start_data: safePayload(schema, variant.values) };
   });
 
   const repeated = (ids: string[]) => [...new Set(ids.filter((id, i) => id && ids.indexOf(id) !== i))];
@@ -147,7 +147,6 @@ export function draftRequest(
   if (messages.length) return { problems: { messages, fields } };
   return {
     request: {
-      agent: agent!.key,
       default_eval_suite: draft.suite,
       tasks,
       variants,

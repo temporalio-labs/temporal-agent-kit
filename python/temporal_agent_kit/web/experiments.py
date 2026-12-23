@@ -3,7 +3,7 @@ visibility.
 
 An experiment is an ``AgentExperiment`` workflow on the task queue of an eval suite in the
 server's registry, where the suite's worker registers it, whoever started it. Each experiment
-records its agent, suite, and matrix size in its ``EXPERIMENT_MEMO`` memo as it starts, and a
+records its agents, suite, and matrix size in its ``EXPERIMENT_MEMO`` memo as it starts, and a
 stopped one its stop in ``EXPERIMENT_STOP_MEMO``, so one visibility query lists every experiment
 with its summary and whether it was stopped. A running experiment's progress is read from its
 Workflow Stream, and it is stopped with its ``stop_experiment`` Update.
@@ -40,6 +40,7 @@ from temporal_agent_kit.evals import (
     StopExperimentRequest,
 )
 from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
+from temporal_agent_kit.evals.suite_params import _fill_trial_uuid
 from temporal_agent_kit.web.evals import (
     UNREADABLE_RESULT,
     EvalRunFailure,
@@ -47,8 +48,9 @@ from temporal_agent_kit.web.evals import (
     InvalidEvalParams,
     eval_params_errors,
     run_failure,
+    schema_errors,
 )
-from temporal_agent_kit.web.registry_changes import UnknownEvalSuite
+from temporal_agent_kit.web.registry_changes import UnknownAgent, UnknownEvalSuite
 from temporal_agent_kit.web.registry import AgentDescriptor, AgentRegistry, EvalSuiteDescriptor
 from temporal_agent_kit.web.sessions import (
     MAX_PAGE_SIZE,
@@ -71,7 +73,7 @@ class ExperimentRun(BaseModel):
     closed_at: float | None
     execution_status: str
     closed: bool
-    # The experiment's agent, suite, and matrix size, from its memo. ``None`` until its first
+    # The experiment's agents, suite, and matrix size, from its memo. ``None`` until its first
     # workflow task records it.
     summary: ExperimentSummary | None
     # Who stopped it, from its memo; ``None`` unless it was stopped.
@@ -110,11 +112,22 @@ class ExperimentStartTask(BaseModel):
     eval_params: dict[str, JsonValue] | None = None
 
 
+class ExperimentStartVariant(BaseModel):
+    """One variant of an experiment started from the web route. ``agent`` names a registered agent
+    by key, which gives its workflow type and task queue."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    agent: str = Field(min_length=1)
+    start_data: dict[str, JsonValue] | None = None
+
+
 class ExperimentStart(BaseModel):
-    """A matrix to run, with the agent and suites resolved from the registry."""
+    """A matrix to run, with the agents and suites resolved from the registry."""
 
     tasks: list[ExperimentStartTask] = Field(min_length=1)
-    variants: list[AgentVariant]
+    variants: list[ExperimentStartVariant] = Field(min_length=1)
     repetitions: int = AgentExperimentInput.model_fields["repetitions"].default
     max_concurrency: int = AgentExperimentInput.model_fields["max_concurrency"].default
     trial_timeout_seconds: int = AgentExperimentInput.model_fields["trial_timeout_seconds"].default
@@ -130,6 +143,10 @@ class EvalSuiteConflict(ValueError):
             f"Suites with the workflow type {workflow_type!r} are registered on different task "
             "queues, so one experiment cannot use both."
         )
+
+
+class InvalidAgentInput(ValueError):
+    """Tasks or start data that do not fit the schemas of the agents that would take them."""
 
 
 class AgentRetired(ValueError):
@@ -166,23 +183,30 @@ def experiments_query(registry: AgentRegistry) -> str:
 async def start_experiment(
     temporal: Client,
     registry: AgentRegistry,
-    agent: AgentDescriptor,
     default_suite: EvalSuiteDescriptor | None,
     start: ExperimentStart,
 ) -> ExperimentRun:
-    """Start an experiment of ``agent``, each task scored by its own suite or else
+    """Start an experiment of each variant's agent, each task scored by its own suite or else
     ``default_suite``.
 
     The experiment runs on the default suite's task queue, or the first task's suite's without
     one, and each suite on the queue it was registered with.
 
-    Raises :class:`UnknownEvalSuite` for a task suite key the registry does not know,
+    Raises :class:`UnknownAgent` and :class:`UnknownEvalSuite` for a variant's agent key and a task
+    suite key the registry does not know, :class:`InvalidAgentInput` for every task and start data
+    an agent's published schema refuses and every agent that publishes none,
     :class:`InvalidEvalParams` for task params their suite's params schema refuses,
     :class:`EvalSuiteConflict` for two suites with one workflow type on different task queues,
     and ``ValidationError`` for a matrix ``AgentExperimentInput`` refuses.
     """
-    if agent.retired:
-        raise AgentRetired(agent.key)
+    agents: list[AgentDescriptor] = []
+    for variant in start.variants:
+        agent = registry.by_key(variant.agent)
+        if agent is None:
+            raise UnknownAgent(variant.agent)
+        if agent.retired:
+            raise AgentRetired(agent.key)
+        agents.append(agent)
     suites: list[EvalSuiteDescriptor | None] = []
     for task in start.tasks:
         if task.eval_suite is None:
@@ -204,6 +228,47 @@ async def start_experiment(
     ]
     if errors:
         raise InvalidEvalParams("Invalid eval params: " + "; ".join(errors))
+    problems: list[str] = []
+    for variant, agent in zip(start.variants, agents, strict=True):
+        if agent.start is None:
+            # Reported once for the agent, with its missing handlers.
+            continue
+        init_data = agent.start.init_data
+        if variant.start_data is None:
+            if init_data is not None and init_data["required"]:
+                problems.append(f"variant {variant.id!r}: {agent.key!r} requires start_data")
+        elif init_data is None:
+            problems.append(f"variant {variant.id!r}: {agent.key!r} takes no start_data")
+        else:
+            # Checked as the agent receives it, with a trial's UUID in place.
+            problems += [
+                f"variant {variant.id!r}: {error}"
+                for error in schema_errors(
+                    init_data["schema"], _fill_trial_uuid(variant.start_data, str(uuid.uuid4()))
+                )
+            ]
+    for agent in {agent.key: agent for agent in agents}.values():
+        if agent.start is None or agent.handlers is None:
+            problems.append(
+                f"agent {agent.key!r} publishes no schema document, so its tasks and start_data "
+                "cannot be checked"
+            )
+            continue
+        handlers = {handler.name: handler for handler in agent.handlers}
+        for task in start.tasks:
+            handler = handlers.get(task.handler)
+            if handler is None:
+                problems.append(
+                    f"task {task.id!r}: {agent.key!r} has no handler {task.handler!r}, only "
+                    f"{', '.join(handlers)}"
+                )
+                continue
+            problems += [
+                f"task {task.id!r}: {agent.key!r} refuses its payload: {error}"
+                for error in schema_errors(handler.input, task.payload)
+            ]
+    if problems:
+        raise InvalidAgentInput("Invalid agent input: " + "; ".join(problems))
     # With no suite at all, AgentExperimentInput reports the tasks missing one.
     experiment_queue = used[0].task_queue if used else ""
     # Tasks without a suite of their own run the default suite on the experiment's queue.
@@ -215,8 +280,6 @@ async def start_experiment(
         if queue != suite.task_queue:
             raise EvalSuiteConflict(suite.workflow_type)
     request = AgentExperimentInput(
-        agent=agent.workflow_type,
-        agent_task_queue=agent.task_queue,
         default_eval_suite=default_suite.workflow_type if default_suite is not None else None,
         eval_task_queues={
             workflow_type: queue
@@ -235,7 +298,15 @@ async def start_experiment(
             )
             for task, suite in zip(start.tasks, suites, strict=True)
         ],
-        variants=start.variants,
+        variants=[
+            AgentVariant(
+                id=variant.id,
+                agent=agent.workflow_type,
+                agent_task_queue=agent.task_queue,
+                start_data=variant.start_data,
+            )
+            for variant, agent in zip(start.variants, agents, strict=True)
+        ],
         repetitions=start.repetitions,
         max_concurrency=start.max_concurrency,
         trial_timeout_seconds=start.trial_timeout_seconds,

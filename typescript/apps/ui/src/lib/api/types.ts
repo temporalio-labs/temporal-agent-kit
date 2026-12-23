@@ -276,17 +276,18 @@ export interface ExperimentTask {
   eval_params?: JsonRecord | null;
 }
 
-/** An agent's complete init data for one variant; none starts it as a session starts. */
+/** One agent to compare: its workflow type and task queue, and its complete init data; none
+    starts it as a session starts. */
 export interface AgentVariant {
   id: string;
+  agent: string;
+  agent_task_queue: string;
   start_data?: JsonRecord | null;
 }
 
 /** What an experiment runs, as `AgentExperimentInput` serializes. Workflow types and queues,
     not registry keys. */
 export interface AgentExperimentInput {
-  agent: string;
-  agent_task_queue: string;
   default_eval_suite: string | null;
   tasks: ExperimentTask[];
   variants: AgentVariant[];
@@ -414,7 +415,8 @@ export interface AgentExperimentResult {
 
 /** What an experiment records about itself as it starts, so a list shows it without its input. */
 export interface ExperimentSummary {
-  agent: string;
+  /** Each agent's workflow type once, in variant order. */
+  agents: string[];
   eval_suite: string | null;
   tasks: number;
   variants: number;
@@ -520,10 +522,10 @@ export type ExperimentEventFrame = ExperimentEventBody & {
 
 /** What `POST /api/experiments` takes: an agent and a default suite by registry key. */
 export interface StartExperimentRequest {
-  agent: string;
   default_eval_suite: string;
   tasks: Omit<ExperimentTask, "eval_suite" | "eval_params">[];
-  variants: AgentVariant[];
+  /** `agent` is a registry key; the server fills in its task queue. */
+  variants: Omit<AgentVariant, "agent_task_queue">[];
   repetitions: number;
   max_concurrency: number;
   trial_timeout_seconds: number;

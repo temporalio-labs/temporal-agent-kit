@@ -18,7 +18,7 @@
 <script lang="ts">
   /* The experiment's top-level view: what it is, the switch for the one report shown beside it,
      its progress and a stop while it runs, and what it ran, as it was started: its run settings,
-     each agent variant's init data with what differs between them first, and each task's handler
+     each agent variant's agent and init data with what differs between them first, and each task's handler
      and payload. Read from the experiment's input, so it is here while the experiment runs and
      after it fails. */
   import { ArrowRight, Square } from "@lucide/svelte";
@@ -90,6 +90,7 @@
   {#snippet setup(input: AgentExperimentInput, run: ExperimentRun)}
     {@const suite = run.summary ? run.summary.eval_suite : input.default_eval_suite}
     {@const differences = variantDifferences(input.variants)}
+    {@const agents = [...new Set(input.variants.map((v) => v.agent))].join(", ")}
     {#if onReport}
       <nav class="reports" aria-labelledby="experiment-reports">
         <span class="kicker reports-label" id="experiment-reports">Reports</span>
@@ -107,10 +108,10 @@
     {:else if ended}
       <ExperimentProgress run={ended.run} figures={ended.figures} phase={ended.phase} index={1} />
     {/if}
-    <ExperimentSection index={firstSection} label="Run" title={`${count(input.tasks.length * input.variants.length * input.repetitions, "trial")} of ${input.agent}${suite ? ` scored by ${suite}` : ""}`}>
+    <ExperimentSection index={firstSection} label="Run" title={`${count(input.tasks.length * input.variants.length * input.repetitions, "trial")} of ${agents}${suite ? ` scored by ${suite}` : ""}`}>
       <dl class="facts">
         <dt>Agent</dt>
-        <dd><span class="mono">{input.agent}</span> <span class="muted">on <span class="mono">{input.agent_task_queue}</span></span></dd>
+        <dd class="mono">{agents}</dd>
         <dt>Eval suite</dt>
         <dd class="mono">{suite ?? "—"}</dd>
         <dt>Trials</dt>
@@ -159,6 +160,7 @@
       {#each input.variants as variant, i (variant.id)}
         <div class="item">
           <h4 class="variant"><span class="swatch" style:background={variantHue(i)}></span><span class="mono">{variant.id}</span></h4>
+          <p class="note"><span class="mono">{variant.agent}</span> on <span class="mono">{variant.agent_task_queue}</span></p>
           {#if variant.start_data}
             <JsonReply id={`variant-${i}`} json={variant.start_data} />
           {:else}

@@ -54,6 +54,7 @@ from temporal_agent_kit.web.experiments import (
     ExperimentNotRunning,
     EvalSuiteConflict,
     ExperimentStart,
+    InvalidAgentInput,
     experiment_events,
     get_experiment,
     list_experiments,
@@ -145,12 +146,11 @@ class StartEvalRunRequestBody(BaseModel):
 
 
 class StartExperimentRequestBody(ExperimentStart):
-    """An agent and a default eval suite by registry key, and the matrix to run the agent on.
+    """A default eval suite by registry key, and the matrix to run. Each variant names its agent.
     Without a default suite, every task names its own."""
 
     model_config = ConfigDict(extra="forbid")
 
-    agent: str
     default_eval_suite: str | None = None
 
 
@@ -494,19 +494,16 @@ def create_agent_kit_app(
 
     @app.post("/api/experiments")
     async def start_experiment_route(req: StartExperimentRequestBody):
-        """Start an experiment of a registered agent, each task scored by a registered suite:
-        its own or the request's default."""
+        """Start an experiment of each variant's registered agent, each task scored by a
+        registered suite: its own or the request's default."""
         registry = await current_registry()
-        agent = registry.by_key(req.agent)
-        if agent is None:
-            raise UnknownAgent(req.agent)
         suite = None
         if req.default_eval_suite is not None:
             suite = registry.eval_suite(req.default_eval_suite)
             if suite is None:
                 raise UnknownEvalSuite(req.default_eval_suite)
         try:
-            run = await start_experiment(app.state.temporal, registry, agent, suite, req)
+            run = await start_experiment(app.state.temporal, registry, suite, req)
         except ValidationError as exc:
             raise RequestValidationError(exc.errors(include_url=False)) from exc
         return JSONResponse(
@@ -819,6 +816,13 @@ def create_agent_kit_app(
         # 422: the experiment was not started.
         return JSONResponse(
             status_code=422, content={"error": "invalid_eval_params", "message": str(exc)}
+        )
+
+    @app.exception_handler(InvalidAgentInput)
+    async def invalid_agent_input_handler(request, exc):
+        # 422: the experiment was not started.
+        return JSONResponse(
+            status_code=422, content={"error": "invalid_agent_input", "message": str(exc)}
         )
 
     @app.exception_handler(EvalSuiteConflict)
