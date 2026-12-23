@@ -47,6 +47,7 @@ function trial(task, variant, repetition, spec, usage = null) {
   if (spec === "agent") return { trial: ref, outcome: { status: "agent_failed", agent, error: "AgentFailed" } };
   if (spec === "eval") return { trial: ref, outcome: { status: "eval_failed", agent, eval: evaluation, error: "Timed out" } };
   if (spec === "stopped") return { trial: ref, outcome: { status: "stopped", agent, eval: null } };
+  if (spec === "unsupported") return { trial: ref, outcome: { status: "unsupported", agent, reason: "needs a GPU" } };
   if (spec === "not_run") return { trial: ref, outcome: { status: "not_run" } };
   const turn = { ...agent, turn_number: 1 };
   const checks = Object.fromEntries(Object.entries(spec).map(([name, o]) => [name, typeof o === "string" ? check(o) : o]));
@@ -89,11 +90,11 @@ describe("outcomes", () => {
   });
 
   it("a_stopped_or_unrun_trial_is_never_counted_whatever_the_policy", () => {
-    const result = experiment([trial("t", "v", 1, { a: "pass" }), trial("t", "v", 2, "stopped"), trial("t", "v", 3, "not_run")]);
+    const result = experiment([trial("t", "v", 1, { a: "pass" }), trial("t", "v", 2, "stopped"), trial("t", "v", 3, "not_run"), trial("t", "v", 4, "unsupported")]);
     const matrix = matrixOf(result, null);
     for (const policy of ["exclude", "fail"]) {
       const [[cell]] = cellsOf(result, matrix, { ...VERDICT, policy });
-      assert.deepEqual(cell.outcomes, ["pass", "stopped", "notRun"]);
+      assert.deepEqual(cell.outcomes, ["pass", "stopped", "notRun", "notRun"]);
       assert.equal(cell.n, 1);
       assert.equal(cell.c, 1);
     }
@@ -145,6 +146,7 @@ describe("variant scores", () => {
     const input = { agent: "A", agent_task_queue: "q", eval_suite: "S", tasks: [{ id: "a" }, { id: "b" }], variants: [{ id: "x" }, { id: "y" }], repetitions: 1, max_concurrency: 1, trial_timeout_seconds: 1 };
     assert.deepEqual(matrixOf(result, input), { tasks: ["a", "b"], variants: ["x", "y"], repetitions: 1 });
     assert.deepEqual(matrixOf(result, null).tasks, ["b", "a"]);
+    assert.deepEqual(matrixOf(result, { ...input, tasks: undefined }), { tasks: ["b", "a"], variants: ["x", "y"], repetitions: 1 }, "a dataset's tasks are not in the input");
   });
 });
 

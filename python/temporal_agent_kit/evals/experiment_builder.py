@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Generic, Self, overload
+from typing import Any, Concatenate, Generic, Self, overload
 
-from pydantic import JsonValue, ValidationError
+from pydantic import BaseModel, JsonValue, RootModel, ValidationError
+from temporalio import workflow
 from typing_extensions import TypeVar
 
-from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
+from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data
+from temporal_agent_kit.evals.agent_experiment import (
+    AgentExperimentInput,
+    AgentTaskInput,
+    AgentVariant,
+    ExperimentTask,
+)
+from temporal_agent_kit.evals.datasets import DatasetRef
 from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
 from temporal_agent_kit.evals.suite_params import (
     EvalSuiteParams,
@@ -19,6 +28,7 @@ from temporal_agent_kit.evals.suite_params import (
 
 _D = TypeVar("_D", bound=EvalSuiteParams, default=NoParams)
 _P = TypeVar("_P", bound=EvalSuiteParams)
+_AgentT = TypeVar("_AgentT")
 
 
 @dataclass(frozen=True)
@@ -28,7 +38,34 @@ class _Task:
     params: EvalSuiteParams | None
 
 
-class ExperimentBuilder(Generic[_D]):
+class _Builder:
+    """What both builders share: an experiment's variants, suite queues and plain settings."""
+
+    def __init__(self, default_eval_suite: type[EvalSuite[Any]] | None, **settings: Any) -> None:
+        # Fields of ``AgentExperimentInput``, passed on as they are.
+        self._settings = settings
+        self._default_suite = default_eval_suite
+        self._suite_task_queues: dict[type[EvalSuite[Any]], str] = {}
+        self._variants: list[AgentVariant] = []
+
+    def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
+        """Run ``suite`` on ``task_queue``, the queue its worker polls, for the tasks that select
+        it. A suite not given here runs on the experiment's own task queue; the default suite takes
+        ``default_eval_task_queue`` instead."""
+        if suite is self._default_suite:
+            raise ValueError(
+                f"{suite.__qualname__} is the default suite: set default_eval_task_queue instead"
+            )
+        _suite_spec(suite)
+        self._suite_task_queues[suite] = task_queue
+        return self
+
+    def variant(self, variant: AgentVariant) -> Self:
+        self._variants.append(variant)
+        return self
+
+
+class ExperimentBuilder(_Builder, Generic[_D]):
     """Build a wire request after validating tasks against their selected suites."""
 
     def __init__(
@@ -43,33 +80,17 @@ class ExperimentBuilder(Generic[_D]):
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
     ) -> None:
-        self._agent = agent
-        self._agent_task_queue = agent_task_queue
-        self._default_suite = default_eval_suite
-        self._default_task_queue = default_eval_task_queue
-        self._suite_task_queues: dict[type[EvalSuite[Any]], str] = {}
-        self._repetitions = repetitions
-        self._max_concurrency = max_concurrency
-        self._trial_timeout_seconds = trial_timeout_seconds
-        self._stream_model_deltas = stream_model_deltas
-        self._variants: list[AgentVariant] = []
+        super().__init__(
+            default_eval_suite,
+            agent=agent,
+            agent_task_queue=agent_task_queue,
+            default_eval_task_queue=default_eval_task_queue,
+            repetitions=repetitions,
+            max_concurrency=max_concurrency,
+            trial_timeout_seconds=trial_timeout_seconds,
+            stream_model_deltas=stream_model_deltas,
+        )
         self._tasks: list[_Task] = []
-
-    def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
-        """Run ``suite`` on ``task_queue``, the queue its worker polls. A suite not given here
-        runs on the experiment's own task queue; the default suite takes
-        ``default_eval_task_queue`` instead."""
-        if suite is self._default_suite:
-            raise ValueError(
-                f"{suite.__qualname__} is the default suite: set default_eval_task_queue instead"
-            )
-        _suite_spec(suite)
-        self._suite_task_queues[suite] = task_queue
-        return self
-
-    def variant(self, variant: AgentVariant) -> Self:
-        self._variants.append(variant)
-        return self
 
     @overload
     def task(
@@ -156,15 +177,97 @@ class ExperimentBuilder(Generic[_D]):
                 raise ValueError(f"{suite.__qualname__} has a task queue but no task uses it")
             eval_task_queues[name] = task_queue
         return AgentExperimentInput(
-            agent=self._agent,
-            agent_task_queue=self._agent_task_queue,
+            **self._settings,
             default_eval_suite=default_spec[0] if default_spec is not None else None,
-            default_eval_task_queue=self._default_task_queue,
             eval_task_queues=eval_task_queues,
             tasks=tasks,
             variants=list(self._variants),
-            repetitions=self._repetitions,
-            max_concurrency=self._max_concurrency,
-            trial_timeout_seconds=self._trial_timeout_seconds,
-            stream_model_deltas=self._stream_model_deltas,
         )
+
+
+class DatasetExperimentBuilder(_Builder):
+    """Build a wire request that runs an agent on a dataset's tasks.
+
+    ``handler`` is the agent's ``@agent.accepts`` method that takes each task's instruction, in an
+    input model with exactly one string field. ``default_eval_suite`` scores the tasks that name no
+    suite of their own. The dataset's tasks and params are checked when the experiment starts,
+    before its first trial."""
+
+    def __init__(
+        self,
+        ref: DatasetRef,
+        *,
+        agent: type[_AgentT],
+        handler: Callable[Concatenate[_AgentT, ...], Awaitable[BaseModel]],
+        agent_task_queue: str,
+        default_eval_suite: type[EvalSuite[Any]] | None = None,
+        default_eval_task_queue: str | None = None,
+        repetitions: int = 1,
+        max_concurrency: int = 4,
+        load_timeout_seconds: int = 100,
+        trial_timeout_seconds: int = 300,
+        stream_model_deltas: bool = False,
+    ) -> None:
+        name = handler.__name__
+        accepted = agent_handlers(agent).get(name)
+        if accepted is None or accepted.method is not handler:
+            raise TypeError(f"{name!r} is not an accepted handler on {agent.__qualname__}")
+        definition = workflow._Definition.from_class(agent)
+        if definition is None or definition.name is None:
+            raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
+        init_data = agent_init_data(agent)
+        init_fields = (
+            [_input_key(init_data.model, name) for name in init_data.model.model_fields]
+            if init_data is not None
+            else []
+        )
+        model = accepted.input_type
+        fields = list(model.model_fields.items())
+        if issubclass(model, RootModel) or len(fields) != 1 or fields[0][1].annotation is not str:
+            raise ValueError(
+                f"{model.__qualname__} must have exactly one field, a string, to take a dataset "
+                "task's instruction"
+            )
+        [(field_name, info)] = fields
+        instruction_field = _input_key(model, field_name)
+        if instruction_field is None:
+            raise ValueError(
+                f"{model.__qualname__}.{field_name} must take a dataset task's instruction under one "
+                f"name, not {info.validation_alias!r}"
+            )
+        super().__init__(
+            default_eval_suite,
+            dataset=ref,
+            agent=definition.name,
+            agent_task_queue=agent_task_queue,
+            task_input=AgentTaskInput(
+                handler=name,
+                instruction_field=instruction_field,
+                init_data_fields=[key for key in init_fields if key is not None],
+            ),
+            default_eval_task_queue=default_eval_task_queue,
+            repetitions=repetitions,
+            max_concurrency=max_concurrency,
+            load_timeout_seconds=load_timeout_seconds,
+            trial_timeout_seconds=trial_timeout_seconds,
+            stream_model_deltas=stream_model_deltas,
+        )
+
+    def build(self) -> AgentExperimentInput:
+        default = self._default_suite
+        return AgentExperimentInput(
+            **self._settings,
+            default_eval_suite=_suite_spec(default)[0] if default is not None else None,
+            eval_task_queues={
+                _suite_spec(suite)[0]: queue for suite, queue in self._suite_task_queues.items()
+            },
+            variants=list(self._variants),
+        )
+
+
+def _input_key(model: type[BaseModel], name: str) -> str | None:
+    """The key ``model`` reads its field ``name`` from, or ``None`` when it isn't a single one."""
+    alias = model.model_fields[name].validation_alias
+    if alias is None or model.model_config.get("validate_by_alias") is False:
+        return name
+    return alias if isinstance(alias, str) else None

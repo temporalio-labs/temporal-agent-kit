@@ -22,10 +22,12 @@ py_library(
         "//python/temporal_agent_kit/code_mode:__init__",
         "//python/temporal_agent_kit/code_mode:activity_fs",
         "//python/temporal_agent_kit/evals:agent_experiment",
+        "//python/temporal_agent_kit/evals:dataset_activities",
         "//python/temporal_agent_kit/evals:eval_workflow",
         "//python/temporal_agent_kit/evals:evaluators",
         "//python/temporal_agent_kit/evals:trajectory_activities",
         "//python/temporal_agent_kit/evals:trial_usage",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "//python/temporal_agent_kit/event_export:__init__",
         "//python/temporal_agent_kit/event_export:activity",
         "//python/temporal_agent_kit/event_export:metrics_activity",
@@ -198,6 +200,17 @@ py_library(
     deps = [
         ":agent_workflow",
         "//python/temporal_agent_kit/agent_protocol:__init__",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "sandbox",
+    srcs = ["sandbox.py"],
+    imports = [".."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

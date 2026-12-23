@@ -57,6 +57,11 @@ class TrialRef(BaseModel):
     repetition: int
 
 
+class ExperimentPreparing(BaseModel):  # only for a dataset, before experiment_started
+    type: Literal["experiment_preparing"] = "experiment_preparing"
+    dataset: DatasetRef
+
+
 class ExperimentStarted(BaseModel):
     type: Literal["experiment_started"] = "experiment_started"
     trials: int
@@ -102,7 +107,8 @@ class ExperimentEnded(BaseModel):
 class ExperimentEvent(BaseModel):
     timestamp: datetime  # workflow.now() at publish
     event: Annotated[
-        ExperimentStarted
+        ExperimentPreparing
+        | ExperimentStarted
         | TrialAgentStarted
         | TrialAgentEnded
         | TrialEvalStarted
@@ -116,7 +122,12 @@ class ExperimentEvent(BaseModel):
 The eval suite's end and the trial's end are one event. Between them the trial only prices the
 suite's usage in a short activity, and a separate event would tell a watcher nothing it could act
 on. A trial whose agent fails publishes `trial_agent_ended` with its error and then `trial_ended`;
-it never publishes `trial_eval_started`.
+it never publishes `trial_eval_started`. A trial whose agent cannot run the task
+publishes `trial_agent_started` and then `trial_ended`.
+
+An experiment on a [dataset](experiment-datasets.md) loads its tasks first, so it publishes
+`experiment_preparing`, then `experiment_started` once it knows its number of trials. Stopped in
+between, it publishes no `experiment_started` and returns no trials.
 
 Every event is published from the experiment workflow itself: the trials are its own child
 workflows and activity, so no activity publishes and no publish Signal is sent.
@@ -194,6 +205,12 @@ class TrialNotRun(BaseModel):
     status: Literal["not_run"] = "not_run"
 
 
+class TrialUnsupported(BaseModel):
+    status: Literal["unsupported"] = "unsupported"
+    agent: WorkflowExecution  # the agent that refused its sandbox
+    reason: str
+
+
 class TrialAgentFailed(BaseModel):
     status: Literal["agent_failed"] = "agent_failed"
     agent: WorkflowExecution | None  # None: the agent never started
@@ -223,7 +240,7 @@ class TrialStopped(BaseModel):
 
 
 TrialOutcome = Annotated[
-    TrialNotRun | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped,
+    TrialNotRun | TrialUnsupported | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped,
     Field(discriminator="status"),
 ]
 
@@ -236,6 +253,7 @@ class ExperimentTrialResult(BaseModel):
 class AgentExperimentResult(BaseModel):
     experiment_id: str
     experiment_run_id: str
+    dataset: DatasetIdentity | None = None  # None for inline tasks
     trials: list[ExperimentTrialResult]
     stop: ExperimentStop | None = None  # None when every trial ran
 ```
@@ -246,7 +264,8 @@ its own. A timeout is an `error` like any other failure, with a message that say
 
 The console counts a scored trial by its verdict or a check, an agent failure as a fail, and an
 eval failure by its policy. It leaves stopped and not-run trials out of every rate and count;
-a stopped trial costs its variant's mean, and a trial that never ran costs nothing.
+a stopped trial costs its variant's mean, and a trial that never ran costs nothing. It reads an
+unsupported trial as not run.
 
 ### How a trial stops its agent
 

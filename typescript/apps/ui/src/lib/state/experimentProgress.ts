@@ -12,7 +12,7 @@ import type {
   TrialRef,
   WorkflowExecutionRef
 } from "$lib/api/types";
-import { cellsOf, variantCosts, variantScores, type EvalErrorPolicy, type Matrix, type Outcome, type PassCriterion } from "./experimentStats";
+import { cellsOf, outcomeOf, variantCosts, variantScores, type EvalErrorPolicy, type Matrix, type Outcome, type PassCriterion } from "./experimentStats";
 
 /** A trial's place in the matrix as one string. */
 export const trialKey = (trial: Pick<TrialRef, "task_id" | "variant_id" | "repetition">): string =>
@@ -198,9 +198,8 @@ export function progressFigures(
   criterion: PassCriterion,
   policy: EvalErrorPolicy
 ): ProgressFigures {
-  const perVariant = matrix.tasks.length * matrix.repetitions;
   return figuresOf(partialResult(run, progress), matrix, criterion, policy, {
-    total: progress.total ?? perVariant * matrix.variants.length,
+    total: progress.total ?? matrix.tasks.length * matrix.repetitions * matrix.variants.length,
     running: [...progress.running.values()],
     closing: progress.stopping !== null || progress.end !== null,
     elapsedMs: progress.startedAt !== null && progress.latestAt !== null ? Math.max(0, progress.latestAt - progress.startedAt) : null
@@ -226,7 +225,7 @@ interface FigureState {
 }
 
 function figuresOf(result: AgentExperimentResult, matrix: Matrix, criterion: PassCriterion, policy: EvalErrorPolicy, state: FigureState): ProgressFigures {
-  const perVariant = matrix.tasks.length * matrix.repetitions;
+  const perVariant = state.total / matrix.variants.length;
   const none = (): Record<Outcome, number> => ({ pass: 0, fail: 0, agentError: 0, evalError: 0, stopped: 0, notRun: 0 });
   const outcomes = none();
   const byVariant = matrix.variants.map(none);
@@ -242,7 +241,7 @@ function figuresOf(result: AgentExperimentResult, matrix: Matrix, criterion: Pas
   const scores = variantScores(cells, matrix, 1);
   const costs = variantCosts(result, matrix, criterion);
   /* A trial the stop kept from starting is in a closed experiment's result, but never ended. */
-  const ran = result.trials.filter((t) => t.outcome.status !== "not_run");
+  const ran = result.trials.filter((t) => outcomeOf(t, criterion) !== "notRun");
   /* An agent variant with trials to run and none priced yet: no projection holds without it. */
   let unpriced = false;
 

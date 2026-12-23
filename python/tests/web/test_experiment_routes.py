@@ -78,7 +78,7 @@ class StandInExperiment:
             {EXPERIMENT_MEMO: ExperimentSummary.of(request).model_dump(mode="json")}
         )
         self._publish(ExperimentStarted(trials=0, max_concurrency=request.max_concurrency))
-        handler = request.tasks[0].handler
+        handler = request.tasks[0].handler if request.tasks else None
         if handler == _FAIL:
             raise ApplicationError("no agent answered", type="AgentUnavailable", non_retryable=True)
         if handler == _WAIT:
@@ -210,6 +210,7 @@ def _body(handler: str = "reply", **fields: Any) -> dict[str, Any]:
 
 _SUMMARY = {
     "agent": _AGENT_TYPE,
+    "dataset": None,
     "eval_suite": _SUITE_TYPE,
     "tasks": 1,
     "variants": 2,
@@ -252,6 +253,7 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
     assert detail["result"] == {
         "experiment_id": experiment["workflow_id"],
         "experiment_run_id": experiment["run_id"],
+        "dataset": None,
         "trials": [],
         "stop": None,
     }
@@ -269,6 +271,35 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
     )
     execution = await env.client.get_workflow_handle(experiment["workflow_id"]).describe()
     assert execution.task_queue == task_queue
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run(env, task_queue):
+    handle = await env.client.start_workflow(
+        StandInExperiment.run,
+        AgentExperimentInput.model_validate(
+            {
+                "agent": _AGENT_TYPE,
+                "agent_task_queue": _AGENT_QUEUE,
+                "dataset": {"uri": "file:///srv/evals/support"},
+                "task_input": {"handler": "solve", "instruction_field": "text"},
+                "variants": [{"id": "baseline"}],
+            }
+        ),
+        id=f"dataset-{uuid.uuid4()}",
+        task_queue=task_queue,
+    )
+    async with _http(env, task_queue) as http:
+        detail = await _closed(http, handle.id)
+
+    assert detail["input"]["dataset"] == {"uri": "file:///srv/evals/support"}
+    assert detail["input"]["task_input"] == {
+        "handler": "solve",
+        "instruction_field": "text",
+        "init_data_fields": [],
+    }
+    assert "tasks" not in detail["input"]
+    assert detail["result"]["experiment_id"] == handle.id
 
 
 @pytest.mark.asyncio(loop_scope="module")

@@ -1,0 +1,176 @@
+"""Load task files from public GitHub repositories pinned to a commit SHA."""
+
+import asyncio
+import hashlib
+import json
+import re
+from pathlib import PurePosixPath
+from typing import Literal
+from urllib.error import HTTPError
+from urllib.parse import quote, unquote, urlsplit
+from urllib.request import urlopen
+
+from pydantic import BaseModel, ConfigDict
+
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
+from temporal_agent_kit.evals.datasets.dataset_format import parse_manifest, parse_task
+
+_OWNER = re.compile(r"[A-Za-z0-9-]+")
+_REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
+_REQUEST_TIMEOUT_SECONDS = 30
+
+# The names a dataset or task is read from; a listing keeps only these entries.
+_LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment"}
+
+
+class GitEntry(BaseModel):
+    """A file or folder in a Git tree."""
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["blob", "tree", "commit"]
+    sha: str
+    mode: str
+
+
+class GitHubTaskFiles(BaseModel):
+    """What a task's folder holds at the pinned commit; ``None`` for what it lacks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    instruction: GitEntry | None = None
+    settings: GitEntry | None = None
+    environment: GitEntry | None = None
+
+
+class GitHubDatasetLoader:
+    """Load public GitHub datasets and carry task file metadata in their references."""
+
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[GitHubTaskFiles]:
+        return await asyncio.to_thread(_read_dataset, ref.uri)
+
+    async def load_task(self, ref: TaskRef[GitHubTaskFiles]) -> Task:
+        return await asyncio.to_thread(_load_task, ref)
+
+
+def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
+    """The ``owner/repo``, commit SHA, and path that ``uri`` names."""
+    location = urlsplit(uri)
+    repository_part, _, path_part = unquote(location.path.removeprefix("/")).partition("/")
+    match = _REPOSITORY.fullmatch(repository_part)
+    path = PurePosixPath(path_part)
+    if (
+        location.scheme != "github"
+        or not _OWNER.fullmatch(location.netloc)
+        or match is None
+        or match[1] in {".", ".."}
+        or location.query
+        or location.fragment
+        or path.is_absolute()
+        or ".." in path.parts
+    ):
+        raise ValueError(f"Expected github://owner/repo@<full commit SHA>/path, got {uri!r}")
+    return f"{location.netloc}/{match[1]}", match[2].lower(), path
+
+
+def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
+    repository, revision, root = _parse_uri(uri)
+    names_manifest = root.name == "dataset.toml"
+    if names_manifest:
+        root = root.parent
+
+    tree = f"{revision}:{quote(root.as_posix())}" if root.parts else revision
+    url = f"https://api.github.com/repos/{repository}/git/trees/{tree}?recursive=1"
+    try:
+        with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+            listing = json.load(response)
+    except HTTPError as exc:
+        # 422 is a path that names a file.
+        if exc.code in {404, 410, 422}:
+            raise ValueError(
+                f"GitHub directory was not found: {repository}@{revision}/{root}"
+            ) from exc
+        raise
+    if listing["truncated"]:
+        raise ValueError(
+            f"GitHub returned a truncated directory listing for {repository}@{revision}/{root}"
+        )
+    entries = {}
+    for entry in listing["tree"]:
+        path = PurePosixPath(entry["path"])
+        if path.name in _LISTED_NAMES or (len(path.parts) == 1 and entry["type"] == "tree"):
+            entries[root / path] = GitEntry.model_validate(entry)
+
+    manifest_path = root / "dataset.toml"
+    raw = b""
+    if manifest_path in entries:
+        raw = _read_file(repository, revision, manifest_path, entries[manifest_path])
+    elif names_manifest:
+        raise ValueError(f"GitHub file was not found: {repository}@{revision}/{manifest_path}")
+    default_name = root.name or repository.rsplit("/", 1)[-1]
+    manifest = parse_manifest(raw, uri, default_name)
+
+    refs = manifest.tasks
+    if not refs:
+        if root / "instruction.md" in entries or root / "task.toml" in entries:
+            refs = (TaskRef(id=default_name, uri="."),)
+        else:
+            refs = tuple(
+                TaskRef(id=folder.name, uri=folder.name)
+                for folder, entry in sorted(entries.items())
+                if folder.parent == root
+                and entry.type == "tree"
+                and (folder / "instruction.md" in entries or folder / "task.toml" in entries)
+            )
+
+    tasks = []
+    for ref in refs:
+        folder = root / ref.uri
+        tasks.append(
+            TaskRef[GitHubTaskFiles](
+                id=ref.id,
+                uri=f"github://{repository}@{revision}/{quote(folder.as_posix())}",
+                loader_data=GitHubTaskFiles(
+                    instruction=entries.get(folder / "instruction.md"),
+                    settings=entries.get(folder / "task.toml"),
+                    environment=entries.get(folder / "environment"),
+                ),
+            )
+        )
+    return DatasetManifest[GitHubTaskFiles](
+        name=manifest.name,
+        version=manifest.version,
+        source_revision=revision,
+        tasks=tuple(tasks),
+    )
+
+
+def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
+    repository, revision, folder = _parse_uri(ref.uri)
+    files = ref.loader_data
+    if files.instruction is None:
+        raise ValueError("instruction.md is missing")
+
+    sandbox_files_uri = None
+    if files.environment is not None:
+        if files.environment.type != "tree":
+            raise ValueError("environment must be a directory")
+        path = quote((folder / "environment").as_posix())
+        sandbox_files_uri = f"github://{repository}@{revision}/{path}"
+
+    instruction = _read_file(repository, revision, folder / "instruction.md", files.instruction)
+    settings = b""
+    if files.settings is not None:
+        settings = _read_file(repository, revision, folder / "task.toml", files.settings)
+    return parse_task(ref.id, instruction, settings, sandbox_files_uri=sandbox_files_uri)
+
+
+def _read_file(repository: str, revision: str, path: PurePosixPath, entry: GitEntry) -> bytes:
+    if entry.mode not in {"100644", "100755"}:
+        raise ValueError(f"{path} must be a regular file")
+    url = f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
+    with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        data = response.read()
+    if hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest() != entry.sha:
+        raise ValueError(f"{path} differs from the pinned commit")
+    return data

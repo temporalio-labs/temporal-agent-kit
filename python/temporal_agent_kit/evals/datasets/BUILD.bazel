@@ -1,0 +1,68 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+
+py_library(
+    name = "__init__",
+    srcs = ["__init__.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":loader",
+        ":models",
+    ],
+)
+
+py_library(
+    name = "dataset_format",
+    srcs = ["dataset_format.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":models",
+        "//python/temporal_agent_kit:sandbox",
+        "//python/temporal_agent_kit/evals:eval_workflow",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "models",
+    srcs = ["models.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "//python/temporal_agent_kit:sandbox",
+        "@pypi//pydantic",
+        "@pypi//typing_extensions",
+    ],
+)
+
+py_library(
+    name = "loader",
+    srcs = ["loader.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [":models"],
+)
+
+py_library(
+    name = "github_loader",
+    srcs = ["github_loader.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":__init__",
+        ":dataset_format",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "folder_loader",
+    srcs = ["folder_loader.py"],
+    imports = ["../../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":__init__",
+        ":dataset_format",
+    ],
+)

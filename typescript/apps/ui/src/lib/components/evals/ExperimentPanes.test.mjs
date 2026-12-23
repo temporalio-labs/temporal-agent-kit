@@ -359,6 +359,33 @@ describe("experiment panes", () => {
     assert.doesNotMatch(render(ExperimentResultsPane).body, /<h2[^>]*>agent-experiment-support/);
   });
 
+  it("a_dataset_experiment_opens_while_its_tasks_load_and_once_it_completes", () => {
+    const input = { ...LIVE_INPUT, tasks: undefined, dataset: { uri: "file:///srv/evals/support" } };
+    const loading = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null, summary: { ...RUN.summary, eval_suite: null, tasks: 0 } };
+    open(loading, { experiment: loading, input, result: null, failure: null });
+    const fold = new ProgressFold();
+    fold.apply({ type: "experiment_preparing", dataset: input.dataset, timestamp: new Date().toISOString(), resume_offset: 1 });
+    experiments.progress = { [loading.run_id]: fold.snapshot() };
+    const { body } = render(ExperimentOverviewPane);
+    assert.match(body, /Stop experiment/);
+    assert.doesNotMatch(body, /NaN|undefined/);
+    render(ExperimentResultsPane);
+    experiments.progress = {};
+
+    open(RUN, { ...DETAIL, input });
+    assert.match(render(ExperimentOverviewPane).body, /All 12 trials ran/);
+    assert.match(render(ExperimentResultsPane).body, /refund-request[\s\S]*?order-status/);
+  });
+
+  it("an_unsupported_trial_is_read_as_not_run", () => {
+    const some = trials.map((t) => (t.trial.repetition === 3 ? { ...t, outcome: { status: "unsupported", agent: t.outcome.agent, reason: "needs a GPU" } } : t));
+    open(RUN, { ...DETAIL, input: LIVE_INPUT, result: { ...DETAIL.result, trials: some } });
+    const { body } = render(ExperimentOverviewPane);
+    assert.match(body, /8 of 12 trials ran/);
+    assert.match(body, /Not run <span class="n[^"]*">4<\/span>/);
+    render(ExperimentResultsPane);
+  });
+
   it("the_experiment_pane_says_so_when_the_server_cannot_read_the_input", () => {
     open();
     const { body } = render(ExperimentOverviewPane);

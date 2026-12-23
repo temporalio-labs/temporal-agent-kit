@@ -15,6 +15,9 @@ py_library(
         ":suite_params",
         ":trajectory_activities",
         ":trial_usage",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
+        "//python/temporal_agent_kit/evals/datasets:folder_loader",
+        "//python/temporal_agent_kit/evals/datasets:github_loader",
     ],
 )
 
@@ -87,7 +90,9 @@ py_library(
         ":suite_params",
         ":trajectory_activities",
         ":trial_usage",
+        "//python/temporal_agent_kit:sandbox",
         "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],
@@ -101,6 +106,7 @@ py_library(
     deps = [
         ":eval_workflow",
         ":trial_usage",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
     ],
 )
@@ -127,7 +133,10 @@ py_library(
         ":agent_experiment",
         ":eval_workflow",
         ":suite_params",
+        "//python/temporal_agent_kit:agent_workflow",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
+        "@pypi//temporalio",
         "@pypi//typing_extensions",
     ],
 )
@@ -138,4 +147,17 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = ["@pypi//pydantic"],
+)
+
+py_library(
+    name = "dataset_activities",
+    srcs = ["dataset_activities.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":eval_workflow",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
 )

@@ -288,7 +288,8 @@ export interface AgentExperimentInput {
   agent: string;
   agent_task_queue: string;
   default_eval_suite: string | null;
-  tasks: ExperimentTask[];
+  /** Absent when the experiment runs a dataset, whose tasks it loads itself. */
+  tasks?: ExperimentTask[];
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;
@@ -352,6 +353,13 @@ export interface TrialNotRun {
   status: "not_run";
 }
 
+/** The agent cannot run the trial's task, so nothing was scored. */
+export interface TrialUnsupported {
+  status: "unsupported";
+  agent: WorkflowExecutionRef;
+  reason: string;
+}
+
 /** The agent failed or ran past the trial's timeout, so nothing was scored. */
 export interface TrialAgentFailed {
   status: "agent_failed";
@@ -388,7 +396,7 @@ export interface TrialStopped {
   eval: WorkflowExecutionRef | null;
 }
 
-export type TrialOutcome = TrialNotRun | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped;
+export type TrialOutcome = TrialNotRun | TrialUnsupported | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped;
 
 /** One trial and how it ended. */
 export interface ExperimentTrialResult {
