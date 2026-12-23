@@ -167,6 +167,13 @@ async def test_invalid_task_fields_report_their_location(tmp_path, settings, fie
         await _load_only_task(tmp_path)
 
 
+async def test_allowed_hosts_without_a_network_mode_is_rejected(tmp_path):
+    _task(tmp_path, "food", settings='[agent]\nallowed_hosts = ["example.com"]\n')
+
+    with pytest.raises(ValueError, match="^task.toml: agent: .*allowed_hosts requires a network_mode"):
+        await _load_only_task(tmp_path)
+
+
 @pytest.mark.parametrize(
     "settings",
     ['[verifier]\nenvironment_mode = "separate"\n', "[verifier.environment]\ncpus = 1\n"],

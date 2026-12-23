@@ -75,27 +75,40 @@ def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
 
 def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
     repository, revision, root = _parse_uri(uri)
-    if root.name == "dataset.toml":
+    names_manifest = root.name == "dataset.toml"
+    if names_manifest:
         root = root.parent
-    default_name = root.name or repository.rsplit("/", 1)[-1]
-    manifest_path = root / "dataset.toml"
-    manifest_url = (
-        f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(manifest_path.as_posix())}"
-    )
-    try:
-        with urlopen(manifest_url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
-            raw = response.read()
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise
-        raw = None
 
-    entries = _list_folder(repository, revision, root)
-    if (manifest_path in entries) != (raw is not None):
-        raise ValueError(f"{manifest_path} differs from the pinned commit")
-    if raw is not None:
-        _read_file(repository, revision, manifest_path, entries[manifest_path], data=raw)
-    manifest = parse_manifest(raw or b"", uri, default_name)
+    tree = f"{revision}:{quote(root.as_posix())}" if root.parts else revision
+    url = f"https://api.github.com/repos/{repository}/git/trees/{tree}?recursive=1"
+    try:
+        with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+            listing = json.load(response)
+    except HTTPError as exc:
+        # 422 is a path that names a file.
+        if exc.code in {404, 410, 422}:
+            raise ValueError(
+                f"GitHub directory was not found: {repository}@{revision}/{root}"
+            ) from exc
+        raise
+    if listing["truncated"]:
+        raise ValueError(
+            f"GitHub returned a truncated directory listing for {repository}@{revision}/{root}"
+        )
+    entries = {}
+    for entry in listing["tree"]:
+        path = PurePosixPath(entry["path"])
+        if path.name in _LISTED_NAMES or (len(path.parts) == 1 and entry["type"] == "tree"):
+            entries[root / path] = GitEntry.model_validate(entry)
+
+    manifest_path = root / "dataset.toml"
+    raw = b""
+    if manifest_path in entries:
+        raw = _read_file(repository, revision, manifest_path, entries[manifest_path])
+    elif names_manifest:
+        raise ValueError(f"GitHub file was not found: {repository}@{revision}/{manifest_path}")
+    default_name = root.name or repository.rsplit("/", 1)[-1]
+    manifest = parse_manifest(raw, uri, default_name)
 
     refs = manifest.tasks
     if not refs:
@@ -152,40 +165,12 @@ def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
     return parse_task(ref.id, instruction, settings, sandbox_files_uri=sandbox_files_uri)
 
 
-def _list_folder(
-    repository: str, revision: str, root: PurePosixPath
-) -> dict[PurePosixPath, GitEntry]:
-    tree = f"{revision}:{quote(root.as_posix())}" if root.parts else revision
-    url = f"https://api.github.com/repos/{repository}/git/trees/{tree}?recursive=1"
-    try:
-        with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
-            body = json.load(response)
-    except HTTPError as exc:
-        # 422 is a path that names a file.
-        if exc.code in {404, 410, 422}:
-            raise ValueError(
-                f"GitHub directory was not found: {repository}@{revision}/{root}"
-            ) from exc
-        raise
-    if body["truncated"]:
-        raise ValueError(f"GitHub returned a truncated directory listing for {repository}@{revision}/{root}")
-    entries = {}
-    for entry in body["tree"]:
-        path = PurePosixPath(entry["path"])
-        if path.name in _LISTED_NAMES or (len(path.parts) == 1 and entry["type"] == "tree"):
-            entries[root / path] = GitEntry.model_validate(entry)
-    return entries
-
-
-def _read_file(
-    repository: str, revision: str, path: PurePosixPath, entry: GitEntry, *, data: bytes | None = None
-) -> bytes:
+def _read_file(repository: str, revision: str, path: PurePosixPath, entry: GitEntry) -> bytes:
     if entry.mode not in {"100644", "100755"}:
         raise ValueError(f"{path} must be a regular file")
-    if data is None:
-        url = f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
-        with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
-            data = response.read()
+    url = f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
+    with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        data = response.read()
     if hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest() != entry.sha:
         raise ValueError(f"{path} differs from the pinned commit")
     return data

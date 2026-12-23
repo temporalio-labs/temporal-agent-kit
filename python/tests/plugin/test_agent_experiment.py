@@ -155,6 +155,8 @@ class NamedPrompt(BaseModel):
 
 @activity.defn
 async def validate_test_sandbox(sandbox: SandboxConfig) -> None:
+    if sandbox.docker_image == "stuck":
+        await asyncio.Future()
     if not sandbox.gpus or sandbox.sandbox_files_uri is None:
         return
     uri = urlsplit(sandbox.sandbox_files_uri)
@@ -182,7 +184,10 @@ class ExperimentTestAgent:
             if sandbox.memory_mb is not None and sandbox.memory_mb > 8192:
                 raise UnsupportedSandbox("needs more than 8 GB of memory")
             await workflow.execute_activity(
-                validate_test_sandbox, sandbox, start_to_close_timeout=timedelta(seconds=5)
+                validate_test_sandbox,
+                sandbox,
+                start_to_close_timeout=timedelta(seconds=5),
+                retry_policy=RetryPolicy(maximum_attempts=1),
             )
 
     @agent.accepts
@@ -1953,6 +1958,7 @@ async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_en
                 "stall",
                 "[agent]\ntimeout_sec = 2\n[environment]\nbuild_timeout_sec = 3\n",
             ),
+            "sandbox": ("alpha", '[environment]\ndocker_image = "stuck"\n'),
             "suite": (
                 "alpha",
                 '[eval]\nsuite = "SlowExperimentEvals"\n[verifier]\ntimeout_sec = 4\n',
@@ -1972,6 +1978,9 @@ async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_en
     assert outcomes["agent-and-build"].error == (
         "Agent exceeded its 10s execution timeout (3s to build its sandbox, 2s to run and 5s shutdown grace)"
     )
+    # An Activity that ran out of time is not the agent running out of its own.
+    assert isinstance(outcomes["sandbox"], TrialAgentFailed)
+    assert outcomes["sandbox"].error.startswith("TimeoutError: ")
     assert isinstance(outcomes["suite"], TrialEvalFailed)
     assert outcomes["suite"].error == "Eval suite exceeded its 4s timeout"
 
@@ -2025,6 +2034,39 @@ async def test_dataset_checks_and_runs_each_suite_on_the_queue_it_is_given(exper
         suite, eval_queue = suites[trial.trial.task_id]
         assert evaluation.task_queue == eval_queue
         assert evaluation.workflow_type == suite.__name__
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_queue_for_a_suite_no_dataset_task_uses_fails_preparation(experiment_env, tmp_path):
+    _write_dataset(tmp_path, {"valid": ("alpha", "")})
+    request = _dataset_request(tmp_path.as_uri())
+    request.eval_task_queues["RemoteQueueEvals"] = "remote-evals"
+    async with _dataset_worker(experiment_env, "dataset-unused-queue", ExperimentTestEvals):
+        unused = await _preparation_failure(experiment_env, request, "dataset-unused-queue")
+    # A task that failed to load may be the one that uses the suite.
+    _write_dataset(tmp_path, {"broken": ("alpha", "[eval]\nsuite = false\n")})
+    async with _dataset_worker(experiment_env, "dataset-broken-queue", ExperimentTestEvals):
+        broken = await _preparation_failure(experiment_env, request, "dataset-broken-queue")
+
+    assert unused == "eval_task_queues names suites no task uses: RemoteQueueEvals"
+    assert broken.startswith("1 of 2 tasks cannot run\nTask 'broken': ")
+    assert "eval_task_queues" not in broken
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_suite_queue_with_no_worker_fails_preparation(experiment_env, tmp_path):
+    _write_dataset(tmp_path, {"valid": ("alpha", "")})
+    request = _dataset_request(
+        tmp_path.as_uri(), default_eval_task_queue="nobody", load_timeout_seconds=1
+    )
+    queue = "dataset-no-suite-worker"
+    async with _dataset_worker(experiment_env, queue):
+        message = await _preparation_failure(experiment_env, request, queue)
+
+    assert message.startswith(
+        "1 of 1 tasks cannot run\n"
+        "Task 'valid': eval suite 'ExperimentTestEvals': cannot run on queue 'nobody': TimeoutError: "
+    )
 
 
 def test_dataset_builder_routes_the_default_suite_by_default_eval_task_queue():
@@ -2101,7 +2143,7 @@ async def test_a_loader_is_not_called_with_data_of_another_type(experiment_env):
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp_path):
+async def test_each_load_attempt_gets_the_whole_load_timeout(experiment_env, tmp_path):
     (tmp_path / "instruction.md").write_text("alpha", encoding="utf-8")
     calls = []
 
@@ -2110,6 +2152,7 @@ async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp
             calls.append(call)
             if calls.count(call) == 1:
                 await asyncio.Future()
+            await asyncio.sleep(1)
 
         async def read_dataset(self, ref):
             await self._stick_once("read")
@@ -2120,7 +2163,7 @@ async def test_a_load_attempt_that_never_finishes_is_retried(experiment_env, tmp
             return await super().load_task(ref)
 
     queue = "dataset-stuck-loads"
-    request = _dataset_request(tmp_path.as_uri(), load_timeout_seconds=6)
+    request = _dataset_request(tmp_path.as_uri(), load_timeout_seconds=2)
     async with _dataset_worker(
         experiment_env, queue, ExperimentTestEvals, loader=StuckOnceLoader()
     ):

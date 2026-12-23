@@ -1,6 +1,6 @@
-from typing import Any, Generic, cast
+from typing import Any, Generic, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from typing_extensions import TypeVar
 
 from temporal_agent_kit.sandbox import SandboxConfig
@@ -53,6 +53,12 @@ class AgentTaskSettings(BaseModel):
     user: str | int | None = None
     network_mode: str | None = None
     allowed_hosts: list[str] | None = None
+
+    @model_validator(mode="after")
+    def validate_network(self) -> Self:
+        if self.allowed_hosts is not None and self.network_mode is None:
+            raise ValueError("allowed_hosts requires a network_mode")
+        return self
 
 
 class VerifierTaskSettings(BaseModel):

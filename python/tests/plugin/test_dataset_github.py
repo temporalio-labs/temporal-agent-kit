@@ -208,6 +208,12 @@ async def test_a_missing_folder_is_reported(repository):
         await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
 
 
+async def test_a_missing_dataset_toml_is_reported_when_the_uri_names_it(repository):
+    repository.files = {"evals/food/instruction.md": b"Hello."}
+    with pytest.raises(ValueError, match="file was not found: .*/evals/dataset.toml"):
+        await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals/dataset.toml"))
+
+
 async def test_requires_a_pinned_revision():
     with pytest.raises(ValueError, match="full commit SHA"):
         await GitHubDatasetLoader().read_dataset(DatasetRef(uri="github://example/datasets@main/x"))

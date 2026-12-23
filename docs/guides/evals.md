@@ -545,7 +545,7 @@ cpus = 2
 | `task.toml` table | Fields |
 | --- | --- |
 | `[eval]` | `suite` and `params`. Any other field is an error. |
-| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, which go in the [sandbox](#provision-a-trial-sandbox). Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
+| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, which go in the [sandbox](#provision-a-trial-sandbox). `allowed_hosts` needs a `network_mode`. Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
 | `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `network_mode` and `allowed_hosts`. Other fields reach the agent as they are. |
 
@@ -562,9 +562,11 @@ for gets `trial_timeout_seconds`.
 The experiment loads and checks every task before its first trial. A task with no instruction,
 invalid suite params, a suite its queue's worker does not register, or no suite at all fails the
 experiment with one `DatasetPreparationFailed` that names every task at fault. So does a task that
-fills a startup field, `sandbox` included, that one of the variants sets too.
-`load_timeout_seconds` limits reading the dataset, loading each task, and checking each suite's
-params; it defaults to 300.
+fills a startup field, `sandbox` included, that one of the variants sets too, and a task queue given
+for a suite that no task uses.
+
+`load_timeout_seconds` limits each attempt to read the dataset, load a task, or check a suite's
+params. It defaults to 100, and each is tried up to three times.
 
 #### Tasks the agent cannot run
 

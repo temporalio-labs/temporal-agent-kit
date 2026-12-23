@@ -112,8 +112,8 @@ Task 'no-text': InvalidExperimentTask: instruction.md must contain an instructio
 ```
 
 A loader raises `ValueError`, `FileNotFoundError` or `OverflowError` for something a retry can't
-fix. Anything else is tried three times within `load_timeout_seconds`. A stop is accepted while
-tasks load.
+fix. Anything else is tried up to three times, each limited by `load_timeout_seconds`. A stop is
+accepted while tasks load.
 
 ### What history holds
 

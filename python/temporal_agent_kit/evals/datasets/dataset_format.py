@@ -35,23 +35,22 @@ class _DatasetToml(BaseModel):
 
 def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifest:
     """Read dataset metadata and task references relative to the dataset root."""
-    with _errors_name(source):
+    with _prefix_errors(source):
         settings = _DatasetToml.model_validate(tomllib.loads(raw.decode("utf-8")))
+        tasks = []
+        for entry in settings.tasks:
+            folder = entry.name.rsplit("/", 1)[-1]
+            if folder in {"", ".", ".."}:
+                raise ValueError(f"Invalid task name {entry.name!r}")
+            path = PurePosixPath(entry.path or folder)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
+            tasks.append(TaskRef(id=entry.name, uri=path.as_posix()))
         return DatasetManifest(
             name=settings.dataset.name or default_name,
             version=settings.dataset.version,
-            tasks=tuple(map(_task_ref, settings.tasks)),
+            tasks=tuple(tasks),
         )
-
-
-def _task_ref(entry: _TaskEntry) -> TaskRef:
-    folder = entry.name.rsplit("/", 1)[-1]
-    if folder in {"", ".", ".."}:
-        raise ValueError(f"Invalid task name {entry.name!r}")
-    path = PurePosixPath(entry.path or folder)
-    if path.is_absolute() or ".." in path.parts:
-        raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
-    return TaskRef(id=entry.name, uri=path.as_posix())
 
 
 def parse_task(
@@ -62,7 +61,7 @@ def parse_task(
     text = instruction.decode("utf-8")
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
-    with _errors_name("task.toml"):
+    with _prefix_errors("task.toml"):
         settings = tomllib.loads(settings_toml.decode("utf-8"))
         task = Task.model_validate({**settings, "id": task_id, "instruction": text})
     if task.environment is None and sandbox_files_uri is None:
@@ -74,8 +73,8 @@ def parse_task(
 
 
 @contextmanager
-def _errors_name(source: str) -> Iterator[None]:
-    """Report a ``ValueError`` as ``source`` and, for a validation error, each invalid field."""
+def _prefix_errors(source: str) -> Iterator[None]:
+    """Start the message of a ``ValueError`` with ``source``, the file it is about."""
     try:
         yield
     except ValueError as exc:
