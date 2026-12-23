@@ -29,6 +29,11 @@ class SandboxConfig(BaseModel):
     storage_mb: int | None = Field(default=None, gt=0)
     # Named as in a task's ``[environment]`` table, where it comes from.
     build_timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # The user the agent's commands run as, by name or UID.
+    user: str | int | None = None
+    # The network access it has, such as "no-network", and the hosts an "allowlist" allows.
+    network_mode: str | None = None
+    allowed_hosts: list[str] | None = None
 
 
 class UnsupportedSandbox(ApplicationError):

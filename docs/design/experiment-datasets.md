@@ -73,10 +73,11 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 - **`dataset` says what to run, `task_input` how this agent takes it.** The builder reads
   `task_input` from the agent class: the handler, the one string field of its input, and the
   fields of its init data.
-- **A task's settings reach the agent in `AgentConfig`.** `sandbox` is its `[environment]`, and
-  `user`, `network_mode`, `allowed_hosts` and `timeout_sec` are its `[agent]` table. None is
-  specific to evals.
-- **A dataset's own `[agent]` fields fill the agent's init data by name.** An agent built for
+- **A task's sandbox reaches the agent in its init data**, in a field named `sandbox`. It is a
+  `SandboxConfig` with the task's `[environment]`. The `user`, `network_mode` and `allowed_hosts` in
+  `[agent]` describe the sandbox too, so they go in it, and replace the `[environment]`'s as they do
+  in Harbor. A production agent takes its sandbox the same way.
+- **A dataset's other `[agent]` fields fill the agent's init data by name.** An agent built for
   production needs no field that only an experiment sets. A field the agent doesn't have is ignored,
   so the dataset still runs with any agent. One that a variant also sets is an error.
 - **The agent decides which settings matter.** It applies, ignores or refuses each one. The
@@ -153,7 +154,8 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 | The handler in the dataset | Ties the dataset to one agent's method names. |
 | Failing the experiment on a task the agent can't run | One GPU task would keep every agent without a GPU from running the rest. |
 | Scoring such a task as a failure | Mixes what the agent can't be given with what it got wrong. |
-| The sandbox in the agent's init data | Every agent would have to declare the same field. |
+| The sandbox and `[agent]` settings on `AgentConfig` | `AgentConfig` holds only what every agent supports, and many have no sandbox. The cost of init data is that an agent has to name its field `sandbox`. |
+| Telling the agent its `timeout_sec` | It can read `workflow.info().execution_timeout`, which Temporal enforces. |
 | All of `[agent]` in one init data field | A production agent would carry a field that only experiments set. |
 | A default suite in `dataset.toml` | Datasets made elsewhere don't have one, so the builder needs a default anyway. The cost is that two experiments can score one dataset differently; each one's input records its default suite. |
 
@@ -175,7 +177,7 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 - **A digest for folders.** Two results from the same folder can't be told apart when its files
   changed in between. History holds the instructions but not the contents of `environment/`. A
   digest over the task folders would close this for every loader.
-- **An agent per variant** (FE-1827). `task_input` would move to the variant with `agent`, and a
+- **An agent per variant.** `task_input` would move to the variant with `agent`, and a
   task could be unsupported for one variant and not another.
 - **Sandbox teardown.** Evaluators open the sandbox after the agent closes, so the agent can't stop
   it. [#389](https://github.com/temporalio-labs/temporal-agent-kit/pull/389) proposes a hook that

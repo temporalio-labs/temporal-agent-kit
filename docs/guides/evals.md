@@ -545,9 +545,9 @@ cpus = 2
 | `task.toml` table | Fields |
 | --- | --- |
 | `[eval]` | `suite` and `params`. Any other field is an error. |
-| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, for [the agent to apply](#apply-a-tasks-settings). Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
+| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, which go in the [sandbox](#provision-a-trial-sandbox). Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
 | `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
-| `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb` and `build_timeout_sec`. Other fields reach the agent as they are. |
+| `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `network_mode` and `allowed_hosts`. Other fields reach the agent as they are. |
 
 Harbor's other tables, such as `[metadata]`, and its other `[verifier]` fields are ignored.
 
@@ -562,7 +562,7 @@ for gets `trial_timeout_seconds`.
 The experiment loads and checks every task before its first trial. A task with no instruction,
 invalid suite params, a suite its queue's worker does not register, or no suite at all fails the
 experiment with one `DatasetPreparationFailed` that names every task at fault. So does a task that
-sets a startup field one of the variants sets too.
+fills a startup field, `sandbox` included, that one of the variants sets too.
 `load_timeout_seconds` limits reading the dataset, loading each task, and checking each suite's
 params; it defaults to 300.
 
@@ -574,12 +574,15 @@ tasks run. The agent decides this, by [raising `UnsupportedSandbox`](#provision-
 during setup.
 
 The experiment does not check that an agent applies a task's settings. An agent that ignores a
-sandbox it was asked for runs the task without one, and is scored on the result.
+sandbox it was asked for, or has no `sandbox` startup field, runs the task without one, and is scored
+on the result.
 
 ### Provision a trial sandbox
 
-For a dataset task with an `[environment]`, the experiment sets `AgentConfig.sandbox` to a
-`SandboxConfig` with the trial's UUID as its `sandbox_id`.
+Give the agent's startup model a field named `sandbox`. For a dataset task that needs a sandbox, the
+experiment fills it with a `SandboxConfig` that has the trial's UUID as its `sandbox_id`. A production
+caller can set the same field. Give the model's other fields defaults, or set them in every variant's
+`start_data`: a task's sandbox alone is enough to send the agent startup data.
 
 Provision it in `@agent.setup`, and raise `UnsupportedSandbox` there, or in an Activity it calls,
 for one the agent cannot provide:
@@ -587,11 +590,17 @@ for one the agent cannot provide:
 ```python
 from datetime import timedelta
 
+from pydantic import BaseModel
 from temporalio import activity, workflow
 
 from temporal_agent_kit import agent
 from temporal_agent_kit.agent_protocol import AgentConfig
 from temporal_agent_kit.sandbox import SandboxConfig, UnsupportedSandbox
+
+
+class StartupData(BaseModel):
+    model: str = "gpt-4o-mini"
+    sandbox: SandboxConfig | None = None
 
 
 @activity.defn
@@ -604,8 +613,8 @@ async def provision(sandbox: SandboxConfig) -> None:
 @agent.defn
 class SupportAgent:
     @agent.init
-    def __init__(self, config: AgentConfig) -> None:
-        self._sandbox = config.sandbox
+    def __init__(self, config: AgentConfig, data: StartupData | None = None) -> None:
+        self._sandbox = data.sandbox if data is not None else None
 
     @agent.setup
     async def setup(self) -> None:
@@ -619,23 +628,25 @@ Any other error in setup is an `agent_failed` trial, which counts as a failure. 
 same sandbox by `evaluation.trial_uuid`, after the agent has closed, so keep it until they are
 done.
 
-### Apply a task's settings
+The `SandboxConfig` holds the task's `[environment]`, with these `[agent]` settings on top:
 
-A task's other settings are in the agent's `AgentConfig` too, each `None` when the task sets none:
+| `[agent]` field | In the `SandboxConfig` |
+| --- | --- |
+| `user` | The user to run commands as, by name or UID. |
+| `network_mode`, `allowed_hosts` | The network access to have. A `network_mode` in `[agent]` replaces both of the `[environment]`'s. |
 
-| Field | From | Meaning |
-| --- | --- | --- |
-| `sandbox` | `[environment]` | The sandbox to work in. Fields `SandboxConfig` does not name are in its `model_extra`. |
-| `user` | `[agent]` | The sandbox user to run as, by name or UID. |
-| `network_mode`, `allowed_hosts` | `[agent]` | The network access to have while running. They replace the ones in `sandbox`. |
-| `timeout_sec` | `[agent]` | How long the agent may run. The experiment enforces it, so the agent only needs it to pace itself. |
+A setting the task leaves out is `None`, and a field `SandboxConfig` does not name is in its
+`model_extra`. Raise `UnsupportedSandbox` for a setting the agent must not run without.
 
-Raise `UnsupportedSandbox` in setup for a setting the agent must not run without.
+`timeout_sec` is not passed on: the experiment enforces it as the agent's Temporal execution timeout,
+which also covers building the sandbox and closing. An agent that paces itself can read that limit
+from `workflow.info().execution_timeout`.
 
 ### Set an agent's startup data from a task
 
-A dataset can put fields of its own in `[agent]`. Each one fills the field of the same name in the
-agent's startup model, so the agent needs nothing specific to experiments:
+Besides the settings above, a dataset can put fields of its own in `[agent]`. Each one fills the
+field of the same name in the agent's startup model, so the agent needs nothing specific to
+experiments:
 
 ```toml
 # task.toml

@@ -21,8 +21,6 @@ from pydantic import (
     model_validator,
 )
 
-from temporal_agent_kit.sandbox import SandboxConfig
-
 # ---------------------------------------------------------------------------
 # Protocol constants — workflow must use these exact names
 # ---------------------------------------------------------------------------
@@ -784,22 +782,6 @@ class AgentConfig(BaseModel):
     first ``send_agent_message``: it opens turn 1 and goes through the same checks. This is for
     a starter that can only start a workflow, such as a Temporal Schedule. A message that the
     agent refuses fails the workflow, since there is no sender to give the refusal to.
-
-    The fields below describe the environment the caller wants the agent to work in. The runner
-    applies none of them: the agent reads them in its ``@agent.init`` and applies the ones it
-    supports. One it must not run without, it refuses by raising ``UnsupportedSandbox`` in
-    ``@agent.setup``. An experiment sets them from each dataset task.
-
-    ``sandbox`` — the sandbox to work in (see :class:`~temporal_agent_kit.sandbox.SandboxConfig`).
-
-    ``user`` — the user to run commands as in the sandbox, by name or UID.
-
-    ``network_mode``, ``allowed_hosts`` — the network access to have while running, such as
-    ``"no-network"``, and the hosts an ``"allowlist"`` allows. They replace the ones in
-    ``sandbox``.
-
-    ``timeout_sec`` — how long the agent has to run, so that it can pace itself. The caller
-    enforces it.
     """
 
     model_config = ConfigDict(ser_json_temporal="seconds")
@@ -810,11 +792,6 @@ class AgentConfig(BaseModel):
     close_after_idle: timedelta | None = None
     stream_model_deltas: bool | None = None
     initial_message: AgentMessage | None = None
-    sandbox: SandboxConfig | None = None
-    user: str | int | None = None
-    network_mode: str | None = None
-    allowed_hosts: list[str] | None = None
-    timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @field_validator("close_after_idle")
     @classmethod

@@ -51,7 +51,6 @@ from temporal_agent_kit.evals.agent_experiment_events import (
 from temporal_agent_kit.evals.datasets import (
     LOAD_DATASET_TASK_ACTIVITY,
     READ_DATASET_ACTIVITY,
-    AgentTaskSettings,
     DatasetManifest,
     DatasetRef,
     Task,
@@ -63,7 +62,7 @@ from temporal_agent_kit.evals.eval_workflow import (
     EvalSuiteResult,
     _error_message,
 )
-from temporal_agent_kit.evals.suite_params import _fill_trial_uuid
+from temporal_agent_kit.evals.suite_params import TRIAL_UUID, _fill_trial_uuid
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn
 from temporal_agent_kit.evals.trial_usage import TrialUsage, price_usage
 from temporal_agent_kit.sandbox import UNSUPPORTED_SANDBOX_ERROR, SandboxConfig
@@ -134,7 +133,8 @@ class AgentTaskInput(BaseModel):
     handler: str = Field(min_length=1)
     # The field of the handler's input that takes the task's instruction.
     instruction_field: str = Field(min_length=1)
-    # The fields of the agent's init data, which a task's own ``[agent]`` fields can fill.
+    # The fields of the agent's init data. A task fills ``sandbox`` with the one it needs, and others
+    # with its own ``[agent]`` fields.
     init_data_fields: list[str] = []
 
 
@@ -342,8 +342,6 @@ class _TrialTimeouts:
 class _RunnableTask:
     data: ExperimentTask
     timeouts: _TrialTimeouts
-    sandbox: SandboxConfig | None = None
-    agent: AgentTaskSettings = AgentTaskSettings()
     # What the task adds to the variant's ``start_data``.
     start_data: dict[str, JsonValue] = field(default_factory=dict)
 
@@ -540,13 +538,24 @@ class AgentExperiment:
                 for name, value in (task.agent.model_extra or {}).items()
                 if name in task_input.init_data_fields
             }
+            sandbox_settings: dict[str, Any] = {}
+            if task.agent.user is not None:
+                sandbox_settings["user"] = task.agent.user
+            if task.agent.network_mode is not None:
+                sandbox_settings["network_mode"] = task.agent.network_mode
+                sandbox_settings["allowed_hosts"] = task.agent.allowed_hosts
+            if "sandbox" in task_input.init_data_fields and (task.environment or sandbox_settings):
+                sandbox = (task.environment or SandboxConfig()).model_copy(
+                    update={**sandbox_settings, "sandbox_id": TRIAL_UUID}
+                )
+                start_data["sandbox"] = sandbox.model_dump(mode="json", exclude_none=True)
             for name in start_data:
                 variants = [
                     repr(variant.id) for variant in request.variants if name in (variant.start_data or {})
                 ]
                 if variants:
                     problems[task.id].append(
-                        f"sets agent.{name}, but the start_data of these variants sets it too: "
+                        f"fills the start_data field {name!r}, which these variants set too: "
                         f"{', '.join(variants)}"
                     )
             tasks.append(
@@ -559,8 +568,6 @@ class AgentExperiment:
                         eval_params=task.eval.params,
                     ),
                     timeouts,
-                    task.environment,
-                    task.agent,
                     start_data,
                 )
             )
@@ -656,10 +663,7 @@ class AgentExperiment:
         trial: _Trial,
         runnable: _RunnableTask,
     ) -> None:
-        task, timeouts, settings = runnable.data, runnable.timeouts, runnable.agent
-        sandbox = runnable.sandbox
-        if sandbox is not None:
-            sandbox = sandbox.model_copy(update={"sandbox_id": trial.ref.trial_uuid})
+        task, timeouts = runnable.data, runnable.timeouts
         handle: workflow.ChildWorkflowHandle[Any, Any] | None = None
         # How far the trial got: its agent once started, the same once its turn completed, its
         # suite once started, and the suite's result.
@@ -675,17 +679,12 @@ class AgentExperiment:
                         close_after_idle=timedelta(milliseconds=100),
                         stream_model_deltas=request.stream_model_deltas,
                         initial_message=AgentMessage(type=task.handler, payload=task.payload),
-                        sandbox=sandbox,
-                        user=settings.user,
-                        network_mode=settings.network_mode,
-                        allowed_hosts=settings.allowed_hosts,
-                        timeout_sec=settings.timeout_sec,
                     )
                 ]
                 start_data = trial.variant.start_data
                 if start_data is not None or runnable.start_data:
-                    filled = _fill_trial_uuid(start_data or {}, trial.ref.trial_uuid)
-                    args.append({**cast(dict[str, JsonValue], filled), **runnable.start_data})
+                    start_data = {**(start_data or {}), **runnable.start_data}
+                    args.append(_fill_trial_uuid(start_data, trial.ref.trial_uuid))
                 handle = await workflow.start_child_workflow(
                     request.agent,
                     args=args,

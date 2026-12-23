@@ -65,19 +65,19 @@ class TaskEval(BaseModel):
 class AgentTaskSettings(BaseModel):
     """How to run the agent on a task: ``[agent]`` in its ``task.toml``.
 
-    The experiment enforces ``timeout_sec``, and passes every field here to the agent in the
-    ``AgentConfig`` field of the same name. Extra fields are the dataset's own: each fills the field
-    of that name in the agent's init data, and is ignored by an agent that has none."""
+    The experiment enforces ``timeout_sec``, and puts the user and network settings in the sandbox it
+    passes to the agent. Extra fields are the dataset's own: each fills the field of that name in the
+    agent's init data, and is ignored by an agent that has none."""
 
     model_config = ConfigDict(extra="allow", frozen=True, strict=True)
     __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
 
     # How long it may run. ``None`` for the experiment's trial timeout.
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    # The sandbox user it runs as, by name or UID.
+    # The sandbox user its commands run as, by name or UID.
     user: str | int | None = None
     # The network access it has while it runs, such as "no-network", and the hosts an "allowlist"
-    # allows. Harbor applies these over the ones in ``[environment]``.
+    # allows. As in Harbor, a mode here replaces both settings in ``[environment]``.
     network_mode: str | None = None
     allowed_hosts: list[str] | None = None
 
@@ -104,7 +104,8 @@ class Task(BaseModel):
     id: str = Field(min_length=1)
     instruction: str = Field(min_length=1)
     eval: TaskEval = TaskEval()
-    # The sandbox it needs. ``None`` for a task that needs none.
+    # The sandbox it needs, for the ``sandbox`` field of the agent's init data. ``None`` for a task
+    # that needs none.
     environment: SandboxConfig | None = None
     agent: AgentTaskSettings = AgentTaskSettings()
     verifier: VerifierTaskSettings = VerifierTaskSettings()
