@@ -3,13 +3,11 @@ load("//bazel:agents.bzl", "agent_kit_agent", "agent_kit_agent_registry", "agent
 load("//bazel:binary.bzl", "agent_kit_module_binary")
 
 # gazelle:exclude dataset
-# gazelle:exclude verifier
 
 filegroup(
     name = "benchmark",
     srcs = glob([
         "dataset/**",
-        "verifier/**",
     ]),
 )
 
@@ -20,7 +18,6 @@ agent_kit_module_binary(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
-        ":evaluators",
         ":modal_sandbox",
         ":workflow",
         "//python/temporal_agent_kit:plugin",
@@ -28,21 +25,6 @@ agent_kit_module_binary(
         "//python/temporal_agent_kit/evals:agent_experiment",
         "@pypi//modal",
         "@pypi//pydantic_ai_slim",
-        "@pypi//temporalio",
-    ],
-)
-
-py_library(
-    name = "evaluators",
-    srcs = ["evaluators.py"],
-    data = [":benchmark"],
-    imports = ["../.."],
-    visibility = ["//python:__subpackages__"],
-    deps = [
-        ":modal_sandbox",
-        "//python/temporal_agent_kit:agent",
-        "//python/temporal_agent_kit/evals:__init__",
-        "@pypi//modal",
         "@pypi//temporalio",
     ],
 )
@@ -58,24 +40,24 @@ agent_kit_agent(
 )
 
 agent_kit_eval_suite(
-    name = "CargoFlightDispatchEvals",
-    description = "Runs the Cargo Flight Dispatch checks in the agent's sandbox.",
-    key = "cargo-flight-dispatch-evals",
-    label = "Cargo Flight Dispatch grader",
-    suite = "examples.terminal_bench.evaluators:CargoFlightDispatchEvals",
+    name = "RunTaskTests",
+    description = "Runs the task's own verifier in the agent's sandbox.",
+    key = "run-task-tests",
+    label = "Task tests",
+    suite = "temporal_agent_kit.evals.task_test_suite:RunTaskTests",
     task_queue = "cargo-verifier",
-    deps = [":evaluators"],
+    deps = ["//python/temporal_agent_kit/evals:task_test_suite"],
 )
 
 agent_kit_agent_registry(
     name = "agents",
     srcs = [
-        "CargoFlightDispatchEvals.schema.json",
         "CodingAgent.schema.json",
+        "RunTaskTests.schema.json",
         "agents.toml",
     ],
     agents = [":CodingAgent"],
-    eval_suites = [":CargoFlightDispatchEvals"],
+    eval_suites = [":RunTaskTests"],
 )
 
 py_library(

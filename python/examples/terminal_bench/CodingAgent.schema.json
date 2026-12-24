@@ -77,7 +77,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/JsonValue"
       },
-      "description": "``None`` leaves a setting to the agent. Extra fields are kept, for options only some agents\nunderstand.",
+      "description": "The sandbox an agent should create for itself. ``None`` leaves a setting to the agent. Extra\nfields are kept, for options only some agents understand.",
       "properties": {
         "sandbox_id": {
           "anyOf": [
