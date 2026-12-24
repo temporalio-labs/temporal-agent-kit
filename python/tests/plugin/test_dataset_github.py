@@ -31,6 +31,8 @@ class GitHub:
         self.modes: dict[str, str] = {}
         self.listed: list[str] = []
         self.raw_reads: list[str] = []
+        # Each listed folder's path, by the SHA it was listed with.
+        self.folders: dict[str, str] = {}
 
     def urlopen(self, url: str, timeout: float) -> io.BytesIO:
         if url.startswith(RAW):
@@ -40,8 +42,12 @@ class GitHub:
             if data is None:
                 raise HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
             return io.BytesIO(data)
-        assert url.startswith(API) and url.endswith("?recursive=1")
-        folder = unquote(url.removeprefix(API).removesuffix("?recursive=1").removeprefix(":"))
+        assert url.endswith("?recursive=1")
+        tree = url.removesuffix("?recursive=1")
+        if tree.startswith(API):
+            folder = unquote(tree.removeprefix(API).removeprefix(":"))
+        else:
+            folder = self.folders[tree.removeprefix(API.removesuffix(REVISION))]
         self.listed.append(folder)
         prefix = f"{folder}/" if folder else ""
         entries: dict[str, dict[str, str]] = {}
@@ -52,7 +58,9 @@ class GitHub:
             parts = relative.split("/")
             for depth in range(1, len(parts)):
                 parent = "/".join(parts[:depth])
-                entries[parent] = {"path": parent, "type": "tree", "mode": "040000", "sha": "tree"}
+                sha = hashlib.sha1(f"tree {prefix}{parent}".encode()).hexdigest()
+                self.folders[sha] = f"{prefix}{parent}"
+                entries[parent] = {"path": parent, "type": "tree", "mode": "040000", "sha": sha}
             sha = hashlib.sha1(f"blob {len(body)}\0".encode() + body).hexdigest()
             entries[relative] = {
                 "path": relative, "type": "blob", "mode": self.modes.get(path, "100644"), "sha": sha
@@ -217,3 +225,71 @@ async def test_a_missing_dataset_toml_is_reported_when_the_uri_names_it(reposito
 async def test_requires_a_pinned_revision():
     with pytest.raises(ValueError, match="full commit SHA"):
         await GitHubDatasetLoader().read_dataset(DatasetRef(uri="github://example/datasets@main/x"))
+
+
+TASK_FILES = {
+    "evals/food/instruction.md": b"Hello.",
+    "evals/food/task.toml": b"[verifier]\ntimeout_sec = 9\n",
+    "evals/food/tests/test.sh": b"#!/bin/sh\n",
+    "evals/food/tests/data/odd name.json": b"{}",
+    "evals/food/solution/solve.sh": b"SECRET",
+}
+
+
+async def test_a_tasks_tests_are_downloaded_once_for_all_its_trials(repository, tmp_path):
+    repository.files = TASK_FILES
+    repository.modes = {"evals/food/tests/test.sh": "100755"}
+    loader = GitHubDatasetLoader()
+    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    [ref] = manifest.tasks
+    assert (await _load(ref)).has_tests
+    folders = [tmp_path / str(n) for n in range(3)]
+    for folder in folders:
+        folder.mkdir()
+
+    await asyncio.gather(*(loader.download_task(ref, folder) for folder in folders))
+
+    for folder in folders:
+        assert {
+            path.relative_to(folder).as_posix(): path.read_bytes()
+            for path in folder.rglob("*")
+            if path.is_file()
+        } == {
+            path.removeprefix("evals/food/"): repository.files[path]
+            for path in list(TASK_FILES)[1:4]
+        }
+        assert (folder / "tests" / "test.sh").stat().st_mode & 0o111
+        assert not (folder / "tests" / "data" / "odd name.json").stat().st_mode & 0o111
+    assert repository.listed == ["evals", "evals/food/tests"]
+    assert repository.raw_reads.count("evals/food/tests/test.sh") == 1
+
+
+async def test_a_failed_download_of_tests_leaves_no_partial_copy(repository, tmp_path):
+    repository.files = TASK_FILES
+    repository.served = {"evals/food/tests/data/odd name.json": b"Something else."}
+    loader = GitHubDatasetLoader()
+    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    [ref] = manifest.tasks
+
+    with pytest.raises(ValueError, match="differs from the pinned commit"):
+        await loader.download_task(ref, tmp_path)
+    assert not (tmp_path / "tests").exists()
+
+    repository.served = {}
+    await loader.download_task(ref, tmp_path)
+    assert (tmp_path / "tests" / "data" / "odd name.json").read_bytes() == b"{}"
+
+
+async def test_a_task_without_a_test_script_has_no_tests(repository, tmp_path):
+    repository.files = {
+        "evals/food/instruction.md": b"Hello.",
+        "evals/food/task.toml": b"has_tests = true\n",
+        "evals/food/tests/README.md": b"",
+    }
+    loader = GitHubDatasetLoader()
+    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
+    [ref] = manifest.tasks
+
+    assert not (await _load(ref)).has_tests
+    with pytest.raises(ValueError, match="tests/test.sh is missing"):
+        await loader.download_task(ref, tmp_path)

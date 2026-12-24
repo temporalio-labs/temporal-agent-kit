@@ -1,6 +1,6 @@
 """Dataset loader interface and model exports."""
 
-from temporal_agent_kit.evals.datasets.loader import DatasetLoader
+from temporal_agent_kit.evals.datasets.loader import DatasetLoader, TaskTestsLoader
 from temporal_agent_kit.evals.datasets.models import (
     AgentTaskSettings,
     DatasetManifest,
@@ -27,5 +27,6 @@ __all__ = [
     "Task",
     "TaskEval",
     "TaskRef",
+    "TaskTestsLoader",
     "VerifierTaskSettings",
 ]

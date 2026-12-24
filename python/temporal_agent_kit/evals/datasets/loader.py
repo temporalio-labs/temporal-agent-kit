@@ -1,6 +1,7 @@
 """Interface for loading experiment datasets."""
 
-from typing import Protocol
+from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from temporal_agent_kit.evals.datasets.models import (
     DatasetManifest,
@@ -25,3 +26,14 @@ class DatasetLoader(Protocol[LoaderData]):
     async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[LoaderData]: ...
 
     async def load_task(self, ref: TaskRef[LoaderData]) -> Task: ...
+
+
+@runtime_checkable
+class TaskTestsLoader(DatasetLoader[LoaderData], Protocol[LoaderData]):
+    """A ``DatasetLoader`` that can also fetch the tests ``RunTaskTests`` runs, for tasks it loads
+    with ``has_tests`` set."""
+
+    async def download_task(self, ref: TaskRef[LoaderData], folder: Path) -> None:
+        """Write the task's ``task.toml``, if it has one, and its ``tests/`` into ``folder``, which
+        exists and is empty. Raise as ``load_task`` does."""
+        ...

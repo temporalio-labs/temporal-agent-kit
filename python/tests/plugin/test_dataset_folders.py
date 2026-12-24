@@ -225,3 +225,31 @@ async def test_task_settings_must_be_a_regular_file(tmp_path):
 
     with pytest.raises(ValueError, match="task.toml must be a regular file"):
         await _load_only_task(tmp_path)
+
+
+async def test_only_a_tasks_settings_and_tests_are_downloaded(tmp_path):
+    folder = _task(tmp_path / "dataset", "food", settings="[verifier]\ntimeout_sec = 9\n")
+    (folder / "solution").mkdir()
+    (folder / "tests" / "data").mkdir(parents=True)
+    (folder / "tests" / "data" / "a.json").write_text("{}", encoding="utf-8")
+    (folder / "tests" / "test.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    (folder / "tests" / "test.sh").chmod(0o755)
+    loader = FolderDatasetLoader()
+    [ref] = (await loader.read_dataset(DatasetRef(uri=(tmp_path / "dataset").as_uri()))).tasks
+    target = tmp_path / "target"
+    target.mkdir()
+
+    assert (await loader.load_task(ref)).has_tests
+    await loader.download_task(ref, target)
+
+    assert sorted(path.relative_to(target).as_posix() for path in target.rglob("*")) == [
+        "task.toml", "tests", "tests/data", "tests/data/a.json", "tests/test.sh"
+    ]
+    assert (target / "tests" / "test.sh").stat().st_mode & 0o111
+
+
+async def test_a_task_without_a_test_script_has_no_tests(tmp_path):
+    folder = _task(tmp_path, "food", settings="has_tests = true\n")
+    (folder / "tests").mkdir()
+
+    assert not (await _load_only_task(tmp_path)).has_tests

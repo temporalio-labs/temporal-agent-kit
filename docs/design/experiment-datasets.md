@@ -171,9 +171,6 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 
 ## Open questions
 
-- **Scoring with a task's own tests.** Harbor keeps each task's checks in its `tests/` folder. A suite
-  isn't told which task it scores or where that folder is, so one suite can't run them for a whole
-  dataset such as Terminal-Bench.
 - **A digest for folders.** Two results from the same folder can't be told apart when its files
   changed in between. History holds the instructions but not the contents of `environment/`. A
   digest over the task folders would close this for every loader.
@@ -193,6 +190,8 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 - `python/temporal_agent_kit/evals/eval_workflow.py`: `EvalSuiteActivities`, which checks params.
 - `python/temporal_agent_kit/evals/experiment_builder.py`: `DatasetExperimentBuilder`.
 - `python/temporal_agent_kit/evals/agent_experiment.py`: the wire input, loading, and trials.
+- `python/temporal_agent_kit/evals/task_test_suite.py`: `RunTaskTests`, which scores a task with its
+  own tests.
 - `python/temporal_agent_kit/sandbox.py`: `SandboxConfig` and `UnsupportedSandbox`.
 - Tests: `python/tests/plugin/test_agent_experiment.py`, `test_dataset_folders.py`,
   `test_dataset_github.py`.

@@ -1,6 +1,7 @@
 """Load experiment datasets from folders, named by absolute file URIs."""
 
 import asyncio
+import shutil
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -16,6 +17,12 @@ class FolderDatasetLoader:
 
     async def load_task(self, ref: TaskRef) -> Task:
         return await asyncio.to_thread(_load_task, ref)
+
+    async def download_task(self, ref: TaskRef, folder: Path) -> None:
+        source = _path(ref.uri)
+        if (source / "task.toml").exists():
+            await asyncio.to_thread(shutil.copy, source / "task.toml", folder)
+        await asyncio.to_thread(shutil.copytree, source / "tests", folder / "tests")
 
 
 def _path(uri: str) -> Path:
@@ -83,4 +90,10 @@ def _load_task(ref: TaskRef) -> Task:
         if not settings_path.is_file():
             raise ValueError(f"{settings_path} must be a regular file")
         settings = settings_path.read_bytes()
-    return parse_task(ref.id, instruction.read_bytes(), settings, sandbox_files_uri=sandbox_files_uri)
+    return parse_task(
+        ref.id,
+        instruction.read_bytes(),
+        settings,
+        sandbox_files_uri=sandbox_files_uri,
+        has_tests=(folder / "tests" / "test.sh").is_file(),
+    )

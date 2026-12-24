@@ -13,6 +13,9 @@ py_library(
         ":evaluators",
         ":experiment_builder",
         ":suite_params",
+        ":task_test_activities",
+        ":task_test_suite",
+        ":task_tests",
         ":trajectory_activities",
         ":trial_usage",
         "//python/temporal_agent_kit/evals/datasets:__init__",
@@ -41,6 +44,7 @@ py_library(
         ":agent_events",
         ":evaluators",
         ":suite_params",
+        ":task_tests",
         ":trajectory_activities",
         ":trial_usage",
         "//python/temporal_agent_kit/agent_protocol:__init__",
@@ -171,4 +175,43 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = ["@pypi//pydantic"],
+)
+
+py_library(
+    name = "task_test_activities",
+    srcs = ["task_test_activities.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":dataset_activities",
+        ":eval_workflow",
+        ":task_test_reports",
+        ":task_tests",
+        "//python/temporal_agent_kit/evals/datasets:__init__",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "task_tests",
+    srcs = ["task_tests.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":evaluators",
+        ":task_test_reports",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "task_test_suite",
+    srcs = ["task_test_suite.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":eval_workflow",
+        ":task_tests",
+    ],
 )

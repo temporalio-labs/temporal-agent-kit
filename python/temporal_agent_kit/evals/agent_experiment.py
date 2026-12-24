@@ -96,6 +96,9 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 """The Update that stops an experiment: see ``AgentExperiment.stop_experiment``."""
 
 _CLOSE_GRACE_SECONDS = 5
+# What a suite gets on top of a task's ``[verifier].timeout_sec``, which its test script can use up:
+# time to fetch the tests, open the sandbox and read the reports.
+_TASK_TESTS_SETUP_SECONDS = 300
 _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 _LOAD_RETRY = RetryPolicy(maximum_attempts=3)
 # The experiment passes each loader's data through as JSON; its load Activity gives it a type.
@@ -313,6 +316,8 @@ class _TrialTimeouts:
         sandbox_build = timedelta(seconds=build_seconds or 0)
         agent = timedelta(seconds=agent_seconds or 0) or trial
         evaluation = timedelta(seconds=eval_seconds or 0) or trial
+        if task and task.has_tests and eval_seconds:
+            evaluation += timedelta(seconds=_TASK_TESTS_SETUP_SECONDS)
         if build_seconds or agent_seconds or eval_seconds:
             trial = sandbox_build + agent + evaluation
         return cls(
@@ -552,12 +557,14 @@ class AgentExperiment:
                 )
             )
 
+        tasks_without_tests = [task.id for task in loaded if task and not task.has_tests]
+
         async def validate(suite: str, params: dict[str, dict[str, JsonValue] | None]) -> None:
             queue = request.eval_task_queue(suite) or workflow.info().task_queue
             try:
                 errors = await workflow.execute_activity(
                     VALIDATE_EVAL_SUITE_ACTIVITY,
-                    args=[suite, params],
+                    args=[suite, params, tasks_without_tests],
                     result_type=dict[str, str],
                     **{**options, "task_queue": queue},
                 )

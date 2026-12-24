@@ -4,7 +4,11 @@ import asyncio
 import hashlib
 import json
 import re
-from pathlib import PurePosixPath
+import shutil
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from typing import Literal
 from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urlsplit
@@ -18,9 +22,10 @@ from temporal_agent_kit.evals.datasets.dataset_format import parse_manifest, par
 _OWNER = re.compile(r"[A-Za-z0-9-]+")
 _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
 _REQUEST_TIMEOUT_SECONDS = 30
+_DOWNLOADS_AT_ONCE = 8
 
 # The names a dataset or task is read from; a listing keeps only these entries.
-_LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment"}
+_LISTED_NAMES = {"dataset.toml", "instruction.md", "task.toml", "environment", "tests", "test.sh"}
 
 
 class GitEntry(BaseModel):
@@ -41,16 +46,43 @@ class GitHubTaskFiles(BaseModel):
     instruction: GitEntry | None = None
     settings: GitEntry | None = None
     environment: GitEntry | None = None
+    # Only a folder with a ``test.sh``.
+    tests: GitEntry | None = None
 
 
 class GitHubDatasetLoader:
-    """Load public GitHub datasets and carry task file metadata in their references."""
+    """Load public GitHub datasets and carry task file metadata in their references.
+
+    Each ``tests/`` folder it downloads is kept until the process ends, because every trial needs one
+    and listing a folder counts against GitHub's API rate limit."""
+
+    def __init__(self) -> None:
+        self._tests = TemporaryDirectory(prefix="agent-kit-task-tests-")
+        self._tests_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[GitHubTaskFiles]:
         return await asyncio.to_thread(_read_dataset, ref.uri)
 
     async def load_task(self, ref: TaskRef[GitHubTaskFiles]) -> Task:
         return await asyncio.to_thread(_load_task, ref)
+
+    async def download_task(self, ref: TaskRef[GitHubTaskFiles], folder: Path) -> None:
+        repository, revision, path = _parse_uri(ref.uri)
+        files = ref.loader_data
+        if files.tests is None:
+            raise ValueError("tests/test.sh is missing")
+        if files.settings is not None:
+            settings = await asyncio.to_thread(
+                _read_file, repository, revision, path / "task.toml", files.settings
+            )
+            (folder / "task.toml").write_bytes(settings)
+        tests = Path(self._tests.name) / files.tests.sha
+        async with self._tests_locks[files.tests.sha]:
+            if not tests.exists():
+                await asyncio.to_thread(
+                    _download_folder, repository, revision, path / "tests", files.tests, tests
+                )
+        await asyncio.to_thread(shutil.copytree, tests, folder / "tests")
 
 
 def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
@@ -134,6 +166,11 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
                     instruction=entries.get(folder / "instruction.md"),
                     settings=entries.get(folder / "task.toml"),
                     environment=entries.get(folder / "environment"),
+                    tests=(
+                        entries.get(folder / "tests")
+                        if folder / "tests" / "test.sh" in entries
+                        else None
+                    ),
                 ),
             )
         )
@@ -162,7 +199,43 @@ def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
     settings = b""
     if files.settings is not None:
         settings = _read_file(repository, revision, folder / "task.toml", files.settings)
-    return parse_task(ref.id, instruction, settings, sandbox_files_uri=sandbox_files_uri)
+    return parse_task(
+        ref.id,
+        instruction,
+        settings,
+        sandbox_files_uri=sandbox_files_uri,
+        has_tests=files.tests is not None,
+    )
+
+
+def _download_folder(
+    repository: str, revision: str, path: PurePosixPath, entry: GitEntry, target: Path
+) -> None:
+    """Write a folder's files to ``target``, which appears only once it holds all of them."""
+    url = f"https://api.github.com/repos/{repository}/git/trees/{entry.sha}?recursive=1"
+    with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        listing = json.load(response)
+    if listing["truncated"]:
+        raise ValueError(f"GitHub returned a truncated directory listing for {path}")
+    with TemporaryDirectory(dir=target.parent) as partial:
+        root = Path(partial) / target.name
+        root.mkdir()
+
+        def download(item: dict[str, str]) -> None:
+            relative = PurePosixPath(item["path"])
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(f"{path} lists a file outside it")
+            file = GitEntry.model_validate(item)
+            data = _read_file(repository, revision, path / relative, file)
+            destination = root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            if file.mode == "100755":
+                destination.chmod(0o755)
+
+        with ThreadPoolExecutor(_DOWNLOADS_AT_ONCE) as pool:
+            list(pool.map(download, (item for item in listing["tree"] if item["type"] != "tree")))
+        root.rename(target)
 
 
 def _read_file(repository: str, revision: str, path: PurePosixPath, entry: GitEntry) -> bytes:

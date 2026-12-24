@@ -2328,7 +2328,9 @@ async def test_a_stop_while_tasks_are_prepared_starts_no_trial(experiment_env, t
 
     @activity.defn(name=VALIDATE_EVAL_SUITE_ACTIVITY)
     async def block_validation(
-        _suite: str, _params: dict[str, dict[str, JsonValue] | None]
+        _suite: str,
+        _params: dict[str, dict[str, JsonValue] | None],
+        _tasks_without_tests: list[str],
     ) -> dict[str, str]:
         preparing.set()
         return await asyncio.Future()

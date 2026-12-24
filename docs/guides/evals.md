@@ -598,7 +598,7 @@ cpus = 2
 | --- | --- |
 | `[eval]` | `suite` and `params`. Any other field is an error. |
 | `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, which go in the [sandbox](#provision-a-trial-sandbox). `allowed_hosts` needs a `network_mode`. Any other field [fills the agent's startup data](#set-an-agents-startup-data-from-a-task). |
-| `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
+| `[verifier]` | `timeout_sec`, how long the eval suite may run, and `env`, which only [the task's own tests](#score-a-task-with-its-own-tests) get. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `network_mode` and `allowed_hosts`. Other fields reach the agent as they are. |
 
 Harbor's other tables, such as `[metadata]`, and its other `[verifier]` fields are ignored.
@@ -607,15 +607,16 @@ Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` 
 
 A task that sets no timeout shares `trial_timeout_seconds` between its agent and suite. One that
 sets any gives its sandbox build, agent and suite a limit each, and the agent or suite it sets none
-for gets `trial_timeout_seconds`.
+for gets `trial_timeout_seconds`. For a task with a `tests/test.sh`, the suite gets five minutes on
+top of `[verifier].timeout_sec`, to fetch the tests and open the sandbox.
 
 #### Fix every broken task at once
 
 The experiment loads and checks every task before its first trial. A task with no instruction,
 invalid suite params, a suite its queue's worker does not register, or no suite at all fails the
 experiment with one `DatasetPreparationFailed` that names every task at fault. So does a task that
-fills a startup field, `sandbox` included, that one of the variants sets too, and a task queue given
-for a suite that no task uses.
+fills a startup field, `sandbox` included, that one of the variants sets too, a task without a
+`tests/test.sh` that `RunTaskTests` would score, and a task queue given for a suite that no task uses.
 
 `load_timeout_seconds` limits each attempt to read the dataset, load a task, or check a suite's
 params. It defaults to 100, and each is tried up to three times.
@@ -696,6 +697,150 @@ A setting the task leaves out is `None`, and a field `SandboxConfig` does not na
 which also covers building the sandbox and closing. An agent that paces itself can read that limit
 from `workflow.info().execution_timeout`.
 
+### Score a task with its own tests
+
+A task folder laid out for Harbor can hold its own checks, as a script at `tests/test.sh`. Use
+`RunTaskTests` to score a whole dataset with them, without writing an evaluator for any task:
+
+```python
+from temporal_agent_kit.evals import (
+    AgentVariant,
+    DatasetExperimentBuilder,
+    DatasetRef,
+    GitHubDatasetLoader,
+    RunTaskTests,
+)
+from temporal_agent_kit.plugin import AgentKitPlugin
+
+request = (
+    DatasetExperimentBuilder(
+        DatasetRef(uri="github://owner/repo@<full-commit-sha>/tasks"),
+        agent=SupportAgent,
+        handler=SupportAgent.ask,
+        agent_task_queue="support",
+        default_eval_suite=RunTaskTests,
+        default_eval_task_queue="task-tests",
+    )
+    .variant(AgentVariant(id="baseline"))
+    .build()
+)
+
+# The worker on "task-tests", with workflows=[RunTaskTests]
+task_tests_plugin = AgentKitPlugin(
+    evaluators=RunTaskTests.evaluators,
+    dataset_loader=GitHubDatasetLoader(),
+    open_agent_sandbox=open_docker_sandbox,
+)
+```
+
+For each trial, the suite copies the task's tests into the sandbox the agent used, runs the script
+once, and reads the reward and the list of tests it leaves in `/logs/verifier`. The reward and each
+test is a check of its own, such as `task_test_score/reward` and
+`task_test_score/test_orders.py::test_total`. A check passes with a score of 1, and all of them count
+towards the verdict.
+
+#### Open the agent's sandbox
+
+`open_agent_sandbox` is yours to write, because the agent sets up its own sandbox. It's given the
+trial's UUID, which the agent got as `sandbox.sandbox_id`, and yields the sandbox with that name:
+
+```python
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+
+
+class DockerSandbox:
+    def __init__(self, container: str) -> None:
+        self.container = container
+
+    async def docker(self, *args: str) -> tuple[int, bytes]:
+        process = await asyncio.create_subprocess_exec(
+            "docker", *args, stdout=asyncio.subprocess.PIPE
+        )
+        output, _ = await process.communicate()
+        return process.returncode or 0, output
+
+    async def run(self, command: str, *, env: dict[str, str], timeout: timedelta) -> int:
+        settings = [f"--env={name}={value}" for name, value in env.items()]
+        async with asyncio.timeout(timeout.total_seconds()):
+            exit_code, _ = await self.docker(
+                "exec", "--user=root", *settings, self.container, "sh", "-c", command
+            )
+        return exit_code
+
+    async def upload(self, folder: Path, to: str) -> None:
+        exit_code, _ = await self.docker("cp", f"{folder}/.", f"{self.container}:{to}")
+        if exit_code != 0:
+            raise RuntimeError(f"docker cp failed with exit code {exit_code}")
+
+    async def read_file(self, path: str) -> bytes | None:
+        if (await self.docker("exec", self.container, "test", "-e", path))[0] != 0:
+            return None
+        return (await self.docker("exec", "--user=root", self.container, "cat", path))[1]
+
+
+@asynccontextmanager
+async def open_docker_sandbox(trial_uuid: str, task_folder: Path) -> AsyncIterator[DockerSandbox]:
+    yield DockerSandbox(trial_uuid)
+```
+
+- **Keep the sandbox running** after the agent closes, until the suite is done with it.
+- **Install what the tests need**, such as `pytest`, in the agent's image or before the `yield`.
+  `task_folder` has the task's `task.toml` and `tests/`. The kit builds nothing from
+  `tests/Dockerfile`.
+- **Copy `/logs/verifier` elsewhere after the `yield`** to keep the reports and the script's output,
+  `output.txt`. Results have the tests' names and scores, never what they printed.
+
+Run a task's own solution in the agent's sandbox before you trust a low score. If the tests don't
+then give a reward of 1, the sandbox is missing something they need.
+
+The tests run where the agent had access, so it could have changed what they rely on. Use the scores
+to compare agents you trust.
+
+#### Read the results
+
+| `test.sh` leaves | The suite's checks |
+| --- | --- |
+| A reward and a list of tests | `reward`, and one for each test. A test the script skipped is `skipped`. |
+| A reward of 1, and no list of tests | `reward`, and a skipped `report` that says why. |
+| A lower reward, and no list, from a task that should have one | One `error`: the tests most likely never ran. |
+| A lower reward, from a task that lists no tests | `reward`, which fails. |
+| No reward, or it runs out of time | One `error`. |
+
+The reward is read from `reward.json`, or else `reward.txt`. The tests are read from `ctrf.json`, or
+else Reward Kit's `reward-details.json`. At most 1,000 tests are reported, failed ones first.
+
+`[verifier].timeout_sec` limits the script, or 10 minutes when the task sets none. The script gets
+`[verifier.env]` as it is written. A value with `${NAME}` in it, which Harbor fills from its host, is
+an `error`.
+
+To accept a lower score, declare a suite of your own from the same parts:
+
+```python
+from temporal_agent_kit import agent
+from temporal_agent_kit.evals import (
+    CheckEach,
+    Custom,
+    EvalSuite,
+    run_task_tests,
+    task_test_score,
+)
+
+
+@agent.eval_suite_defn
+class MostlyRight(EvalSuite):
+    checks = (
+        CheckEach(
+            task_test_score,
+            inputs=run_task_tests,
+            criterion=Custom(lambda score: score >= 0.8, description="Scores at least 0.8"),
+        ),
+    )
+```
+
 ### Set an agent's startup data from a task
 
 Besides the settings above, a dataset can put fields of its own in `[agent]`. Each one fills the
@@ -749,6 +894,10 @@ class SupportDatasetLoader:
 Beside `id` and `instruction`, a `Task` has the tables of a `task.toml`: `eval` (a `TaskEval`),
 `environment` (a `SandboxConfig`), `agent` (an `AgentTaskSettings`) and `verifier` (a
 `VerifierTaskSettings`).
+
+To score its tasks with [their own tests](#score-a-task-with-its-own-tests), set `has_tests` on each
+`Task` that has some, and add `async def download_task(self, ref: TaskRef, folder: Path) -> None`, which
+writes the task's `task.toml` and `tests/` into `folder`.
 
 Register it with `AgentKitPlugin(dataset_loader=SupportDatasetLoader())`, and run
 `DatasetRef(uri="memory:support")`. What a loader raises decides what happens:

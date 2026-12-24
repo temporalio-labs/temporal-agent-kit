@@ -1,6 +1,7 @@
 """Read datasets and load their tasks through a ``DatasetLoader``, on the experiment's worker."""
 
 from collections import Counter
+from collections.abc import Callable
 from inspect import signature
 from typing import Any, get_type_hints
 
@@ -28,9 +29,7 @@ class DatasetActivities:
 
     def __init__(self, loader: DatasetLoader[Any]) -> None:
         self._loader = loader
-        [parameter, *_] = signature(loader.load_task).parameters
-        annotations = get_type_hints(loader.load_task)
-        self._task_ref = TypeAdapter(annotations.get(parameter, TaskRef[JsonValue]))
+        self._task_ref = _task_ref_type(loader.load_task)
 
     @activity.defn(name=READ_DATASET_ACTIVITY)
     async def read(self, ref: DatasetRef) -> DatasetManifest[Any]:
@@ -54,6 +53,12 @@ class DatasetActivities:
             return task
         except _INVALID as exc:
             raise _invalid(exc, "InvalidExperimentTask") from exc
+
+
+def _task_ref_type(method: Callable[..., Any]) -> TypeAdapter[TaskRef[Any]]:
+    """The ``TaskRef`` that a loader's method annotates its first parameter with."""
+    [parameter, *_] = signature(method).parameters
+    return TypeAdapter(get_type_hints(method).get(parameter, TaskRef[JsonValue]))
 
 
 def _invalid(exc: Exception, error_type: str) -> ApplicationError:

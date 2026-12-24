@@ -80,3 +80,5 @@ class Task(BaseModel):
     environment: SandboxConfig | None = None
     agent: AgentTaskSettings = AgentTaskSettings()
     verifier: VerifierTaskSettings = VerifierTaskSettings()
+    # Whether the task's folder has a ``tests/test.sh`` for ``RunTaskTests`` to run.
+    has_tests: bool = False
