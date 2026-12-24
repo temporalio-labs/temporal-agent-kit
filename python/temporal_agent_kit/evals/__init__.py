@@ -58,6 +58,9 @@ from temporal_agent_kit.evals.eval_workflow import (
 from temporal_agent_kit.evals.experiment_builder import DatasetExperimentBuilder, ExperimentBuilder
 from temporal_agent_kit.evals.evaluators import EvaluatorInput, EvaluatorResult
 from temporal_agent_kit.evals.suite_params import TRIAL_UUID, EvalSuiteParams, NoParams
+from temporal_agent_kit.evals.task_test_activities import AgentSandbox
+from temporal_agent_kit.evals.task_test_suite import RunTaskTests
+from temporal_agent_kit.evals.task_tests import TaskTestInput, run_task_tests, task_test_score
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn
 from temporal_agent_kit.evals.trial_usage import (
     ModelPriceRef,
@@ -79,6 +82,7 @@ __all__ = [
     "AgentEvents",
     "AgentExperiment",
     "AgentExperimentResult",
+    "AgentSandbox",
     "AgentTurn",
     "AgentVariant",
     "AtMost",
@@ -115,8 +119,10 @@ __all__ = [
     "ModelPriceRef",
     "ModelTokens",
     "ModelUsage",
+    "RunTaskTests",
     "StopExperimentAck",
     "StopExperimentRequest",
+    "TaskTestInput",
     "TrialAgentEnded",
     "TrialAgentFailed",
     "TrialAgentStarted",
@@ -133,4 +139,6 @@ __all__ = [
     "WorkflowExecution",
     "model_tokens",
     "price_models",
+    "run_task_tests",
+    "task_test_score",
 ]

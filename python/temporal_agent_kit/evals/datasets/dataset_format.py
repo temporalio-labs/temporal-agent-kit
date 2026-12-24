@@ -52,7 +52,12 @@ def parse_dataset(raw: bytes, source: str) -> _DatasetToml:
 
 
 def parse_task(
-    task_id: str, instruction: bytes, settings_toml: bytes, *, sandbox_files_uri: str | None
+    task_id: str,
+    instruction: bytes,
+    settings_toml: bytes,
+    *,
+    sandbox_files_uri: str | None,
+    has_tests: bool,
 ) -> Task:
     """Read a task from its ``instruction.md`` and ``task.toml``. ``sandbox_files_uri`` names its
     ``environment`` folder, or is ``None`` without one, whatever ``task.toml`` says."""
@@ -61,7 +66,9 @@ def parse_task(
         raise ValueError("instruction.md must contain an instruction")
     try:
         settings = tomllib.loads(settings_toml.decode("utf-8"))
-        task = Task.model_validate({**settings, "id": task_id, "instruction": text})
+        task = Task.model_validate(
+            {**settings, "id": task_id, "instruction": text, "has_tests": has_tests}
+        )
     except ValidationError as exc:
         problems = [f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in exc.errors()]
         raise ValueError(f"task.toml: {'; '.join(problems)}") from exc

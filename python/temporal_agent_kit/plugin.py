@@ -65,10 +65,11 @@ from temporalio.worker import WorkerConfig
 
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
 from temporal_agent_kit.evals.dataset_activities import DatasetActivities
-from temporal_agent_kit.evals.datasets import DatasetLoader
+from temporal_agent_kit.evals.datasets import DatasetLoader, TaskTestsLoader
 from temporal_agent_kit.evals.eval_suite_activities import EvalSuiteActivities
 from temporal_agent_kit.evals.eval_workflow import is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
+from temporal_agent_kit.evals.task_test_activities import TaskTestActivities
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
 from temporal_agent_kit.evals.trial_usage import price_usage
 from temporal_agent_kit.event_export import DEFAULT_EVENT_SINK, EventSink
@@ -77,6 +78,7 @@ from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
 if TYPE_CHECKING:
     from temporal_agent_kit.code_mode.activity_fs import AnyFileSystem
     from temporal_agent_kit.evals.evaluators import Evaluator
+    from temporal_agent_kit.evals.task_test_activities import OpenAgentSandbox
 
 
 def _activity_name(fn: Callable[..., Any]) -> str | None:
@@ -203,6 +205,8 @@ class AgentKitPlugin(SimplePlugin):
     * **Experiment activities** — on every worker that registers a suite or ``AgentExperiment``,
       the one that checks the params a dataset's tasks give a suite. With a ``dataset_loader``,
       also the ones that read a dataset and load its tasks.
+    * **Task test activity** — with an ``open_agent_sandbox``, the one that runs a dataset task's
+      own tests for :class:`~temporal_agent_kit.evals.RunTaskTests`.
 
     Args:
         tools: The agent's tools. The activity-backed ones get their durable bodies
@@ -217,6 +221,11 @@ class AgentKitPlugin(SimplePlugin):
         dataset_loader: Reads the datasets of the experiments this worker runs, such as
             :class:`~temporal_agent_kit.evals.GitHubDatasetLoader`. ``None`` leaves the worker
             able to run only experiments with inline tasks.
+        open_agent_sandbox: Opens the sandbox a trial's agent used, for a worker that registers
+            :class:`~temporal_agent_kit.evals.RunTaskTests`. An async context manager function
+            taking the trial's UUID and a folder with the task's ``task.toml`` and ``tests/``, and
+            yielding an :class:`~temporal_agent_kit.evals.AgentSandbox`. Also needs a
+            ``dataset_loader`` with ``download_task``, as the Kit's own have.
         large_payload_offload: Where the data converter offloads oversized payloads —
             large tool results routinely exceed Temporal's ~2 MB
             limit. Defaults to :func:`~temporal_agent_kit.utils.large_payload.local_payload_storage`,
@@ -243,6 +252,7 @@ class AgentKitPlugin(SimplePlugin):
         filesystems: Sequence[type[AnyFileSystem]] = (),
         evaluators: Sequence[Evaluator[Any, Any]] = (),
         dataset_loader: DatasetLoader[Any] | None = None,
+        open_agent_sandbox: OpenAgentSandbox | None = None,
         # Defaulting to the shared local storage rather than to ``None`` keeps ``None`` free
         # to mean the one other thing a caller might want: no offloading at all.
         large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,
@@ -265,6 +275,13 @@ class AgentKitPlugin(SimplePlugin):
                 )
             dataset_activities = DatasetActivities(dataset_loader)
             self._worker_activities += [dataset_activities.read, dataset_activities.load_task]
+        if open_agent_sandbox is not None:
+            if not isinstance(dataset_loader, TaskTestsLoader):
+                raise TypeError(
+                    "AgentKitPlugin(open_agent_sandbox=...) requires a dataset_loader with a "
+                    "download_task method, to fetch the tests"
+                )
+            self._worker_activities.append(TaskTestActivities(dataset_loader, open_agent_sandbox).run)
 
         def data_converter(converter: DataConverter | None) -> DataConverter:
             return _data_converter(converter, offload=large_payload_offload)

@@ -199,9 +199,6 @@ folder's doesn't pin its contents; see [Deferred](#deferred).
 
 ## Deferred
 
-- **Scoring with a task's own tests.** Harbor keeps each task's checks in its `tests/` folder. A
-  suite isn't told which task it scores or where that folder is, so one suite can't run them for a
-  whole dataset such as Terminal-Bench.
 - **A digest for folders.** Two results from the same folder can't be told apart when its files
   changed in between. History holds the instructions but not the contents of `environment/`. A
   digest over the task folders would close this for every loader.

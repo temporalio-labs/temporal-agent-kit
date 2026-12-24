@@ -89,6 +89,9 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 """The Update that stops an experiment: see ``AgentExperiment.stop_experiment``."""
 
 _CLOSE_GRACE_SECONDS = 5
+# What a suite gets on top of a task's ``[verifier].timeout_sec``, which its test script can use up:
+# time to fetch the tests, open the sandbox and read the reports.
+_TASK_TESTS_SETUP_SECONDS = 300
 _RETRY = RetryPolicy(maximum_attempts=3)
 
 
@@ -506,6 +509,9 @@ class AgentExperiment:
                 agent_timeout = build_timeout + (
                     agent_timeout or request.default_agent_timeout_seconds
                 )
+            eval_timeout = task.verifier.timeout_sec
+            if task.has_tests and eval_timeout is not None:
+                eval_timeout += _TASK_TESTS_SETUP_SECONDS
             experiment_task = ExperimentTask(
                 id=task.id,
                 handler=source.handler,
@@ -514,17 +520,19 @@ class AgentExperiment:
                 eval_params=task.eval.params,
                 start_data=start_data or None,
                 agent_timeout_seconds=agent_timeout,
-                eval_timeout_seconds=task.verifier.timeout_sec,
+                eval_timeout_seconds=eval_timeout,
             )
             problems[task.id].extend(_find_start_data_conflicts(experiment_task, request.variants))
             tasks.append(experiment_task)
+
+        tasks_without_tests = [task.id for task in loaded if task and not task.has_tests]
 
         async def validate(suite: str, params: dict[str, dict[str, JsonValue] | None]) -> None:
             queue = request.eval_task_queue(suite) or workflow.info().task_queue
             try:
                 errors = await workflow.execute_activity_method(
                     EvalSuiteActivities.validate,
-                    args=[suite, params],
+                    args=[suite, params, tasks_without_tests],
                     **{**options, "task_queue": queue},
                 )
             except ActivityError as exc:
