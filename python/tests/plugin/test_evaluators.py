@@ -581,7 +581,10 @@ async def test_hello_judges_receive_the_selected_request_and_earlier_context(mon
 
     async def run_activity(evaluator, evaluation: EvaluatorInput) -> EvaluatorResult:
         return await evaluator.activity(
-            evaluation.events.all, evaluation.turn_id, evaluation.trial_uuid
+            evaluation.events.all,
+            evaluation.turn_id,
+            evaluation.trial_uuid,
+            evaluation.task_ref,
         )
 
     assert later_turn.turn_events.all == second_tree
@@ -640,7 +643,7 @@ async def test_context_judge_skips_completed_turn_without_reply(monkeypatch):
         event(2, TurnEnded()),
     ]
 
-    result = await hello_evals.full_context_understanding.activity(events, "turn-2", "trial")
+    result = await hello_evals.full_context_understanding.activity(events, "turn-2", "trial", None)
 
     assert result == EvaluatorResult(
         status="skipped", reasoning="No request and reply pair to judge."
@@ -930,7 +933,7 @@ async def test_suite_uses_configured_storage_and_keeps_evaluator_outcomes_indepe
     ]
     assert len(evaluator_inputs) == 7
     trajectory_payloads = [capture_payload]
-    for events_payload, turn_id_payload, _ in evaluator_inputs:
+    for events_payload, turn_id_payload, *_ in evaluator_inputs:
         assert await client.data_converter.decode([turn_id_payload], [str]) == [clean.turn_id]
         [events] = await client.data_converter.decode([events_payload], [list[AgentEvent]])
         assert events == captured.events

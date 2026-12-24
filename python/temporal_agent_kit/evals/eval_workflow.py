@@ -33,6 +33,7 @@ from temporalio.exceptions import (
 
 from temporal_agent_kit.agent_protocol import AGENT_KIT_MEMO_PREFIX
 from temporal_agent_kit.evals.agent_events import AgentEvents
+from temporal_agent_kit.evals.datasets import TaskRef
 from temporal_agent_kit.evals.evaluators import (
     _EVALUATOR_INPUT_ATTR,
     Evaluator,
@@ -237,6 +238,9 @@ class EvalSuiteInput(BaseModel):
     # ``TRIAL_UUID`` in the params. An experiment passes its trial's ID; when ``None``, the
     # suite generates one.
     trial_uuid: str | None = None
+    # The dataset task the source turn ran, which every evaluator receives. An experiment passes its
+    # trial's task; ``None`` for one that is not in a dataset.
+    task_ref: TaskRef[JsonValue] | None = None
 
     @classmethod
     def of(cls, source: AgentTurn, params: EvalSuiteParams | None = None) -> EvalSuiteInput:
@@ -565,6 +569,7 @@ def _suite_run(
             turn_id=trajectory.turn_id,
             events=AgentEvents(trajectory.events),
             trial_uuid=trial_uuid,
+            task_ref=request.task_ref,
         )
         outcomes = await asyncio.gather(
             *(

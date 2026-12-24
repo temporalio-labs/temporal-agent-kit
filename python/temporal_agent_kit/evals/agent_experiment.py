@@ -330,6 +330,8 @@ class _RunnableTask:
     timeouts: _TrialTimeouts
     # What the task adds to the variant's ``start_data``.
     start_data: dict[str, JsonValue] = field(default_factory=dict)
+    # Where the dataset has the task. ``None`` for an inline one.
+    ref: TaskRef[JsonValue] | None = None
 
 
 @dataclass
@@ -495,7 +497,7 @@ class AgentExperiment:
         loaded = await asyncio.gather(*(load(ref) for ref in manifest.tasks))
         tasks: list[_RunnableTask] = []
         params_by_suite: dict[str, dict[str, dict[str, JsonValue] | None]] = {}
-        for task in loaded:
+        for ref, task in zip(manifest.tasks, loaded, strict=True):
             if task is None:
                 continue
             suite = task.eval.suite or request.default_eval_suite
@@ -546,6 +548,7 @@ class AgentExperiment:
                     ),
                     timeouts,
                     start_data,
+                    ref,
                 )
             )
 
@@ -696,6 +699,7 @@ class AgentExperiment:
                         source=turn,
                         params=task.eval_params,
                         trial_uuid=trial.ref.trial_uuid,
+                        task_ref=trial.task.ref,
                     ),
                     id=f"{trial_id}/eval",
                     task_queue=request.eval_task_queue(task.eval_suite),

@@ -326,6 +326,11 @@ generated for a run outside an experiment. Use it to find what the trial's agent
 such as a sandbox named by it; see [Share a per-trial ID between the agent and its
 suite](#share-a-per-trial-id-between-the-agent-and-its-suite).
 
+For a trial that [ran a dataset's task](#run-a-dataset), `task_ref` is the `TaskRef` the dataset's
+loader made for it: its `id`, its `uri`, and what the loader recorded. Use it to read a file kept with
+the task, such as an expected answer. It is `None` for an inline task. To score a dataset's task
+outside an experiment, pass one as `EvalSuiteInput.task_ref`.
+
 An evaluator can return `skipped` or `error` with a reason. The Kit sets
 `error_kind="reported"` when an evaluator returns an error. If an evaluator raises,
 returns an invalid result, or cannot load, the Kit records `error_kind="execution"`
