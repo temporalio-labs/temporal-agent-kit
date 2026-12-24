@@ -64,6 +64,9 @@ class RegisteredEvalSuite(BaseModel):
     # Evaluator names by role, read from ``schema_document`` when the suite was registered.
     checks: list[str]
     observations: list[str]
+    # The checks declared with ``CheckEach``: each gives several results, named
+    # ``<evaluator>/<name>``.
+    check_groups: list[str] = Field(default_factory=list)
     retired: bool = False
 
 

@@ -53,6 +53,7 @@ with workflow.unsafe.imports_passed_through():
         AgentTurn,
         AtMost,
         Check,
+        CheckEach,
         CheckOutcome,
         Equals,
         EvalSuiteResult,
@@ -80,9 +81,14 @@ with workflow.unsafe.imports_passed_through():
         BrokenRuleEvals,
         LongReplyEvals,
         ObservationOnlyEvals,
+        ReplyWord,
         ScriptedAgentEvals,
+        WordLengthEvals,
         collect_reply_facts,
+        reply_words,
         reported_activity_error,
+        split_reply,
+        word_length,
     )
 
 
@@ -257,6 +263,128 @@ async def test_suite_applies_its_own_rules_to_typed_activity_results():
     assert not observed.checks
 
 
+async def test_check_each_judges_every_input_its_function_returns():
+    replies = [
+        "short words pass",
+        "short unmeasured lengthier",
+        "short broken",
+        "ignored",
+        "",
+    ]
+
+    @activity.defn(name=CAPTURE_TRAJECTORY_ACTIVITY)
+    async def capture(source: AgentTurn) -> CapturedTrajectory:
+        return CapturedTrajectory(
+            turn_id="turn-1",
+            events=[
+                AgentEvent(
+                    agent_id="source",
+                    turn_id="turn-1",
+                    turn_number=source.turn_number,
+                    timestamp=0,
+                    event=event,
+                )
+                for event in (
+                    TurnStarted(),
+                    MessageHandlerEnd(output={"text": replies[source.turn_number - 1]}),
+                    TurnEnded(),
+                )
+            ],
+        )
+
+    async with (
+        await WorkflowEnvironment.start_local(plugins=[AgentKitPlugin()]) as env,
+        Worker(
+            env.client,
+            task_queue="evals",
+            workflows=[WordLengthEvals],
+            activities=[capture, split_reply],
+        ),
+    ):
+        async with asyncio.timeout(15):
+            passed, failed, broken, none, unsplit = await asyncio.gather(
+                *(
+                    env.client.execute_workflow(
+                        WordLengthEvals.run,
+                        EvalSuiteInput(
+                            source=AgentTurn(workflow_id="source", run_id="run", turn_number=turn)
+                        ),
+                        id=f"words-{turn}",
+                        task_queue="evals",
+                    )
+                    for turn in range(1, len(replies) + 1)
+                )
+            )
+        history = await env.client.get_workflow_handle("words-1").fetch_history()
+
+    assert passed.verdict == "pass"
+    assert {name: check.result.value for name, check in passed.checks.items()} == {
+        "word_length/1 short": 5,
+        "word_length/2 words": 5,
+        "word_length/3 pass": 4,
+    }
+    assert {check.criterion for check in passed.checks.values()} == {AtMost(5)}
+    assert [
+        event.activity_task_scheduled_event_attributes.activity_type.name
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ] == [CAPTURE_TRAJECTORY_ACTIVITY, "split_reply"]
+
+    assert failed.verdict == "fail"
+    assert {name: check.outcome for name, check in failed.checks.items()} == {
+        "word_length/1 short": CheckOutcome.PASS,
+        "word_length/2 unmeasured": CheckOutcome.SKIPPED,
+        "word_length/3 lengthier": CheckOutcome.FAIL,
+    }
+
+    assert broken.verdict == "incomplete"
+    assert broken.checks["word_length/1 short"].outcome is CheckOutcome.PASS
+    assert broken.checks["word_length/2 broken"].result == EvaluatorResult(
+        status="error", error_kind="execution", reasoning="ValueError: Cannot measure it."
+    )
+
+    assert (none.verdict, none.checks) == ("unscored", {})
+
+    assert unsplit.verdict == "incomplete"
+    assert list(unsplit.checks) == ["word_length"]
+    assert unsplit.checks["word_length"].result == EvaluatorResult(
+        status="error", error_kind="execution", reasoning="NoReply: There is no reply to split."
+    )
+
+
+def test_check_each_declarations_are_checked_with_the_suite():
+    criterion = AtMost(5)
+
+    with pytest.raises(TypeError, match="OneInput.*word_length.*takes ReplyWord.*CheckEach"):
+
+        @agent.eval_suite_defn
+        class OneInput(EvalSuite):
+            checks = (Check(word_length, criterion=criterion),)
+
+    with pytest.raises(TypeError, match="Observed.*word_length.*takes ReplyWord.*CheckEach"):
+
+        @agent.eval_suite_defn
+        class Observed(EvalSuite):
+            observations = (word_length,)
+
+    with pytest.raises(TypeError, match="SyncInputs.*word_length.*async function"):
+
+        @agent.eval_suite_defn
+        class SyncInputs(EvalSuite):
+            checks = (CheckEach(word_length, inputs=lambda _: {}, criterion=criterion),)
+
+    @agent.evaluator_defn(name="word_length/1")
+    async def clashing(evaluation: EvaluatorInput) -> EvaluatorResult[int]:
+        return EvaluatorResult(status="completed", value=1)
+
+    with pytest.raises(ValueError, match="Clash.*word_length/1.*CheckEach 'word_length'"):
+
+        @agent.eval_suite_defn
+        class Clash(EvalSuite):
+            checks = (CheckEach(word_length, inputs=reply_words, criterion=criterion),)
+            observations = (clashing,)
+
+
 def test_a_suites_schema_names_its_checks_and_observations_in_declaration_order():
     assert is_eval_suite(BrokenRuleEvals)
     assert not is_eval_suite(ScriptedAgent)
@@ -264,6 +392,7 @@ def test_a_suites_schema_names_its_checks_and_observations_in_declaration_order(
         "eval_suite": "BrokenRuleEvals",
         "source": "tests.plugin.eval_suite_fixture:BrokenRuleEvals",
         "checks": ["reply_facts"],
+        "check_groups": [],
         "observations": ["reply_word_count"],
         "params": NoParams.model_json_schema(),
     }
@@ -271,6 +400,8 @@ def test_a_suites_schema_names_its_checks_and_observations_in_declaration_order(
         "reported_activity_error",
         "reply_word_count",
     ]
+    schema = eval_suite_schema(WordLengthEvals)
+    assert (schema["checks"], schema["check_groups"]) == (["word_length"], ["word_length"])
     with pytest.raises(ValueError, match="not an @agent.eval_suite_defn class"):
         eval_suite_schema(ScriptedAgent)
 
@@ -342,6 +473,12 @@ def test_evaluator_annotation_error_names_the_function():
         @agent.activity_evaluator_defn
         async def returns_int(evaluation: EvaluatorInput) -> int:
             return 1
+
+    with pytest.raises(TypeError, match=r"one_word.*\(EvaluatorInput\)"):
+
+        @agent.activity_evaluator_defn
+        async def one_word(evaluation: ReplyWord) -> EvaluatorResult[int]:
+            return EvaluatorResult(status="completed", value=1)
 
 
 async def test_hello_judges_receive_the_selected_request_and_earlier_context(monkeypatch):

@@ -151,6 +151,52 @@ Use a criterion to decide whether a measured value passes.
 
 The result records the resolved criterion alongside the measured value and outcome.
 
+### Check every item a run produced
+
+Use `CheckEach` when the list of things to check is known only once the agent has run, such as each
+file it changed or each link in its reply. `Check` runs an evaluator on one input. `CheckEach` runs
+it on each of several, which a function of yours returns by name:
+
+```python
+from dataclasses import dataclass
+
+from temporal_agent_kit.evals import AtMost, CheckEach, EvalSuite, EvaluatorInput, EvaluatorResult
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReplyLine(EvaluatorInput):
+    text: str
+
+
+async def reply_lines(evaluation: EvaluatorInput) -> dict[str, ReplyLine]:
+    reply = evaluation.turn_events.source_events.reply_text or ""
+    return {
+        f"line {number}": ReplyLine(**vars(evaluation), text=text)
+        for number, text in enumerate(reply.splitlines(), start=1)
+    }
+
+
+@agent.evaluator_defn
+async def line_length(evaluation: ReplyLine) -> EvaluatorResult[int]:
+    return EvaluatorResult(status="completed", value=len(evaluation.text))
+
+
+@agent.eval_suite_defn
+class LineLengthEvals(EvalSuite):
+    checks = (CheckEach(line_length, inputs=reply_lines, criterion=AtMost(80)),)
+```
+
+A reply of two lines gives the checks `line_length/line 1` and `line_length/line 2`. Each has its own
+result and outcome, and both count towards the verdict.
+
+- **`inputs` runs once per suite run, as Workflow code.** It does any I/O through Activities it
+  starts. If it raises, the suite has one check, `line_length`, with the outcome `error`. If it
+  returns nothing, there are no checks.
+- **An evaluator can take a subclass of `EvaluatorInput`** with what sets one input apart from the
+  others. Only `CheckEach` can use such an evaluator, and only `@agent.evaluator_defn` can declare
+  one.
+- **The inputs share the captured events**, so the evaluator must not change them.
+
 ### Check reply relevance in context
 
 This evaluator judges the source agent's latest completed reply in the selected turn.
@@ -319,7 +365,8 @@ description = "Counts the model calls in a turn."
 schema = "ModelCallEvals.schema.json"
 ```
 
-The schema document lists the suite's checks and observations by evaluator name. `serve` and
+The schema document lists the suite's checks and observations by evaluator name. Its `check_groups`
+are the checks declared with `CheckEach`, whose results are named `<evaluator>/<name>`. `serve` and
 `temporal-agent-kit agents add` register the file's suites with its agents, and
 `temporal-agent-kit eval-suites` lists, retires and deletes them.
 

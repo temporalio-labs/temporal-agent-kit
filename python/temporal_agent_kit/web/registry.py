@@ -88,6 +88,8 @@ class EvalSuiteDescriptor:
     # Evaluator names by role, in declaration order.
     checks: list[str]
     observations: list[str]
+    # The checks that give several results each, named ``<evaluator>/<name>``.
+    check_groups: list[str] = field(default_factory=list)
     # A retired suite cannot be started, but its runs are still listed.
     retired: bool = False
     # The JSON Schema of the suite's params, from its schema document. ``None`` when the
@@ -149,6 +151,7 @@ def registry_view(snapshot: RegistrySnapshot) -> AgentRegistry:
                 description=suite.description,
                 checks=list(suite.checks),
                 observations=list(suite.observations),
+                check_groups=list(suite.check_groups),
                 retired=suite.retired,
                 params_schema=_params_schema(suite.schema_document),
             )
@@ -276,10 +279,11 @@ def registered_eval_suite(registration: EvalSuiteRegistration) -> RegisteredEval
         )
     checks = _names(document.get("checks"))
     observations = _names(document.get("observations"))
-    if checks is None or observations is None:
+    check_groups = _names(document.get("check_groups", []))
+    if checks is None or observations is None or check_groups is None:
         raise InvalidRegistration(
-            f"{registration.key!r}: the schema document's checks and observations must be "
-            "lists of evaluator names."
+            f"{registration.key!r}: the schema document's checks, check_groups and observations "
+            "must be lists of evaluator names."
         )
     return RegisteredEvalSuite(
         key=registration.key,
@@ -290,6 +294,7 @@ def registered_eval_suite(registration: EvalSuiteRegistration) -> RegisteredEval
         schema_document=document,
         checks=checks,
         observations=observations,
+        check_groups=check_groups,
     )
 
 

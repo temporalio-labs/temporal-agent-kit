@@ -118,6 +118,19 @@ def test_a_registry_lists_eval_suites_with_their_evaluators_beside_agents(tmp_pa
     )
 
 
+def test_an_eval_suites_check_groups_come_from_its_schema(tmp_path: Path) -> None:
+    schema = tmp_path / "HelloEvals.schema.json"
+    path = _registry(tmp_path, SUITE_ENTRY)
+
+    schema.write_text(json.dumps(SUITE_SCHEMA))
+    assert load_agent_registry(path).eval_suites[0].check_groups == []
+    schema.write_text(json.dumps(SUITE_SCHEMA | {"check_groups": ["replied"]}))
+    assert load_agent_registry(path).eval_suites[0].check_groups == ["replied"]
+    schema.write_text(json.dumps(SUITE_SCHEMA | {"check_groups": "replied"}))
+    with pytest.raises(ValueError, match="check_groups"):
+        load_agent_registry(path)
+
+
 def test_a_registry_of_only_eval_suites_is_valid(tmp_path: Path) -> None:
     (tmp_path / "HelloEvals.schema.json").write_text(json.dumps(SUITE_SCHEMA))
 
