@@ -17,7 +17,7 @@ from typing import (
     overload,
 )
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError, model_validator
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
@@ -25,6 +25,7 @@ from typing_extensions import TypeVar
 
 from temporal_agent_kit.agent_protocol import AgentEvent
 from temporal_agent_kit.evals.agent_events import AgentEvents
+from temporal_agent_kit.evals.datasets import TaskRef
 
 __all__ = [
     "EvaluatorInput",
@@ -47,6 +48,9 @@ class EvaluatorInput:
     # The experiment trial's ID, or one the suite generated for a run outside an experiment:
     # for finding what the trial's agent left behind, such as a sandbox named by it.
     trial_uuid: str
+    # The dataset task the trial ran, for finding files kept with it. ``None`` for an inline task,
+    # and for a run outside an experiment that was given none.
+    task_ref: TaskRef[JsonValue] | None = None
 
     @property
     def turn_events(self) -> AgentEvents:
@@ -251,10 +255,18 @@ def _define_evaluator(
         if kind == "activity":
 
             async def run(
-                events: list[AgentEvent], turn_id: str, trial_uuid: str
+                events: list[AgentEvent],
+                turn_id: str,
+                trial_uuid: str,
+                task_ref: TaskRef[JsonValue] | None,
             ) -> EvaluatorResult[_Value]:
                 return await evaluate(
-                    EvaluatorInput(turn_id=turn_id, events=AgentEvents(events), trial_uuid=trial_uuid)
+                    EvaluatorInput(
+                        turn_id=turn_id,
+                        events=AgentEvents(events),
+                        trial_uuid=trial_uuid,
+                        task_ref=task_ref,
+                    )
                 )
 
             # The SDK uses the Activity annotation to decode the result in the Workflow.
@@ -270,7 +282,12 @@ def _define_evaluator(
             async def dispatch(evaluation: EvaluatorInput) -> EvaluatorResult[_Value]:
                 return await workflow.execute_activity(
                     activity_body,
-                    args=[evaluation.events.all, evaluation.turn_id, evaluation.trial_uuid],
+                    args=[
+                        evaluation.events.all,
+                        evaluation.turn_id,
+                        evaluation.trial_uuid,
+                        evaluation.task_ref,
+                    ],
                     **config,
                 )
 

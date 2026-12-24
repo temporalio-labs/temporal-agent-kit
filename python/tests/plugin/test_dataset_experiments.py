@@ -27,6 +27,8 @@ with workflow.unsafe.imports_passed_through():
         ToolApprovalPolicy,
     )
     from temporal_agent_kit.evals import (
+        EvaluatorInput,
+        EvaluatorResult,
         EXPERIMENT_EVENTS_TOPIC,
         EXPERIMENT_MEMO,
         STOP_EXPERIMENT_UPDATE,
@@ -139,6 +141,25 @@ class ReplyLimit(EvalSuiteParams):
 @agent.eval_suite_defn
 class ParameterizedEvals(EvalSuite[ReplyLimit]):
     checks = (Check(count_replies, criterion=AtMost(ReplyLimit.max_replies)),)
+
+
+@agent.evaluator_defn
+async def inline_task_ref(evaluation: EvaluatorInput) -> EvaluatorResult[TaskRef[JsonValue]]:
+    if evaluation.task_ref is None:
+        return EvaluatorResult(status="skipped", reasoning="Not a dataset task.")
+    return EvaluatorResult(status="completed", value=evaluation.task_ref)
+
+
+@agent.activity_evaluator_defn
+async def activity_task_ref(evaluation: EvaluatorInput) -> EvaluatorResult[TaskRef[JsonValue]]:
+    if evaluation.task_ref is None:
+        return EvaluatorResult(status="skipped", reasoning="Not a dataset task.")
+    return EvaluatorResult(status="completed", value=evaluation.task_ref)
+
+
+@agent.eval_suite_defn
+class TaskRefEvals(EvalSuite):
+    observations = (inline_task_ref, activity_task_ref)
 
 
 # One time-skipping server and the agent's worker for the whole module: starting a server takes about
@@ -919,3 +940,62 @@ async def test_an_agent_is_given_its_tasks_environment_as_its_sandbox(experiment
         "cpus": 2,
         "network": {"mode": "none"},
     }
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_each_evaluator_gets_the_reference_of_the_task_its_trial_ran(experiment_env):
+    class NumberedTasks:
+        async def read_dataset(self, ref: DatasetRef) -> DatasetManifest[int]:
+            return DatasetManifest[int](
+                name="numbered",
+                tasks=tuple(
+                    TaskRef[int](id=task_id, uri=f"{ref.uri}/{task_id}", loader_data=number)
+                    for number, task_id in enumerate(("one", "two"), start=1)
+                ),
+            )
+
+        async def load_task(self, ref: TaskRef[int]) -> Task:
+            return Task(id=ref.id, instruction="alpha")
+
+    queue = "dataset-task-refs"
+    async with _dataset_worker(
+        experiment_env,
+        queue,
+        TaskRefEvals,
+        loader=NumberedTasks(),
+        activities=[activity_task_ref.activity],
+    ):
+        dataset = _dataset_request("memory:numbered", default_eval_suite=TaskRefEvals)
+        result = await _run_dataset(experiment_env, dataset, queue)
+        inline = await experiment_env.execute_workflow(
+            AgentExperiment.run,
+            AgentExperimentInput.model_validate(
+                {
+                    "agent": "ExperimentTestAgent",
+                    "agent_task_queue": "experiment-agents",
+                    "default_eval_suite": "TaskRefEvals",
+                    "tasks": [{"id": "alpha", "handler": "reply", "payload": {"text": "alpha"}}],
+                    "variants": [{"id": "baseline"}],
+                }
+            ),
+            id="inline-task-refs",
+            task_queue=queue,
+        )
+
+    for trial, expected in zip(
+        result.trials,
+        (
+            {"id": "one", "uri": "memory:numbered/one", "loader_data": 1},
+            {"id": "two", "uri": "memory:numbered/two", "loader_data": 2},
+        ),
+        strict=True,
+    ):
+        assert isinstance(trial.outcome, TrialScored)
+        observed = trial.outcome.result.observations
+        assert {name: seen.value for name, seen in observed.items()} == {
+            "inline_task_ref": expected,
+            "activity_task_ref": expected,
+        }
+    [trial] = inline.trials
+    assert isinstance(trial.outcome, TrialScored)
+    assert {seen.status for seen in trial.outcome.result.observations.values()} == {"skipped"}

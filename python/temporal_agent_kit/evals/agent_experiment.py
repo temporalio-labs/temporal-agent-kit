@@ -342,6 +342,7 @@ class AgentExperiment:
         )
         self._stop: ExperimentStop | None = None
         self._dataset: DatasetIdentity | None = None
+        self._task_refs: dict[str, TaskRef[JsonValue]] = {}
         self._trials: list[_Trial] = []
         # Whether the dataset is still to be prepared, so there is no matrix yet.
         self._preparing = isinstance(request.tasks, DatasetTasks)
@@ -468,6 +469,7 @@ class AgentExperiment:
         loaded = await asyncio.gather(*(load(ref) for ref in manifest.tasks))
         tasks: list[ExperimentTask] = []
         params_by_suite: dict[str, dict[str, dict[str, JsonValue] | None]] = {}
+        self._task_refs = {ref.id: ref for ref in manifest.tasks}
         for task in loaded:
             if task is None:
                 continue
@@ -665,6 +667,7 @@ class AgentExperiment:
                     source=turn,
                     params=task.eval_params,
                     trial_uuid=trial.ref.trial_uuid,
+                    task_ref=self._task_refs.get(task.id),
                 ),
                 id=f"{trial_id}/eval",
                 task_queue=request.eval_task_queue(task.eval_suite),
