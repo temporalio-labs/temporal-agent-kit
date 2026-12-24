@@ -1,8 +1,9 @@
 """An eval suite imported by the Workflow sandbox during integration tests."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 
-from temporalio import workflow
+from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
@@ -17,7 +18,16 @@ with workflow.unsafe.imports_passed_through():
     from pydantic import BaseModel
     from temporal_agent_kit import agent
     from temporal_agent_kit.agent_protocol import MessageHandlerEnd, ToolErrorEvent
-    from temporal_agent_kit.evals import AtMost, Check, EvaluatorInput, EvaluatorResult, EvalSuite, Custom
+    from temporal_agent_kit.evals import (
+        AtMost,
+        Check,
+        CheckEach,
+        Custom,
+        EvalSuite,
+        EvalSuiteParams,
+        EvaluatorInput,
+        EvaluatorResult,
+    )
 
 
 class ReplyFacts(BaseModel):
@@ -158,4 +168,49 @@ class ScriptedAgentEvals(EvalSuite):
         crashing_inline_evaluator,
         reported_inline_error,
         unavailable_judge,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReplyWord(EvaluatorInput):
+    word: str
+
+
+@activity.defn
+async def split_reply(reply: str) -> list[str]:
+    if not reply:
+        raise ApplicationError("There is no reply to split.", type="NoReply", non_retryable=True)
+    return reply.split()
+
+
+async def reply_words(evaluation: EvaluatorInput) -> dict[str, ReplyWord]:
+    words = await workflow.execute_activity(
+        split_reply,
+        evaluation.turn_events.source_events.reply_text or "",
+        start_to_close_timeout=timedelta(seconds=10),
+    )
+    return {
+        f"{number} {word}": ReplyWord(**vars(evaluation), word=word)
+        for number, word in enumerate(words, start=1)
+        if word != "ignored"
+    }
+
+
+@agent.evaluator_defn
+async def word_length(evaluation: ReplyWord) -> EvaluatorResult[int]:
+    if evaluation.word == "unmeasured":
+        return EvaluatorResult(status="skipped", reasoning="Not a word to measure.")
+    if evaluation.word == "broken":
+        raise ValueError("Cannot measure it.")
+    return EvaluatorResult(status="completed", value=len(evaluation.word))
+
+
+class WordLengthParams(EvalSuiteParams):
+    max_length: int = 5
+
+
+@agent.eval_suite_defn
+class WordLengthEvals(EvalSuite[WordLengthParams]):
+    checks = (
+        CheckEach(word_length, inputs=reply_words, criterion=AtMost(WordLengthParams.max_length)),
     )

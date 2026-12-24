@@ -158,6 +158,8 @@ export interface EvalSuite {
   description: string;
   /** Evaluators whose results the suite's rules pass or fail. */
   checks: string[];
+  /** The `checks` that give several results each, named `<evaluator>/<name>`. */
+  check_groups: string[];
   /** Evaluators whose results it reports without judging them. */
   observations: string[];
   retired: boolean;

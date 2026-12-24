@@ -13,7 +13,6 @@ from typing import (
     Literal,
     Protocol,
     Self,
-    TypeVar,
     get_type_hints,
     overload,
 )
@@ -22,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
+from typing_extensions import TypeVar
 
 from temporal_agent_kit.agent_protocol import AgentEvent
 from temporal_agent_kit.evals.agent_events import AgentEvents
@@ -37,7 +37,10 @@ __all__ = [
 @dataclass(frozen=True)
 class EvaluatorInput:
     """The requested turn ID, the retained events captured through that turn, and the trial
-    being scored."""
+    being scored.
+
+    Subclass it for an evaluator that needs more, such as one item to score. The function given to
+    ``CheckEach`` makes the subclass's instances."""
 
     turn_id: str
     events: AgentEvents
@@ -85,15 +88,19 @@ class EvaluatorResult(BaseModel, Generic[_Value]):
         return self
 
 
-class Evaluator(Protocol[_Value]):
+_Input = TypeVar("_Input", bound=EvaluatorInput, contravariant=True, default=EvaluatorInput)
+
+
+class Evaluator(Protocol[_Value, _Input]):
     @property
     def __name__(self) -> str: ...
 
-    def __call__(self, evaluation: EvaluatorInput, /) -> Awaitable[EvaluatorResult[_Value]]: ...
+    def __call__(self, evaluation: _Input, /) -> Awaitable[EvaluatorResult[_Value]]: ...
 
 
 _EvaluatorKind = Literal["inline", "activity"]
 _EVALUATOR_ATTR = "__agent_evaluator__"
+_EVALUATOR_INPUT_ATTR = "__agent_evaluator_input__"
 _EVALUATOR_RETRY = RetryPolicy(maximum_attempts=3)
 
 
@@ -103,19 +110,25 @@ def _get_evaluator_name(evaluator: object) -> str | None:
 
 
 @overload
-def evaluator_defn(fn: Evaluator[_Value], /, *, name: str | None = None) -> Evaluator[_Value]: ...
+def evaluator_defn(
+    fn: Evaluator[_Value, _Input], /, *, name: str | None = None
+) -> Evaluator[_Value, _Input]: ...
 
 
 @overload
 def evaluator_defn(
     *, name: str | None = None
-) -> Callable[[Evaluator[_Value]], Evaluator[_Value]]: ...
+) -> Callable[[Evaluator[_Value, _Input]], Evaluator[_Value, _Input]]: ...
 
 
 def evaluator_defn(
-    fn: Evaluator[_Value] | None = None, /, *, name: str | None = None
-) -> Evaluator[_Value] | Callable[[Evaluator[_Value]], Evaluator[_Value]]:
-    """Define an async evaluator that runs inline as deterministic eval suite Workflow code."""
+    fn: Evaluator[_Value, _Input] | None = None, /, *, name: str | None = None
+) -> (
+    Evaluator[_Value, _Input] | Callable[[Evaluator[_Value, _Input]], Evaluator[_Value, _Input]]
+):
+    """Define an async evaluator that runs inline as deterministic eval suite Workflow code.
+
+    It takes an ``EvaluatorInput``, or a subclass when it is used in a ``CheckEach``."""
     return _define_evaluator(fn, kind="inline", name=name)
 
 
@@ -155,15 +168,17 @@ def activity_evaluator_defn(
 
 
 def _define_evaluator(
-    fn: Evaluator[_Value] | None,
+    fn: Evaluator[_Value, _Input] | None,
     *,
     kind: _EvaluatorKind,
     name: str | None,
     activity_config: workflow.ActivityConfig | None = None,
-) -> Evaluator[_Value] | Callable[[Evaluator[_Value]], Evaluator[_Value]]:
+) -> (
+    Evaluator[_Value, _Input] | Callable[[Evaluator[_Value, _Input]], Evaluator[_Value, _Input]]
+):
     decorator = "@agent.evaluator_defn" if kind == "inline" else "@agent.activity_evaluator_defn"
 
-    def decorate(evaluator: Evaluator[_Value]) -> Evaluator[_Value]:
+    def decorate(evaluator: Evaluator[_Value, _Input]) -> Evaluator[_Value, _Input]:
         if hasattr(evaluator, _EVALUATOR_ATTR):
             raise TypeError(f"{decorator} requires a function with only one evaluator decorator")
         parameters = tuple(inspect.signature(evaluator).parameters.values())
@@ -185,9 +200,13 @@ def _define_evaluator(
             raise TypeError(
                 f"{decorator} on {evaluator.__name__} cannot resolve its annotations: {exc}"
             ) from exc
+        input_type = hints.get(parameters[0].name)
         result_type = hints.get("return")
         if (
-            hints.get(parameters[0].name) is not EvaluatorInput
+            not isinstance(input_type, type)
+            or not issubclass(input_type, EvaluatorInput)
+            # An Activity is sent a fixed set of fields, so it could not rebuild a subclass.
+            or (kind == "activity" and input_type is not EvaluatorInput)
             or not isinstance(result_type, type)
             or not issubclass(result_type, EvaluatorResult)
         ):
@@ -201,7 +220,7 @@ def _define_evaluator(
             raise ValueError(f"{decorator} on {evaluator.__name__} requires a non-blank name")
 
         @wraps(evaluator, updated=())
-        async def evaluate(evaluation: EvaluatorInput) -> EvaluatorResult[_Value]:
+        async def evaluate(evaluation: Any) -> EvaluatorResult[_Value]:
             result = await evaluator(evaluation)
             if not isinstance(result, EvaluatorResult):
                 raise ApplicationError(
@@ -259,6 +278,7 @@ def _define_evaluator(
             decorated = dispatch
 
         vars(decorated)[_EVALUATOR_ATTR] = evaluator_name
+        vars(decorated)[_EVALUATOR_INPUT_ATTR] = input_type
         return decorated
 
     return decorate(fn) if fn is not None else decorate

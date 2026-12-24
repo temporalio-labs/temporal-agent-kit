@@ -139,7 +139,7 @@ def _tool_activities(
 
 
 def _evaluator_activities(
-    evaluators: Sequence[Evaluator[Any]],
+    evaluators: Sequence[Evaluator[Any, Any]],
 ) -> list[Callable[..., Any]]:
     bindings: dict[str, Callable[..., Any]] = {}
     for evaluator in evaluators:
@@ -241,7 +241,7 @@ class AgentKitPlugin(SimplePlugin):
         *,
         tools: Sequence[Callable[..., Any]] = (),
         filesystems: Sequence[type[AnyFileSystem]] = (),
-        evaluators: Sequence[Evaluator[Any]] = (),
+        evaluators: Sequence[Evaluator[Any, Any]] = (),
         dataset_loader: DatasetLoader[Any] | None = None,
         # Defaulting to the shared local storage rather than to ``None`` keeps ``None`` free
         # to mean the one other thing a caller might want: no offloading at all.

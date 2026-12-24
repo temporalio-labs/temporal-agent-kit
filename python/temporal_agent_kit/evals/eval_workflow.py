@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import StrEnum
 from inspect import Parameter, iscoroutinefunction, signature
@@ -31,9 +31,10 @@ from temporalio.exceptions import (
     is_cancelled_exception,
 )
 
-from temporal_agent_kit.agent_protocol import AGENT_KIT_MEMO_PREFIX, AgentEvent
+from temporal_agent_kit.agent_protocol import AGENT_KIT_MEMO_PREFIX
 from temporal_agent_kit.evals.agent_events import AgentEvents
 from temporal_agent_kit.evals.evaluators import (
+    _EVALUATOR_INPUT_ATTR,
     Evaluator,
     EvaluatorInput,
     EvaluatorResult,
@@ -58,6 +59,7 @@ __all__ = [
     "EVAL_VERDICT_MEMO",
     "AtMost",
     "Check",
+    "CheckEach",
     "CheckOutcome",
     "CheckResult",
     "Criterion",
@@ -93,12 +95,14 @@ _SuiteVerdict = Literal["pass", "fail", "incomplete", "unscored"]
 
 _P = TypeVar("_P", bound=EvalSuiteParams, default=NoParams)
 _Value = TypeVar("_Value")
+_Input = TypeVar("_Input", bound=EvaluatorInput)
+_MakeInputs = Callable[[EvaluatorInput], Awaitable[Mapping[str, Any]]]
 
 
 class EvalSuite(Generic[_P]):
     """Base class associating a declared suite with its parameter model."""
 
-    evaluators: ClassVar[tuple[Evaluator[Any], ...]]
+    evaluators: ClassVar[tuple[Evaluator[Any, Any], ...]]
 
     async def run(self, request: EvalSuiteInput) -> EvalSuiteResult:
         raise NotImplementedError("Declare the suite with @agent.eval_suite_defn")
@@ -109,6 +113,23 @@ class Check(Generic[_Value]):
     """An evaluator and the deterministic criterion that judges its value."""
 
     evaluator: Evaluator[_Value]
+    criterion: AtMost | Equals | Custom[_Value, Any]
+
+
+@dataclass(frozen=True)
+class CheckEach(Generic[_Value, _Input]):
+    """An evaluator run on each of several inputs, and the criterion that judges each value.
+
+    ``inputs`` is called once per suite run, as Workflow code, and returns the evaluator's inputs by
+    name. Each one gives a check named ``<evaluator>/<name>``, and every one of them counts towards
+    the verdict. When ``inputs`` raises, there is one check instead, named for the evaluator, with
+    the outcome ``error``.
+
+    The inputs usually share the events ``inputs`` was given, so the evaluator must not change them.
+    """
+
+    evaluator: Evaluator[_Value, _Input]
+    inputs: Callable[[EvaluatorInput], Awaitable[Mapping[str, _Input]]]
     criterion: AtMost | Equals | Custom[_Value, Any]
 
 
@@ -274,14 +295,15 @@ def eval_suite_defn(
         if not checks and not observations:
             raise TypeError(f"{suite.__name__} requires at least one check or observation")
 
-        named_evaluators: dict[str, Evaluator[Any]] = {}
+        named_evaluators: dict[str, Evaluator[Any, Any]] = {}
         named_checks: dict[str, _DeclaredCriterion] = {}
+        check_inputs: dict[str, _MakeInputs] = {}
         for index, check in enumerate(checks):
             evaluator = getattr(check, "evaluator", None)
             evaluator_name = _get_evaluator_name(evaluator)
             if evaluator_name is None:
                 raise TypeError(
-                    f"{suite.__name__}.checks[{index}] requires Check with an evaluator "
+                    f"{suite.__name__}.checks[{index}] requires Check or CheckEach with an evaluator "
                     "declared with @agent.evaluator_defn or @agent.activity_evaluator_defn"
                 )
             criterion = getattr(check, "criterion", None)
@@ -292,7 +314,14 @@ def eval_suite_defn(
                 raise ValueError(
                     f"{suite.__name__}: evaluator {evaluator_name!r} is listed twice in checks"
                 )
-            named_evaluators[evaluator_name] = cast(Evaluator[Any], evaluator)
+            if isinstance(check, CheckEach):
+                if not iscoroutinefunction(check.inputs):
+                    raise TypeError(
+                        f"{suite.__name__}: CheckEach {evaluator_name!r} requires an async function "
+                        "as its inputs"
+                    )
+                check_inputs[evaluator_name] = check.inputs
+            named_evaluators[evaluator_name] = cast(Evaluator[Any, Any], evaluator)
             named_checks[evaluator_name] = declared
 
         for index, evaluator in enumerate(observations):
@@ -312,9 +341,24 @@ def eval_suite_defn(
                 )
             named_evaluators[evaluator_name] = evaluator
 
+        for evaluator_name, evaluator in named_evaluators.items():
+            input_type = getattr(evaluator, _EVALUATOR_INPUT_ATTR)
+            if input_type is not EvaluatorInput and evaluator_name not in check_inputs:
+                raise TypeError(
+                    f"{suite.__name__}: evaluator {evaluator_name!r} takes {input_type.__name__}, "
+                    "so it requires CheckEach"
+                )
+            for group in check_inputs:
+                if evaluator_name.startswith(f"{group}/"):
+                    raise ValueError(
+                        f"{suite.__name__}: evaluator {evaluator_name!r} has a name that CheckEach "
+                        f"{group!r} could give a check"
+                    )
+
         declaration = _SuiteDeclaration(
             params=params_type,
             checks=named_checks,
+            check_inputs=check_inputs,
             observations=tuple(name for name in named_evaluators if name not in named_checks),
         )
         suite.evaluators = tuple(named_evaluators.values())  # type: ignore[attr-defined]
@@ -335,6 +379,8 @@ class _DeclaredCriterion:
 class _SuiteDeclaration:
     params: type[EvalSuiteParams]
     checks: dict[str, _DeclaredCriterion]
+    # The function that makes the evaluator's inputs, for each check declared with ``CheckEach``.
+    check_inputs: dict[str, _MakeInputs]
     observations: tuple[str, ...]
 
 
@@ -351,11 +397,14 @@ def eval_suite_schema(cls: type) -> dict[str, Any]:
           "eval_suite": "OpenAIHelloEvals",              # the workflow type name
           "source": "examples.openai_hello.evaluators:OpenAIHelloEvals",
           "checks": ["full_context_understanding", "reply_word_count"],
+          "check_groups": [],
           "observations": ["count_failed_tools", "total_input_tokens", "request_type"],
         }
 
     ``checks`` and ``observations`` are evaluator names in declaration order, the keys of the
-    suite result's mappings. Raises ``ValueError`` for a class that is not an eval suite.
+    suite result's mappings. ``check_groups`` lists the ``checks`` declared with ``CheckEach``, whose
+    keys are ``<evaluator>/<name>`` instead, with names known only once the suite has run. Raises
+    ``ValueError`` for a class that is not an eval suite.
     """
     declaration = vars(cls).get(_SUITE_DECLARATION)
     definition = workflow._Definition.from_class(cls)
@@ -365,6 +414,7 @@ def eval_suite_schema(cls: type) -> dict[str, Any]:
         "eval_suite": definition.name,
         "source": f"{cls.__module__}:{cls.__qualname__}",
         "checks": list(declaration.checks),
+        "check_groups": list(declaration.check_inputs),
         "observations": list(declaration.observations),
         "params": declaration.params.model_json_schema(mode="validation"),
     }
@@ -488,7 +538,7 @@ class EvalSuiteActivities:
 def _suite_run(
     suite: type,
     declaration: _SuiteDeclaration,
-    evaluators: dict[str, Evaluator[Any]],
+    evaluators: dict[str, Evaluator[Any, Any]],
 ) -> Callable[..., Awaitable[EvalSuiteResult]]:
     async def run(self: object, request: EvalSuiteInput) -> EvalSuiteResult:
         source = request.source
@@ -511,19 +561,25 @@ def _suite_run(
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=_RETRY,
         )
+        evaluation = EvaluatorInput(
+            turn_id=trajectory.turn_id,
+            events=AgentEvents(trajectory.events),
+            trial_uuid=trial_uuid,
+        )
         outcomes = await asyncio.gather(
             *(
-                _run_evaluator(evaluator, trajectory.events, trajectory.turn_id, trial_uuid)
-                for evaluator in evaluators.values()
+                _run_evaluator(name, evaluator, evaluation, declaration.check_inputs.get(name))
+                for name, evaluator in evaluators.items()
             )
         )
         checks: dict[str, CheckResult] = {}
         observations: dict[str, EvaluatorResult[JsonValue]] = {}
-        for name, outcome in zip(evaluators, outcomes, strict=True):
-            if name in effective_rules:
-                checks[name] = _run_check(*effective_rules[name], outcome)
-            else:
-                observations[name] = _serialize_result(outcome)
+        for name, results in zip(evaluators, outcomes, strict=True):
+            for result_name, result in results.items():
+                if name in effective_rules:
+                    checks[result_name] = _run_check(*effective_rules[name], result)
+                else:
+                    observations[result_name] = _serialize_result(result)
         verdict = _determine_suite_verdict(tuple(checks.values()))
         workflow.upsert_memo({EVAL_VERDICT_MEMO: verdict})
         turn_tree = AgentEvents(trajectory.events)._for_turn_tree(trajectory.turn_id)
@@ -556,20 +612,36 @@ def _determine_suite_verdict(checks: Sequence[CheckResult]) -> _SuiteVerdict:
 
 
 async def _run_evaluator(
-    evaluator: Evaluator[Any], events: list[AgentEvent], turn_id: str, trial_uuid: str
-) -> EvaluatorResult[Any]:
+    name: str,
+    evaluator: Evaluator[Any, Any],
+    evaluation: EvaluatorInput,
+    make_inputs: _MakeInputs | None,
+) -> dict[str, EvaluatorResult[Any]]:
+    """The evaluator's results by the name each has in the suite's result: one, or with
+    ``make_inputs`` one for each input it returns."""
+    if make_inputs is not None or getattr(evaluator, "activity", None) is None:
+        # Nested payloads are mutable even when their event models are frozen.
+        events = [event.model_copy(deep=True) for event in evaluation.events.all]
+        evaluation = replace(evaluation, events=AgentEvents(events))
+
+    async def run(evaluation: EvaluatorInput) -> EvaluatorResult[Any]:
+        try:
+            return await evaluator(evaluation)
+        except Exception as exc:
+            if is_cancelled_exception(exc):
+                raise
+            return _execution_error(exc)
+
+    if make_inputs is None:
+        return {name: await run(evaluation)}
     try:
-        if getattr(evaluator, "activity", None) is None:
-            # Nested payloads are mutable even when their event models are frozen.
-            events = [event.model_copy(deep=True) for event in events]
-        return await evaluator(
-            EvaluatorInput(turn_id=turn_id, events=AgentEvents(events), trial_uuid=trial_uuid)
-        )
+        inputs = dict(await make_inputs(evaluation))
     except Exception as exc:
         if is_cancelled_exception(exc):
             raise
-        cause = exc.cause if isinstance(exc, ActivityError) and exc.cause else exc
-        return _execution_error(cause)
+        return {name: _execution_error(exc)}
+    results = await asyncio.gather(*(run(item) for item in inputs.values()))
+    return {f"{name}/{key}": result for key, result in zip(inputs, results, strict=True)}
 
 
 def _run_check(
@@ -613,6 +685,8 @@ def _serialize_result(result: EvaluatorResult[Any]) -> EvaluatorResult[JsonValue
 
 
 def _execution_error(exc: BaseException) -> EvaluatorResult[JsonValue]:
+    if isinstance(exc, ActivityError) and exc.cause:
+        exc = exc.cause
     return EvaluatorResult[JsonValue](
         status="error", error_kind="execution", reasoning=_error_message(exc)
     )

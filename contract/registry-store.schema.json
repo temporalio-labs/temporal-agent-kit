@@ -183,6 +183,13 @@
           "title": "Observations",
           "type": "array"
         },
+        "check_groups": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Check Groups",
+          "type": "array"
+        },
         "retired": {
           "default": false,
           "title": "Retired",
@@ -198,6 +205,7 @@
         "schema_document",
         "checks",
         "observations",
+        "check_groups",
         "retired"
       ],
       "title": "RegisteredEvalSuite",

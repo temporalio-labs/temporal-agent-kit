@@ -5,6 +5,7 @@
     "full_context_understanding",
     "reply_word_count"
   ],
+  "check_groups": [],
   "observations": [
     "count_failed_tools",
     "total_input_tokens",
