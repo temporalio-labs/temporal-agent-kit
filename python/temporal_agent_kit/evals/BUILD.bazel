@@ -164,3 +164,11 @@ py_library(
         "@pypi//temporalio",
     ],
 )
+
+py_library(
+    name = "task_test_reports",
+    srcs = ["task_test_reports.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = ["@pypi//pydantic"],
+)

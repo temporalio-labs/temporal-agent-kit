@@ -113,3 +113,14 @@ agent_kit_pytest_test(
         "@pypi//pytest",
     ],
 )
+
+agent_kit_pytest_test(
+    name = "test_task_test_reports",
+    srcs = ["test_task_test_reports.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/evals:task_test_reports",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+    ],
+)
