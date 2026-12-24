@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import math
 import os
+import tarfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -33,7 +39,7 @@ async def run_command(
     sandbox: modal.Sandbox,
     *args: str,
     timeout: int,
-    stdin: str | None = None,
+    stdin: bytes | None = None,
     workdir: str | None = None,
 ) -> tuple[int, str, str]:
     info = activity.info()
@@ -61,6 +67,55 @@ async def run_command(
         "exit_code": status,
     }), flush=True)
     return status, stdout, stderr
+
+
+class ModalAgentSandbox:
+    def __init__(self, sandbox: modal.Sandbox) -> None:
+        self._sandbox = sandbox
+
+    async def run(self, command: str, *, env: dict[str, str], timeout: timedelta) -> int:
+        async with asyncio.timeout(timeout.total_seconds()):
+            status, _, _ = await run_command(
+                self._sandbox,
+                "env",
+                *(f"{name}={value}" for name, value in env.items()),
+                "/bin/sh",
+                "-c",
+                command,
+                timeout=math.ceil(timeout.total_seconds()),
+            )
+        return status
+
+    async def upload(self, folder: Path, to: str) -> None:
+        contents = BytesIO()
+        with tarfile.open(fileobj=contents, mode="w") as archive:
+            archive.add(folder, arcname=".")
+        status, _, stderr = await run_command(
+            self._sandbox,
+            "tar", "-xpf", "-", "--no-same-owner", "-C", to,
+            timeout=120,
+            stdin=contents.getvalue(),
+        )
+        if status:
+            raise RuntimeError(f"Could not upload to {to}: {stderr.strip()}")
+
+    async def read_file(self, path: str) -> bytes | None:
+        status, contents, stderr = await run_command(
+            self._sandbox,
+            "/bin/sh", "-c", 'if [ ! -e "$1" ]; then exit 3; fi; base64 -w0 -- "$1"',
+            "read_file", path,
+            timeout=30,
+        )
+        if status == 3:
+            return None
+        if status:
+            raise RuntimeError(f"Could not read {path}: {stderr.strip()}")
+        return base64.b64decode(contents)
+
+
+@asynccontextmanager
+async def open_agent_sandbox(trial_uuid: str, _task_folder: Path) -> AsyncIterator[ModalAgentSandbox]:
+    yield ModalAgentSandbox(await get_sandbox(trial_uuid))
 
 
 async def record_workspace_snapshot(sandbox: modal.Sandbox, phase: str) -> None:
@@ -92,7 +147,7 @@ class SandboxActivities:
             if uri.scheme != "file" or uri.netloc:
                 raise ApplicationError("Expected local sandbox build files", non_retryable=True)
             context = Path(unquote(uri.path))
-            image = modal.Image.from_dockerfile(context / "Dockerfile", context_dir=context)
+            image = modal.Image.from_dockerfile(context / "Dockerfile", context_dir=context.parent)
         else:
             raise ApplicationError("Sandbox image is required", non_retryable=True)
         app = await modal.App.lookup.aio(_app_name(), create_if_missing=True)

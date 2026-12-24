@@ -1,0 +1,18 @@
+{
+  "eval_suite": "RunTaskTests",
+  "source": "temporal_agent_kit.evals.task_test_suite:RunTaskTests",
+  "checks": [
+    "task_test_score"
+  ],
+  "check_groups": [
+    "task_test_score"
+  ],
+  "observations": [],
+  "params": {
+    "additionalProperties": false,
+    "description": "The parameter model for a suite with no tunable values.",
+    "properties": {},
+    "title": "NoParams",
+    "type": "object"
+  }
+}

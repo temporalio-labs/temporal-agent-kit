@@ -13,8 +13,11 @@ from pydantic_ai.durable_exec.temporal import AgentPlugin, PydanticAIPlugin
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from examples.terminal_bench.evaluators import CargoFlightDispatchEvals, grade_cargo_flight_dispatch
-from examples.terminal_bench.modal_sandbox import CREATED_SANDBOXES, SandboxActivities
+from examples.terminal_bench.modal_sandbox import (
+    CREATED_SANDBOXES,
+    SandboxActivities,
+    open_agent_sandbox,
+)
 from examples.terminal_bench.workflow import CODING_AGENT, CodingAgent
 from temporal_agent_kit.evals import (
     AgentExperiment,
@@ -22,6 +25,7 @@ from temporal_agent_kit.evals import (
     DatasetExperimentBuilder,
     DatasetRef,
     FolderDatasetLoader,
+    RunTaskTests,
 )
 from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput
 from temporal_agent_kit.plugin import AgentKitPlugin
@@ -46,7 +50,7 @@ def build_request(model: str) -> AgentExperimentInput:
             agent=CodingAgent,
             handler=CodingAgent.solve,
             agent_task_queue=AGENT_QUEUE,
-            default_eval_suite=CargoFlightDispatchEvals,
+            default_eval_suite=RunTaskTests,
             default_eval_task_queue=EVAL_QUEUE,
             repetitions=1,
         )
@@ -77,7 +81,13 @@ async def run(args: argparse.Namespace) -> None:
         client.service_client,
         namespace=args.namespace,
         data_converter=client.data_converter,
-        plugins=[AgentKitPlugin(evaluators=CargoFlightDispatchEvals.evaluators)],
+        plugins=[
+            AgentKitPlugin(
+                evaluators=RunTaskTests.evaluators,
+                dataset_loader=FolderDatasetLoader(),
+                open_agent_sandbox=open_agent_sandbox,
+            )
+        ],
     )
     async with (
         Worker(experiment_client, task_queue=EXPERIMENT_QUEUE, workflows=[AgentExperiment]),
@@ -91,8 +101,7 @@ async def run(args: argparse.Namespace) -> None:
         Worker(
             eval_client,
             task_queue=EVAL_QUEUE,
-            workflows=[CargoFlightDispatchEvals],
-            activities=[grade_cargo_flight_dispatch],
+            workflows=[RunTaskTests],
         ),
     ):
         handle = await client.start_workflow(
