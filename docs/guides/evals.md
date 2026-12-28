@@ -490,8 +490,8 @@ When the suites run on another worker, as here, add `AgentExperiment` to the exp
 
 | Loader | `DatasetRef.uri` |
 | --- | --- |
-| `FolderDatasetLoader()` | An absolute `file:///...` URI of a task folder, dataset directory, or `dataset.toml`, readable from the experiment worker. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
-| `GitHubDatasetLoader()` | `github://owner/repo@<full-commit-sha>/path`: a public repository, a 40-character commit SHA, and an optional path to a task folder, dataset directory, or `dataset.toml`. |
+| `FolderDatasetLoader()` | An absolute `file:///...` URI of a task folder or dataset directory, readable from the experiment worker. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
+| `GitHubDatasetLoader()` | `github://owner/repo@<full-commit-sha>/path`: a public repository, a 40-character commit SHA, and an optional path to a task folder or dataset directory. |
 
 #### Lay out the files
 
@@ -701,8 +701,8 @@ The workflow returns `AgentExperimentResult` with five fields.
 
 - `experiment_id` is the experiment's Workflow ID.
 - `experiment_run_id` is the experiment's Run ID.
-- `dataset` is the `DatasetIdentity` of the dataset it ran: its `uri`, `name`, `version` and
-  `source_revision`, the commit SHA for a GitHub one. It is `null` for inline tasks.
+- `dataset` is the `DatasetIdentity` of the dataset it ran: its `uri`, `name` and `version`. It is
+  `null` for inline tasks.
 - `trials` lists every trial in the matrix, in task, variant, then repetition order. Each is an
   `ExperimentTrialResult`: its `trial`, a `TrialRef` with its `index`, `task_id`, `variant_id`,
   `repetition` and `trial_uuid`, and its `outcome`, one of the types below by `status`.

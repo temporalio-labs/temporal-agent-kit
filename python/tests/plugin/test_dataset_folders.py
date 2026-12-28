@@ -48,8 +48,7 @@ async def test_manifest_controls_order_and_membership(tmp_path):
     _task(tmp_path, "group/second")
     _task(tmp_path, "other/first")
     _task(tmp_path, "excluded")
-    path = tmp_path / "dataset.toml"
-    path.write_text(
+    (tmp_path / "dataset.toml").write_text(
         """
 [dataset]
 name = "org/evals"
@@ -69,7 +68,7 @@ rules = ["../scripts/lint/rules"]
         encoding="utf-8",
     )
 
-    manifest = await FolderDatasetLoader().read_dataset(DatasetRef(uri=path.as_uri()))
+    manifest = await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
 
     assert [task.id for task in manifest.tasks] == ["org/second", "org/first", "other/first"]
     assert [task.uri for task in manifest.tasks] == [

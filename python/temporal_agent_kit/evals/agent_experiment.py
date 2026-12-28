@@ -209,7 +209,6 @@ class DatasetIdentity(BaseModel):
     uri: str
     name: str
     version: str | None
-    source_revision: str | None
 
 
 class ExperimentSummary(BaseModel):
@@ -286,8 +285,7 @@ class _TrialTimeouts:
 
     @classmethod
     def of(cls, trial_timeout_seconds: int, task: Task | None = None) -> _TrialTimeouts:
-        """The limits for ``task``, or for an inline task. Raises ``OverflowError`` when they add
-        up to more than a ``timedelta`` holds."""
+        """The limits for ``task``, or for an inline task."""
         trial = timedelta(seconds=trial_timeout_seconds)
         build_seconds = task.environment.build_timeout_sec if task and task.environment else None
         agent_seconds = task.agent.timeout_sec if task else None
@@ -338,8 +336,8 @@ class AgentExperiment:
     the ``stop_experiment`` Update. Trials start repetition first, then task, then variant, so
     the trials finished at any point cover the tasks evenly and the variants advance together.
 
-    A dataset's tasks are all loaded before the first trial, and their eval suites, params and
-    timeouts checked. Any mistake found there fails the experiment, naming every task at fault.
+    A dataset's tasks are all loaded before the first trial, and their eval suites and params
+    checked. Any mistake found there fails the experiment, naming every task at fault.
     The agent sees a task only when its trial runs: an instruction its handler rejects fails that
     trial, and a sandbox it cannot provide makes the trial unsupported. The others still run."""
 
@@ -426,9 +424,9 @@ class AgentExperiment:
     async def _load_dataset(
         self, request: AgentExperimentInput, source: DatasetTasks
     ) -> list[_RunnableTask]:
-        """Load every task, and check its eval suite accepts its params, its timeouts fit, and it
-        fills no ``start_data`` field a variant sets. Raises one ``DatasetPreparationFailed`` naming
-        every task at fault."""
+        """Load every task, and check its eval suite accepts its params and it fills no
+        ``start_data`` field a variant sets. Raises one ``DatasetPreparationFailed`` naming every
+        task at fault."""
         self._publish(ExperimentPreparing(dataset=source.dataset))
         timeout = timedelta(seconds=source.load_timeout_seconds)
         options = workflow.ActivityConfig(
@@ -455,7 +453,6 @@ class AgentExperiment:
             uri=source.dataset.uri,
             name=manifest.name,
             version=manifest.version,
-            source_revision=manifest.source_revision,
         )
 
         # What is wrong with each task, in the dataset's order.
@@ -487,11 +484,6 @@ class AgentExperiment:
                 )
             else:
                 params_by_suite.setdefault(suite, {})[task.id] = task.eval.params
-            try:
-                timeouts = _TrialTimeouts.of(request.trial_timeout_seconds, task)
-            except OverflowError:
-                problems[task.id].append("its timeouts add up to more than the supported duration")
-                continue
             start_data = {
                 name: value
                 for name, value in (task.agent.model_extra or {}).items()
@@ -526,7 +518,7 @@ class AgentExperiment:
                         eval_suite=suite,
                         eval_params=task.eval.params,
                     ),
-                    timeouts,
+                    _TrialTimeouts.of(request.trial_timeout_seconds, task),
                     start_data,
                 )
             )

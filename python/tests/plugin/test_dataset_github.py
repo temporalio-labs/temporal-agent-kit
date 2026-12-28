@@ -87,7 +87,6 @@ async def test_one_api_request_covers_a_dataset_and_its_tasks_across_workers(rep
     manifest = await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
     tasks = await asyncio.gather(*(_load(ref) for ref in manifest.tasks))
 
-    assert manifest.source_revision == REVISION
     assert [task.id for task in tasks] == names
     assert [task.instruction for task in tasks] == names
     assert repository.listed == ["evals"]
@@ -113,7 +112,7 @@ async def test_manifest_selects_tasks_and_their_settings(repository):
     }
     loader = GitHubDatasetLoader()
 
-    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals/dataset.toml"))
+    manifest = await loader.read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
     assert repository.raw_reads == ["evals/dataset.toml"]
     food_ref, travel_ref, absent_ref = manifest.tasks
     food, travel = await _load(food_ref), await _load(travel_ref)
@@ -206,12 +205,6 @@ async def test_a_git_symlink_is_not_loaded_as_instruction_text(repository):
 async def test_a_missing_folder_is_reported(repository):
     with pytest.raises(ValueError, match="directory was not found"):
         await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
-
-
-async def test_a_missing_dataset_toml_is_reported_when_the_uri_names_it(repository):
-    repository.files = {"evals/food/instruction.md": b"Hello."}
-    with pytest.raises(ValueError, match="file was not found: .*/evals/dataset.toml"):
-        await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals/dataset.toml"))
 
 
 async def test_requires_a_pinned_revision():

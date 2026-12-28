@@ -288,12 +288,6 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
                 '[eval]\nsuite = "ParameterizedEvals"\nparams = { max_replies = "many" }\n',
             ),
             "bad-setting": ("alpha", '[agent]\ntimeout_sec = "soon"\n'),
-            "both-timeouts": (
-                "alpha",
-                '[eval]\nsuite = "ExperimentTestEvals"\n'
-                "[agent]\ntimeout_sec = 50_000_000_000_000\n"
-                "[verifier]\ntimeout_sec = 50_000_000_000_000\n",
-            ),
             "no-suite": ("alpha", ""),
             "unregistered-1": ("alpha", '[eval]\nsuite = "MissingEvals"\n'),
             "unregistered-2": ("alpha", '[eval]\nsuite = "MissingEvals"\n'),
@@ -310,15 +304,12 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
         events = await _read_events(experiment_env, queue)
 
     header, *lines = message.split("\n")
-    assert header == "7 of 8 tasks cannot run"
-    assert len(lines) == 6
+    assert header == "6 of 7 tasks cannot run"
+    assert len(lines) == 5
     problems = dict(line.split(": ", 1) for line in lines)
     assert problems["Task 'bad-params'"].startswith("eval suite 'ParameterizedEvals': max_replies: ")
     assert problems["Task 'bad-setting'"] == (
         "InvalidExperimentTask: task.toml: agent.timeout_sec: Input should be a valid number"
-    )
-    assert problems["Task 'both-timeouts'"] == (
-        "its timeouts add up to more than the supported duration"
     )
     assert "instruction.md is missing" in problems["Task 'no-instruction'"]
     assert problems["Task 'no-suite'"] == (
@@ -881,9 +872,7 @@ async def test_the_result_and_memo_name_the_dataset_that_ran(experiment_env, tmp
         result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
         description = await experiment_env.get_workflow_handle(queue).describe()
 
-    identity = DatasetIdentity(
-        uri=tmp_path.as_uri(), name="support", version="1", source_revision=None
-    )
+    identity = DatasetIdentity(uri=tmp_path.as_uri(), name="support", version="1")
     assert result.dataset == identity
     assert await description.memo_value(
         EXPERIMENT_MEMO, type_hint=ExperimentSummary

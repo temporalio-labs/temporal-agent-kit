@@ -75,10 +75,6 @@ def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
 
 def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
     repository, revision, root = _parse_uri(uri)
-    names_manifest = root.name == "dataset.toml"
-    if names_manifest:
-        root = root.parent
-
     tree = f"{revision}:{quote(root.as_posix())}" if root.parts else revision
     url = f"https://api.github.com/repos/{repository}/git/trees/{tree}?recursive=1"
     try:
@@ -105,8 +101,6 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
     raw = b""
     if manifest_path in entries:
         raw = _read_file(repository, revision, manifest_path, entries[manifest_path])
-    elif names_manifest:
-        raise ValueError(f"GitHub file was not found: {repository}@{revision}/{manifest_path}")
     settings = parse_dataset(raw, uri)
     default_name = root.name or repository.rsplit("/", 1)[-1]
     if settings.tasks:
@@ -124,7 +118,6 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
     return DatasetManifest[GitHubTaskFiles](
         name=settings.dataset.name or default_name,
         version=settings.dataset.version,
-        source_revision=revision,
         tasks=tuple(
             TaskRef[GitHubTaskFiles](
                 id=task_id,

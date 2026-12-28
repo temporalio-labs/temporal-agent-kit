@@ -103,8 +103,8 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 
 `AgentExperiment` prepares a dataset before its first trial:
 
-1. `agentkit.eval.read_dataset` returns the manifest: the dataset's name, version and source
-   revision, and a reference to each task.
+1. `agentkit.eval.read_dataset` returns the manifest: the dataset's name and version, and a
+   reference to each task.
 2. `agentkit.eval.load_dataset_task` loads each task, up to `max_concurrency` at a time.
 3. `agentkit.eval.validate_suite` checks the params of a suite's tasks, once per suite, on the queue
    that suite's worker polls. Only that worker has the suite's code.
@@ -151,8 +151,8 @@ A task's separate verifier environment is ignored. The agent can't refuse it, si
 ## Results
 
 `AgentExperimentResult.dataset` and the experiment's memo hold a `DatasetIdentity`: the `uri`,
-`name`, `version` and `source_revision`. For GitHub the revision is the commit SHA, so the result
-alone says what ran. A folder has none; see [Open questions](#open-questions).
+`name` and `version`. A GitHub `uri` holds the commit SHA, so the result alone says what ran. A
+folder's doesn't pin its contents; see [Open questions](#open-questions).
 
 ## Alternatives considered
 

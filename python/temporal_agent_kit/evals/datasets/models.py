@@ -32,15 +32,12 @@ class TaskRef(BaseModel, Generic[LoaderData]):
 
 class DatasetManifest(BaseModel, Generic[LoaderData]):
     """A dataset's identity and a reference to each of its tasks, in the order they run.
-
-    ``version`` is the one its author gave it. ``source_revision`` is the exact revision read, such
-    as a commit SHA, or ``None`` for a source without one."""
+    ``version`` is the one its author gave it."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     name: str = Field(min_length=1)
     version: str | None = Field(default=None, min_length=1)
-    source_revision: str | None = Field(default=None, min_length=1)
     tasks: tuple[TaskRef[LoaderData], ...] = Field(default=(), strict=False)
 
 

@@ -33,10 +33,7 @@ def _path(uri: str) -> Path:
 
 
 def _read_dataset(uri: str) -> DatasetManifest:
-    path = _path(uri)
-    if path.name == "dataset.toml" and path.is_file():
-        path = path.parent
-    root = path.resolve(strict=True)
+    root = _path(uri).resolve(strict=True)
     if not root.is_dir():
         raise ValueError(f"{root} must be a dataset directory")
 
