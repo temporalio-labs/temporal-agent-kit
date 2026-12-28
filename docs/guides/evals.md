@@ -485,6 +485,9 @@ experiment_plugin = AgentKitPlugin(dataset_loader=FolderDatasetLoader())
 eval_plugin = AgentKitPlugin(evaluators=ShortAnswerEvals.evaluators)
 ```
 
+When the suites run on another worker, as here, add `AgentExperiment` to the experiment worker's
+`workflows`. The plugin adds it only to a worker that registers a suite.
+
 | Loader | `DatasetRef.uri` |
 | --- | --- |
 | `FolderDatasetLoader()` | An absolute `file:///...` URI of a task folder, dataset directory, or `dataset.toml`, readable from the experiment worker. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
