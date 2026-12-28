@@ -128,10 +128,7 @@ class AgentTaskInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     handler: str = Field(min_length=1)
-    # The field of the handler's input that takes the task's instruction.
     instruction_field: str = Field(min_length=1)
-    # The fields of the agent's init data. A task fills ``sandbox`` with the one it needs, and others
-    # with its own ``[agent]`` fields.
     init_data_fields: list[str] = []
 
 
@@ -227,10 +224,7 @@ class DatasetIdentity(BaseModel):
 
     uri: str
     name: str
-    # The version the dataset's author gave it.
     version: str | None
-    # The exact revision read, such as a commit SHA. ``None`` for a folder, whose files can change
-    # between experiments.
     source_revision: str | None
 
 
@@ -238,10 +232,8 @@ class ExperimentSummary(BaseModel):
     """An experiment's agent, dataset, shared eval suite if set, and matrix dimensions."""
 
     agent: str
-    # ``None`` for an experiment with inline tasks, or one stopped before it read its dataset.
     dataset: DatasetIdentity | None = None
     eval_suite: str | None
-    # 0 until the dataset's tasks are loaded.
     tasks: int
     variants: int
     repetitions: int
@@ -264,24 +256,20 @@ class AgentExperimentResult(BaseModel):
 
     experiment_id: str
     experiment_run_id: str
-    # ``None`` for an experiment with inline tasks, or one stopped before it read its dataset.
     dataset: DatasetIdentity | None = None
     trials: list[ExperimentTrialResult]
-    # ``None`` when the experiment ran every trial.
     stop: ExperimentStop | None = None
 
 
 class StopExperimentRequest(BaseModel):
     """Stop an experiment: no further trial starts, and the trials in flight are cancelled."""
 
-    # Why, such as "every trial is failing". Recorded with the stop.
     reason: str | None = None
 
 
 class StopExperimentAck(BaseModel):
     """What a stop found. Counts are taken as the stop is handled."""
 
-    # An earlier stop was already recorded; this one changed nothing.
     already_stopping: bool
     in_flight: int
     not_started: int

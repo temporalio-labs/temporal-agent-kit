@@ -36,7 +36,6 @@ class DatasetManifest(BaseModel, Generic[LoaderData]):
 
 
 class TaskEval(BaseModel):
-    # ``[eval]`` is ours, not Harbor's, so an unknown field is a mistake and not another tool's.
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     suite: str | None = Field(default=None, min_length=1)
@@ -64,7 +63,6 @@ class AgentTaskSettings(BaseModel):
 class VerifierTaskSettings(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True)
 
-    # Limits the eval suite, which does the work of Harbor's verifier.
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
