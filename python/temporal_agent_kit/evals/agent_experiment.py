@@ -50,8 +50,8 @@ from temporal_agent_kit.evals.agent_experiment_events import (
 )
 from temporal_agent_kit.evals.dataset_activities import DatasetActivities
 from temporal_agent_kit.evals.datasets import DatasetRef, Task, TaskRef
+from temporal_agent_kit.evals.eval_suite_activities import EvalSuiteActivities
 from temporal_agent_kit.evals.eval_workflow import (
-    EvalSuiteActivities,
     EvalSuiteInput,
     EvalSuiteResult,
     _error_message,
@@ -339,9 +339,10 @@ class AgentExperiment:
     the ``stop_experiment`` Update. Trials start repetition first, then task, then variant, so
     the trials finished at any point cover the tasks evenly and the variants advance together.
 
-    A dataset's tasks are all loaded and checked before the first trial. Any mistake in them fails
-    the experiment then, naming every task at fault. A task the agent cannot run is not a mistake:
-    its trials are reported as unsupported and the others run."""
+    A dataset's tasks are all loaded before the first trial, and their eval suites, params and
+    timeouts checked. Any mistake found there fails the experiment, naming every task at fault.
+    The agent sees a task only when its trial runs: an instruction its handler rejects fails that
+    trial, and a sandbox it cannot provide makes the trial unsupported. The others still run."""
 
     @workflow.init
     def __init__(self, request: AgentExperimentInput) -> None:
@@ -352,8 +353,8 @@ class AgentExperiment:
         self._dataset: DatasetIdentity | None = None
         self._trials: list[_Trial] = []
         # Whether the dataset's tasks are still to be loaded, so there is no matrix yet.
-        self._preparing = isinstance(request.tasks, DatasetTasks)
-        self._preparation: asyncio.Task[list[_RunnableTask]] | None = None
+        self._loading = isinstance(request.tasks, DatasetTasks)
+        self._load_task: asyncio.Task[list[_RunnableTask]] | None = None
         if not isinstance(request.tasks, DatasetTasks):
             timeouts = _TrialTimeouts.of(request.trial_timeout_seconds)
             self._build_matrix(request, [_RunnableTask(task, timeouts) for task in request.tasks])
@@ -383,14 +384,14 @@ class AgentExperiment:
         if isinstance(source, DatasetTasks):
             tasks: list[_RunnableTask] = []
             if self._stop is None:
-                self._preparation = asyncio.create_task(self._load_dataset(request, source))
+                self._load_task = asyncio.create_task(self._load_dataset(request, source))
                 try:
-                    tasks = await self._preparation
+                    tasks = await self._load_task
                 except (FailureError, asyncio.CancelledError) as exc:
                     if self._stop is None or not is_cancelled_exception(exc):
                         raise
             self._build_matrix(request, tasks)
-            self._preparing = False
+            self._loading = False
             summary = ExperimentSummary.of(request, [task.data for task in tasks], self._dataset)
             workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         if self._trials:
@@ -426,8 +427,9 @@ class AgentExperiment:
     async def _load_dataset(
         self, request: AgentExperimentInput, source: DatasetTasks
     ) -> list[_RunnableTask]:
-        """Load every task and check it against its eval suite and the agent. Raises one
-        ``DatasetPreparationFailed`` naming every task at fault."""
+        """Load every task, and check its eval suite accepts its params, its timeouts fit, and it
+        fills no ``start_data`` field a variant sets. Raises one ``DatasetPreparationFailed`` naming
+        every task at fault."""
         self._publish(ExperimentPreparing(dataset=source.dataset))
         timeout = timedelta(seconds=source.load_timeout_seconds)
         options = workflow.ActivityConfig(
@@ -576,7 +578,7 @@ class AgentExperiment:
         recorded; a stop once every trial has ended records nothing."""
         in_flight = [trial for trial in self._trials if trial.started and not trial.done]
         not_started = sum(not trial.started for trial in self._trials)
-        stoppable = self._preparing or in_flight or not_started
+        stoppable = self._loading or in_flight or not_started
         if self._stop is not None or not stoppable:
             return StopExperimentAck(
                 already_stopping=self._stop is not None,
@@ -588,8 +590,8 @@ class AgentExperiment:
         self._publish(
             ExperimentStopping(stop=self._stop, in_flight=len(in_flight), not_started=not_started)
         )
-        if self._preparation is not None:
-            self._preparation.cancel()
+        if self._load_task is not None:
+            self._load_task.cancel()
         for trial in in_flight:
             if not trial.scored:
                 trial.stopped = True

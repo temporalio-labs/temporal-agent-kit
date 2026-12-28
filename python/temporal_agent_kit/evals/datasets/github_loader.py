@@ -110,7 +110,7 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
     settings = parse_dataset(raw, uri)
     default_name = root.name or repository.rsplit("/", 1)[-1]
     if settings.tasks:
-        folders = [(task_id, root / path) for task_id, path in settings.tasks]
+        folders = [(task.name, root / task.folder) for task in settings.tasks]
     elif root / "instruction.md" in entries or root / "task.toml" in entries:
         folders = [(default_name, root)]
     else:
@@ -122,8 +122,8 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
             and (folder / "instruction.md" in entries or folder / "task.toml" in entries)
         ]
     return DatasetManifest[GitHubTaskFiles](
-        name=settings.name or default_name,
-        version=settings.version,
+        name=settings.dataset.name or default_name,
+        version=settings.dataset.version,
         source_revision=revision,
         tasks=tuple(
             TaskRef[GitHubTaskFiles](

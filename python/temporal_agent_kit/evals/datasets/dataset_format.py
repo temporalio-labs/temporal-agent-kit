@@ -1,10 +1,10 @@
 """Read a dataset's ``dataset.toml`` and its tasks' ``instruction.md`` and ``task.toml``."""
 
 import tomllib
-from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from temporal_agent_kit.evals.datasets.models import Task
 from temporal_agent_kit.evals.eval_workflow import _value_error_message
@@ -20,38 +20,31 @@ class _TaskEntry(BaseModel):
     name: str = Field(min_length=1)
     path: str | None = Field(default=None, min_length=1)
 
+    @property
+    def folder(self) -> PurePosixPath:
+        """The task's folder, relative to the dataset's root."""
+        return PurePosixPath(self.path or self.name.rsplit("/", 1)[-1])
 
-class _DatasetToml(BaseModel):
+    @model_validator(mode="after")
+    def validate_folder(self) -> Self:
+        if self.name.rsplit("/", 1)[-1] in {"", ".", ".."}:
+            raise ValueError(f"Invalid task name {self.name!r}")
+        if self.folder.is_absolute() or ".." in self.folder.parts:
+            raise ValueError(f"Task {self.name!r} must reference a path inside the dataset")
+        return self
+
+
+class DatasetSettings(BaseModel):
     """The tables of ``dataset.toml`` an experiment uses. The others are ignored."""
 
     dataset: _DatasetInfo = _DatasetInfo()
     tasks: list[_TaskEntry] = Field(default=[], min_length=1)
 
 
-@dataclass(frozen=True)
-class DatasetSettings:
-    """What a ``dataset.toml`` says."""
-
-    name: str | None
-    version: str | None
-    # Each listed task's ID, and its folder relative to the dataset's root.
-    tasks: list[tuple[str, PurePosixPath]]
-
-
 def parse_dataset(raw: bytes, source: str) -> DatasetSettings:
     """Read a ``dataset.toml``. ``source`` names it in errors."""
     try:
-        settings = _DatasetToml.model_validate(tomllib.loads(raw.decode("utf-8")))
-        tasks = []
-        for entry in settings.tasks:
-            folder = entry.name.rsplit("/", 1)[-1]
-            if folder in {"", ".", ".."}:
-                raise ValueError(f"Invalid task name {entry.name!r}")
-            path = PurePosixPath(entry.path or folder)
-            if path.is_absolute() or ".." in path.parts:
-                raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
-            tasks.append((entry.name, path))
-        return DatasetSettings(settings.dataset.name, settings.dataset.version, tasks)
+        return DatasetSettings.model_validate(tomllib.loads(raw.decode("utf-8")))
     except ValueError as exc:
         raise ValueError(f"{source}: {_value_error_message(exc)}") from exc
 

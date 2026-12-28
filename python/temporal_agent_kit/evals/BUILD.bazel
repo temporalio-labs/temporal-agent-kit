@@ -87,6 +87,7 @@ py_library(
     deps = [
         ":agent_experiment_events",
         ":dataset_activities",
+        ":eval_suite_activities",
         ":eval_workflow",
         ":suite_params",
         ":trajectory_activities",
@@ -158,6 +159,19 @@ py_library(
     deps = [
         ":eval_workflow",
         "//python/temporal_agent_kit/evals/datasets:__init__",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "eval_suite_activities",
+    srcs = ["eval_suite_activities.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":eval_workflow",
+        ":suite_params",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

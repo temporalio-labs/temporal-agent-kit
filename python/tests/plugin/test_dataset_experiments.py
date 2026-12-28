@@ -62,7 +62,7 @@ with workflow.unsafe.imports_passed_through():
         READ_DATASET_ACTIVITY,
     )
     from temporal_agent_kit.evals.datasets import DatasetManifest, Task, TaskRef
-    from temporal_agent_kit.evals.eval_workflow import VALIDATE_EVAL_SUITE_ACTIVITY
+    from temporal_agent_kit.evals.eval_suite_activities import VALIDATE_EVAL_SUITE_ACTIVITY
     from temporal_agent_kit.plugin import AgentKitPlugin
     from temporal_agent_kit.sandbox import SandboxConfig, UnsupportedSandbox
 

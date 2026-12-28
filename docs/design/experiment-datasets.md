@@ -195,7 +195,8 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 - `python/temporal_agent_kit/evals/datasets/`: `DatasetRef`, `DatasetManifest`, `TaskRef`, `Task`,
   the `DatasetLoader` interface, and the folder and GitHub loaders.
 - `python/temporal_agent_kit/evals/dataset_activities.py`: the Activities that call the loader.
-- `python/temporal_agent_kit/evals/eval_workflow.py`: `EvalSuiteActivities`, which checks params.
+- `python/temporal_agent_kit/evals/eval_suite_activities.py`: the Activity that checks a suite's
+  params.
 - `python/temporal_agent_kit/evals/experiment_builder.py`: `DatasetExperimentBuilder`.
 - `python/temporal_agent_kit/evals/agent_experiment.py`: the wire input, loading, and trials.
 - `python/temporal_agent_kit/sandbox.py`: `SandboxConfig` and `UnsupportedSandbox`.

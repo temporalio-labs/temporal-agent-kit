@@ -88,6 +88,7 @@ rules = ["../scripts/lint/rules"]
     [
         ("[dataset]\nname = 123\n", "dataset.name"),
         ("[[tasks]]\npath = 'food'\n", "tasks.0.name"),
+        ("[[tasks]]\nname = 'org/..'\n", "tasks.0"),
         ("tasks = []\n", "tasks"),
     ],
 )

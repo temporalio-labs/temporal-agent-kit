@@ -126,7 +126,7 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/evals:__init__",
         "//python/temporal_agent_kit/evals:agent_experiment",
         "//python/temporal_agent_kit/evals:dataset_activities",
-        "//python/temporal_agent_kit/evals:eval_workflow",
+        "//python/temporal_agent_kit/evals:eval_suite_activities",
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "//python/tests:conftest",
         "@pypi//pydantic",

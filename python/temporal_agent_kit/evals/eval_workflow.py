@@ -22,7 +22,7 @@ from pydantic import (
     ValidationError,
 )
 from pydantic_core import to_jsonable_python
-from temporalio import activity, workflow
+from temporalio import workflow
 from temporalio.common import RetryPolicy
 from typing_extensions import TypeVar
 from temporalio.exceptions import (
@@ -79,10 +79,6 @@ visibility listing shows each run's source without reading its history."""
 EVAL_VERDICT_MEMO = f"{AGENT_KIT_MEMO_PREFIX}eval_verdict"
 """The memo key under which a suite run records its verdict as it completes, so a visibility
 listing shows each finished run's verdict without reading its result."""
-
-VALIDATE_EVAL_SUITE_ACTIVITY = "agentkit.eval.validate_suite"
-"""The Activity an experiment runs on each suite's own task queue, before any trial, to check the
-params its dataset's tasks give that suite."""
 
 # Suite metadata shared by the decorator, experiment builder, and schema generator.
 _SUITE_DECLARATION = "__agent_kit_eval_suite__"
@@ -455,34 +451,6 @@ def _resolve_suite_checks(
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Check {name!r}: {exc}") from exc
     return resolved
-
-
-class EvalSuiteActivities:
-    """Checks params against the eval suites registered on this worker."""
-
-    def __init__(self, suites: Sequence[type[EvalSuite[Any]]]) -> None:
-        self._suites = dict(_suite_spec(suite) for suite in suites)
-
-    @activity.defn(name=VALIDATE_EVAL_SUITE_ACTIVITY)
-    async def validate(
-        self, suite: str, params_by_task: dict[str, dict[str, JsonValue] | None]
-    ) -> dict[str, str]:
-        """What is wrong with each task's params, by task ID, leaving out the tasks whose params
-        ``suite`` accepts."""
-        declaration = self._suites.get(suite)
-        if declaration is None:
-            raise ApplicationError(
-                "Eval suite is not registered on this worker",
-                type="EvalSuiteNotRegistered",
-                non_retryable=True,
-            )
-        errors = {}
-        for task_id, params in params_by_task.items():
-            try:
-                _resolve_suite_checks(declaration, _decode_params(declaration.params, params))
-            except ValueError as exc:
-                errors[task_id] = _value_error_message(exc)
-        return errors
 
 
 def _suite_run(

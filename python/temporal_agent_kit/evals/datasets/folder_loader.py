@@ -48,7 +48,7 @@ def _read_dataset(uri: str) -> DatasetManifest:
         manifest_bytes = manifest_path.read_bytes()
     settings = parse_dataset(manifest_bytes, str(manifest_path))
     if settings.tasks:
-        folders = [(task_id, root / path) for task_id, path in settings.tasks]
+        folders = [(task.name, root / task.folder) for task in settings.tasks]
     elif (root / "instruction.md").exists() or (root / "task.toml").exists():
         folders = [(root.name, root)]
     else:
@@ -59,8 +59,8 @@ def _read_dataset(uri: str) -> DatasetManifest:
             and ((folder / "instruction.md").exists() or (folder / "task.toml").exists())
         ]
     return DatasetManifest(
-        name=settings.name or root.name,
-        version=settings.version,
+        name=settings.dataset.name or root.name,
+        version=settings.dataset.version,
         tasks=tuple(TaskRef(id=task_id, uri=folder.as_uri()) for task_id, folder in folders),
     )
 

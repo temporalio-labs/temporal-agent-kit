@@ -66,7 +66,8 @@ from temporalio.worker import WorkerConfig
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
 from temporal_agent_kit.evals.dataset_activities import DatasetActivities
 from temporal_agent_kit.evals.datasets import DatasetLoader
-from temporal_agent_kit.evals.eval_workflow import EvalSuiteActivities, is_eval_suite
+from temporal_agent_kit.evals.eval_suite_activities import EvalSuiteActivities
+from temporal_agent_kit.evals.eval_workflow import is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
 from temporal_agent_kit.evals.trial_usage import price_usage
