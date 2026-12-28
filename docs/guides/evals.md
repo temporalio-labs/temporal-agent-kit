@@ -552,7 +552,7 @@ cpus = 2
 | `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
 | `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `network_mode` and `allowed_hosts`. Other fields reach the agent as they are. |
 
-Harbor's other tables, such as `[metadata]`, and its other `[verifier]` fields are ignored.
+Any other table, such as `[metadata]`, and any other `[verifier]` field is ignored.
 
 Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` folder.
 
