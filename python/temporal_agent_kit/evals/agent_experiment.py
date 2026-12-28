@@ -79,8 +79,8 @@ __all__ = [
 
 EXPERIMENT_MEMO = f"{AGENT_KIT_MEMO_PREFIX}experiment"
 """The memo key under which every experiment records its ``ExperimentSummary`` as it starts, so a
-visibility listing shows each experiment's agent, suite, and matrix size without reading its
-history."""
+visibility listing shows each experiment's agent, dataset, suite, and matrix size without reading
+its history."""
 
 EXPERIMENT_STOP_MEMO = f"{AGENT_KIT_MEMO_PREFIX}experiment_stop"
 """The memo key under which a stopped experiment records its ``ExperimentStop``, so a visibility

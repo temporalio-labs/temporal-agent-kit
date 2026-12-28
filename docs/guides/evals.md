@@ -415,7 +415,7 @@ Params models are frozen, strict, and forbid unknown fields. Params arrive as JS
 
 ### Share a per-trial ID between the agent and its suite
 
-Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data` or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
+Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data`, in a dataset task's [`[agent]` fields](#set-an-agents-start_data-from-a-task), or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
 
 ```python
 from temporal_agent_kit.evals import TRIAL_UUID
@@ -675,8 +675,7 @@ Implement `read_dataset`, which returns a `DatasetManifest` with a `TaskRef` for
 order, and `load_task`, which turns a `TaskRef` into a `Task`:
 
 ```python
-from temporal_agent_kit.evals import DatasetRef
-from temporal_agent_kit.evals.datasets import DatasetManifest, Task, TaskRef
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
 
 
 class SupportDatasetLoader:
