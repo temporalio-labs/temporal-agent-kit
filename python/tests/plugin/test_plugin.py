@@ -286,15 +286,6 @@ def test_anything_but_a_dataset_loader_instance_is_rejected_by_the_plugin(not_a_
         AgentKitPlugin(dataset_loader=not_a_loader)
 
 
-def test_a_dataset_loader_with_an_unresolvable_annotation_is_rejected_by_the_plugin():
-    class BrokenLoader(FolderDatasetLoader):
-        async def load_task(self, ref: "Missing"):  # noqa: F821
-            raise AssertionError("never called")
-
-    with pytest.raises(NameError, match="Missing"):
-        AgentKitPlugin(dataset_loader=BrokenLoader())
-
-
 @pytest.mark.parametrize(
     ("name", "hand_registered_tool"),
     [

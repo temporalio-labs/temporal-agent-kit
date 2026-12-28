@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Concatenate, Generic, Self, overload
 
-from pydantic import BaseModel, JsonValue, RootModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 from temporalio import workflow
 from typing_extensions import TypeVar
 
@@ -236,24 +236,13 @@ class DatasetExperimentBuilder(_Builder):
         if definition is None or definition.name is None:
             raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
         init_data = agent_init_data(agent)
-        init_fields = (
-            [_input_key(init_data.model, name) for name in init_data.model.model_fields]
-            if init_data is not None
-            else []
-        )
         model = accepted.input_type
-        fields = list(model.model_fields.items())
-        if issubclass(model, RootModel) or len(fields) != 1 or fields[0][1].annotation is not str:
+        # The keys of the JSON the model takes: a field's alias, when it has one.
+        keys = list(model.model_json_schema().get("properties", {}))
+        if len(keys) != 1 or [field.annotation for field in model.model_fields.values()] != [str]:
             raise ValueError(
                 f"{model.__qualname__} must have exactly one field, a string, to take a dataset "
                 "task's instruction"
-            )
-        [(field_name, info)] = fields
-        instruction_field = _input_key(model, field_name)
-        if instruction_field is None:
-            raise ValueError(
-                f"{model.__qualname__}.{field_name} must take a dataset task's instruction under one "
-                f"name, not {info.validation_alias!r}"
             )
         super().__init__(
             agent_task_queue=agent_task_queue,
@@ -268,8 +257,10 @@ class DatasetExperimentBuilder(_Builder):
         self._tasks = DatasetTasks(
             dataset=ref,
             handler=handler_name,
-            instruction_field=instruction_field,
-            init_data_fields=[key for key in init_fields if key is not None],
+            instruction_field=keys[0],
+            init_data_fields=list(init_data.model.model_json_schema().get("properties", {}))
+            if init_data is not None
+            else [],
             load_timeout_seconds=load_timeout_seconds,
         )
 
@@ -290,11 +281,3 @@ class DatasetExperimentBuilder(_Builder):
             trial_timeout_seconds=self._trial_timeout_seconds,
             stream_model_deltas=self._stream_model_deltas,
         )
-
-
-def _input_key(model: type[BaseModel], name: str) -> str | None:
-    """The key ``model`` reads its field ``name`` from, or ``None`` when it isn't a single one."""
-    alias = model.model_fields[name].validation_alias
-    if alias is None or model.model_config.get("validate_by_alias") is False:
-        return name
-    return alias if isinstance(alias, str) else None

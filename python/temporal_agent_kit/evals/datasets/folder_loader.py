@@ -41,11 +41,7 @@ def _read_dataset(uri: str) -> DatasetManifest:
         raise ValueError(f"{root} must be a dataset directory")
 
     manifest_path = root / "dataset.toml"
-    manifest_bytes = b""
-    if manifest_path.exists():
-        if not manifest_path.is_file():
-            raise ValueError(f"{manifest_path} must be a regular file")
-        manifest_bytes = manifest_path.read_bytes()
+    manifest_bytes = manifest_path.read_bytes() if manifest_path.exists() else b""
     settings = parse_dataset(manifest_bytes, str(manifest_path))
     if settings.tasks:
         folders = [(task.name, root / task.folder) for task in settings.tasks]
@@ -79,9 +75,5 @@ def _load_task(ref: TaskRef) -> Task:
             raise ValueError("environment must be a directory")
         sandbox_files_uri = environment.as_uri()
     settings_path = folder / "task.toml"
-    settings = b""
-    if settings_path.exists():
-        if not settings_path.is_file():
-            raise ValueError(f"{settings_path} must be a regular file")
-        settings = settings_path.read_bytes()
+    settings = settings_path.read_bytes() if settings_path.exists() else b""
     return parse_task(ref.id, instruction.read_bytes(), settings, sandbox_files_uri=sandbox_files_uri)

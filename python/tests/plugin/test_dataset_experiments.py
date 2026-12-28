@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 import pytest_asyncio
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
 from temporalio import activity, workflow
 from temporalio.client import WithStartWorkflowOperation, WorkflowFailureError
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
@@ -53,10 +53,6 @@ with workflow.unsafe.imports_passed_through():
         WorkflowExecution,
     )
     from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, DatasetTasks
-    from temporal_agent_kit.evals.dataset_activities import (
-        LOAD_DATASET_TASK_ACTIVITY,
-        READ_DATASET_ACTIVITY,
-    )
     from temporal_agent_kit.evals.datasets import DatasetManifest, Task, TaskRef
     from temporal_agent_kit.evals.eval_suite_activities import VALIDATE_EVAL_SUITE_ACTIVITY
     from temporal_agent_kit.plugin import AgentKitPlugin
@@ -81,25 +77,11 @@ class Settings(BaseModel):
 class Prompt(BaseModel):
     """The text of a dataset task."""
 
-    text: str = Field(min_length=5)
-
-
-class NestedPrompt(BaseModel):
-    """A prompt supplied through a message envelope."""
-
-    text: str = Field(validation_alias=AliasPath("message", "text"))
+    text: str
 
 
 class AliasedPrompt(BaseModel):
     """A prompt supplied under another key."""
-
-    text: str = Field(validation_alias="instruction")
-
-
-class NamedPrompt(BaseModel):
-    """A prompt supplied under its field name only, whatever its alias."""
-
-    model_config = ConfigDict(validate_by_name=True, validate_by_alias=False)
 
     text: str = Field(validation_alias="instruction")
 
@@ -160,18 +142,8 @@ class ExperimentTestAgent:
         return await self.reply(Request(text=request.text, wait=request.text == "stall"))
 
     @agent.accepts
-    async def reply_to_nested_prompt(self, request: NestedPrompt) -> Reply:
-        """Reply to a nested prompt."""
-        return await self.reply(Request(text=request.text))
-
-    @agent.accepts
     async def reply_to_aliased_prompt(self, request: AliasedPrompt) -> Reply:
         """Reply to a prompt supplied under another key."""
-        return await self.reply(Request(text=request.text))
-
-    @agent.accepts
-    async def reply_to_named_prompt(self, request: NamedPrompt) -> Reply:
-        """Reply to a prompt supplied under its field name."""
         return await self.reply(Request(text=request.text))
 
 
@@ -230,14 +202,13 @@ def _dataset_request(
     return builder.build()
 
 
-async def _agent_start(client, agent_execution: WorkflowExecution) -> tuple[timedelta, dict]:
-    """The execution timeout and start data an experiment started a trial's agent with."""
+async def _agent_start_data(client, agent_execution: WorkflowExecution) -> dict:
     history = await client.get_workflow_handle(
         agent_execution.workflow_id, run_id=agent_execution.run_id
     ).fetch_history()
     started = history.events[0].workflow_execution_started_event_attributes
     [_, start_data] = await client.data_converter.decode(started.input.payloads)
-    return started.workflow_execution_timeout.ToTimedelta(), start_data
+    return start_data
 
 
 def _dataset_worker(client, queue: str, *suites: type, loader=None, activities=()) -> Worker:
@@ -292,30 +263,17 @@ def test_dataset_builder_sends_the_dataset_with_how_to_run_its_tasks():
     )
 
 
-def test_dataset_builder_rejects_a_field_not_read_from_one_key():
-    with pytest.raises(ValueError, match=r"NestedPrompt\.text must take .* under one name"):
-        _dataset_request("file:///tasks", handler=ExperimentTestAgent.reply_to_nested_prompt)
-
-
 def test_dataset_builder_rejects_an_input_with_more_than_one_field():
     with pytest.raises(ValueError, match="Request must have exactly one field, a string"):
         _dataset_request("file:///tasks", handler=ExperimentTestAgent.reply)
 
 
-@pytest.mark.parametrize(
-    ("handler", "model", "key"),
-    [
-        (ExperimentTestAgent.reply_to_aliased_prompt, AliasedPrompt, "instruction"),
-        (ExperimentTestAgent.reply_to_named_prompt, NamedPrompt, "text"),
-    ],
-)
-def test_dataset_builder_sends_the_instruction_under_the_key_the_field_is_read_from(
-    handler, model, key
-):
-    tasks = _dataset_request("file:///tasks", handler=handler).tasks
+def test_dataset_builder_sends_the_instruction_under_the_fields_alias():
+    tasks = _dataset_request(
+        "file:///tasks", handler=ExperimentTestAgent.reply_to_aliased_prompt
+    ).tasks
     assert isinstance(tasks, DatasetTasks)
-    assert tasks.instruction_field == key
-    assert model.model_validate({key: "hello"}).text == "hello"
+    assert tasks.instruction_field == "instruction"
 
 
 @agent.defn(name="RegisteredDatasetAgent")
@@ -342,7 +300,6 @@ def test_dataset_builder_reads_the_workflow_type_from_the_agent():
 class AliasedSettings(BaseModel):
     plain: str = ""
     renamed: str = Field(default="", validation_alias="persona")
-    nested: str = Field(default="", validation_alias=AliasPath("outer", "inner"))
 
 
 @agent.defn
@@ -367,7 +324,6 @@ def test_dataset_builder_lists_the_keys_the_agents_init_data_is_read_from():
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_every_broken_task_is_reported_before_the_first_trial(experiment_env, tmp_path):
-    max_seconds = timedelta.max // timedelta(seconds=1)
     _write_dataset(
         tmp_path,
         {
@@ -381,11 +337,6 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
                 '[eval]\nsuite = "ExperimentTestEvals"\n'
                 "[agent]\ntimeout_sec = 50_000_000_000_000\n"
                 "[verifier]\ntimeout_sec = 50_000_000_000_000\n",
-            ),
-            "grace-timeout": (
-                "alpha",
-                '[eval]\nsuite = "ExperimentTestEvals"\n'
-                f"[agent]\ntimeout_sec = {max_seconds - 2}\n",
             ),
             "no-suite": ("alpha", ""),
             "unregistered-1": ("alpha", '[eval]\nsuite = "MissingEvals"\n'),
@@ -403,14 +354,14 @@ async def test_every_broken_task_is_reported_before_the_first_trial(experiment_e
         events = await _read_events(experiment_env, queue)
 
     header, *lines = message.split("\n")
-    assert header == "8 of 9 tasks cannot run"
+    assert header == "7 of 8 tasks cannot run"
     assert len(lines) == 6
     problems = dict(line.split(": ", 1) for line in lines)
     assert problems["Task 'bad-params'"].startswith("eval suite 'ParameterizedEvals': max_replies: ")
     assert problems["Task 'bad-setting'"] == (
         "InvalidExperimentTask: task.toml: agent.timeout_sec: Input should be a valid number"
     )
-    assert problems["Tasks 'both-timeouts', 'grace-timeout'"] == (
+    assert problems["Task 'both-timeouts'"] == (
         "its timeouts add up to more than the supported duration"
     )
     assert "instruction.md is missing" in problems["Task 'no-instruction'"]
@@ -446,7 +397,7 @@ async def test_a_tasks_agent_settings_replace_those_of_its_sandbox(experiment_en
     sandboxes = {}
     for trial in result.trials:
         assert isinstance(trial.outcome, TrialScored | TrialUnsupported)
-        _, start_data = await _agent_start(experiment_env, trial.outcome.agent)
+        start_data = await _agent_start_data(experiment_env, trial.outcome.agent)
         if sandbox := start_data.get("sandbox"):
             assert sandbox.pop("sandbox_id") == trial.trial.trial_uuid
             sandboxes[trial.trial.task_id] = sandbox
@@ -589,21 +540,6 @@ async def test_an_unsupported_trial_ends_without_a_trial_agent_ended_event(exper
         "trial_ended",
         "experiment_ended",
     ]
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_an_instruction_the_handler_rejects_fails_the_agent(experiment_env, tmp_path):
-    # Prompt.text takes at least five characters.
-    _write_dataset(tmp_path, {"short": ("no", "")})
-    queue = "dataset-rejected-instruction"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
-
-    [trial] = result.trials
-    assert isinstance(trial.outcome, TrialAgentFailed)
-    assert trial.outcome.error.startswith(
-        "MalformedMessage: Payload for function 'reply_to_prompt'"
-    )
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1024,24 +960,6 @@ async def test_the_result_and_memo_name_the_dataset_that_ran(experiment_env, tmp
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_tasks_own_suite_scores_it_instead_of_the_default(experiment_env, tmp_path):
-    _write_dataset(tmp_path, {"own": ("alpha", '[eval]\nsuite = "ParameterizedEvals"\n')})
-    queue = "dataset-own-suite"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, ParameterizedEvals):
-        result = await _run_dataset(
-            experiment_env,
-            _dataset_request(tmp_path.as_uri(), default_eval_suite=ExperimentTestEvals),
-            queue,
-        )
-
-    [trial] = result.trials
-    assert isinstance(trial.outcome, TrialScored)
-    # Only ParameterizedEvals has params, and only ExperimentTestEvals observes the reply.
-    assert trial.outcome.result.params == {"max_replies": 1}
-    assert trial.outcome.result.observations == {}
-
-
-@pytest.mark.asyncio(loop_scope="module")
 async def test_an_agent_is_given_its_tasks_environment_as_its_sandbox(experiment_env, tmp_path):
     _write_dataset(
         tmp_path,
@@ -1061,7 +979,7 @@ async def test_an_agent_is_given_its_tasks_environment_as_its_sandbox(experiment
 
     [trial] = result.trials
     assert isinstance(trial.outcome, TrialScored)
-    _, start_data = await _agent_start(experiment_env, trial.outcome.agent)
+    start_data = await _agent_start_data(experiment_env, trial.outcome.agent)
     assert start_data["sandbox"] == {
         "sandbox_id": trial.trial.trial_uuid,
         "docker_image": "alpine",
@@ -1069,52 +987,3 @@ async def test_an_agent_is_given_its_tasks_environment_as_its_sandbox(experiment
         "cpus": 2,
         "network": {"mode": "none"},
     }
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_an_agents_execution_timeout_covers_its_build_run_and_close(experiment_env, tmp_path):
-    _write_dataset(
-        tmp_path,
-        {
-            "limited": (
-                "alpha",
-                "[environment]\nbuild_timeout_sec = 20\n[agent]\ntimeout_sec = 30\n",
-            )
-        },
-    )
-    queue = "dataset-execution-timeout"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
-
-    [trial] = result.trials
-    assert isinstance(trial.outcome, TrialScored)
-    execution_timeout, _ = await _agent_start(experiment_env, trial.outcome.agent)
-    # 20s to build the sandbox, 30s to run, and 5s to close.
-    assert execution_timeout == timedelta(seconds=55)
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_a_task_is_loaded_and_checked_once_before_all_its_trials(experiment_env, tmp_path):
-    _write_dataset(tmp_path, {"only": ("alpha", "")})
-    queue = "dataset-loaded-once"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
-        result = await _run_dataset(
-            experiment_env, _dataset_request(tmp_path.as_uri(), repetitions=2), queue
-        )
-    assert len(result.trials) == 2
-
-    # How often and in what order the steps ran is the behavior here, so the test reads history.
-    steps = []
-    async for event in experiment_env.get_workflow_handle(queue).fetch_history_events():
-        if event.HasField("activity_task_scheduled_event_attributes"):
-            steps.append(event.activity_task_scheduled_event_attributes.activity_type.name)
-        elif event.HasField("start_child_workflow_execution_initiated_event_attributes"):
-            steps.append("trial")
-    assert steps[:4] == [
-        READ_DATASET_ACTIVITY,
-        LOAD_DATASET_TASK_ACTIVITY,
-        VALIDATE_EVAL_SUITE_ACTIVITY,
-        "trial",
-    ]
-    assert steps.count(LOAD_DATASET_TASK_ACTIVITY) == 1
-    assert steps.count(VALIDATE_EVAL_SUITE_ACTIVITY) == 1

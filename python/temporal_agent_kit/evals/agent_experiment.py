@@ -90,8 +90,7 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 """The Update that stops an experiment: see ``AgentExperiment.stop_experiment``."""
 
 _CLOSE_GRACE_SECONDS = 5
-_USAGE_RETRY = RetryPolicy(maximum_attempts=3)
-_LOAD_RETRY = RetryPolicy(maximum_attempts=3)
+_RETRY = RetryPolicy(maximum_attempts=3)
 
 
 class AgentVariant(BaseModel):
@@ -435,7 +434,7 @@ class AgentExperiment:
         options = workflow.ActivityConfig(
             start_to_close_timeout=timeout,
             schedule_to_start_timeout=timeout,
-            retry_policy=_LOAD_RETRY,
+            retry_policy=_RETRY,
         )
         try:
             manifest = await workflow.execute_activity_method(
@@ -802,7 +801,7 @@ async def _price_usage(evaluation: EvalSuiteResult) -> tuple[TrialUsage | None, 
             price_usage,
             evaluation.usage,
             start_to_close_timeout=timedelta(minutes=2),
-            retry_policy=_USAGE_RETRY,
+            retry_policy=_RETRY,
         )
     except ActivityError as exc:
         if is_cancelled_exception(exc):
