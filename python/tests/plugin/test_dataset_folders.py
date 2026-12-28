@@ -65,7 +65,7 @@ digest = "upstream-digest"
 [[tasks]]
 name = "other/first"
 path = "other/first"
-[metadata.harbor.lint]
+[metadata.lint]
 rules = ["../scripts/lint/rules"]
 """,
         encoding="utf-8",

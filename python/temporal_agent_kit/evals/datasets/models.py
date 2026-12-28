@@ -83,7 +83,7 @@ class VerifierTaskSettings(BaseModel):
 
 
 class Task(BaseModel):
-    """The tables of a Harbor ``task.toml``, plus the task's ID and instruction. Tables and fields
+    """The tables of a ``task.toml``, plus the task's ID and instruction. Tables and fields
     we don't use are ignored."""
 
     model_config = ConfigDict(frozen=True, strict=True)

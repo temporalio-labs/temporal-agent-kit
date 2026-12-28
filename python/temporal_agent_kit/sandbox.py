@@ -25,7 +25,7 @@ class SandboxConfig(BaseModel):
     storage_mb: int | None = Field(default=None, gt=0)
     build_timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     user: str | int | None = None
-    # Harbor's modes: "public", "no-network", or "allowlist", which allows only ``allowed_hosts``.
+    # Such as "public", "no-network", or "allowlist", which allows only ``allowed_hosts``.
     network_mode: str | None = None
     allowed_hosts: list[str] | None = None
 
