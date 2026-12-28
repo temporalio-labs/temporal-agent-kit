@@ -439,7 +439,6 @@ class AgentExperiment:
         timeout = timedelta(seconds=request.load_timeout_seconds)
         options = workflow.ActivityConfig(
             start_to_close_timeout=timeout,
-            # Fails a queue that no worker polls, rather than waiting on it forever.
             schedule_to_start_timeout=timeout,
             retry_policy=_LOAD_RETRY,
         )
@@ -731,8 +730,6 @@ class AgentExperiment:
             else:
                 if deadline.expired() or isinstance(exc, TimeoutError):
                     error = f"Trial exceeded its {_seconds(timeouts.trial)} timeout"
-                # Only the child's own execution timeout is the direct cause. A timeout of something
-                # it called is inside the error it raised.
                 elif not (
                     isinstance(exc, ChildWorkflowError)
                     and isinstance(exc.cause, TemporalTimeoutError)

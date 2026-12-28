@@ -71,7 +71,6 @@ class TrialUnsupported(BaseModel):
     pass nor as a failure."""
 
     status: Literal["unsupported"] = "unsupported"
-    # The agent that refused its sandbox.
     agent: WorkflowExecution
     reason: str
 
