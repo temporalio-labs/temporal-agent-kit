@@ -237,9 +237,7 @@ class DatasetExperimentBuilder(_Builder):
             raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
         init_data = agent_init_data(agent)
         model = accepted.input_type
-        # The keys of the JSON the model takes: a field's alias, when it has one.
-        keys = list(model.model_json_schema().get("properties", {}))
-        if len(keys) != 1 or [field.annotation for field in model.model_fields.values()] != [str]:
+        if [field.annotation for field in model.model_fields.values()] != [str]:
             raise ValueError(
                 f"{model.__qualname__} must have exactly one field, a string, to take a dataset "
                 "task's instruction"
@@ -257,10 +255,8 @@ class DatasetExperimentBuilder(_Builder):
         self._tasks = DatasetTasks(
             dataset=ref,
             handler=handler_name,
-            instruction_field=keys[0],
-            init_data_fields=list(init_data.model.model_json_schema().get("properties", {}))
-            if init_data is not None
-            else [],
+            instruction_field=next(iter(model.model_fields)),
+            init_data_fields=list(init_data.model.model_fields) if init_data is not None else [],
             load_timeout_seconds=load_timeout_seconds,
         )
 

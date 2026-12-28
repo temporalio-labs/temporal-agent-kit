@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 import pytest_asyncio
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
+from pydantic import BaseModel, ConfigDict, JsonValue, StrictInt
 from temporalio import activity, workflow
 from temporalio.client import WithStartWorkflowOperation, WorkflowFailureError
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
@@ -80,12 +80,6 @@ class Prompt(BaseModel):
     text: str
 
 
-class AliasedPrompt(BaseModel):
-    """A prompt supplied under another key."""
-
-    text: str = Field(validation_alias="instruction")
-
-
 @activity.defn
 async def validate_test_sandbox(sandbox: SandboxConfig) -> None:
     if sandbox.docker_image == "stuck":
@@ -140,11 +134,6 @@ class ExperimentTestAgent:
     async def reply_to_prompt(self, request: Prompt) -> Reply:
         """Reply to a text-only prompt, a minute late when it is "stall"."""
         return await self.reply(Request(text=request.text, wait=request.text == "stall"))
-
-    @agent.accepts
-    async def reply_to_aliased_prompt(self, request: AliasedPrompt) -> Reply:
-        """Reply to a prompt supplied under another key."""
-        return await self.reply(Request(text=request.text))
 
 
 class ReplyLimit(EvalSuiteParams):
@@ -268,14 +257,6 @@ def test_dataset_builder_rejects_an_input_with_more_than_one_field():
         _dataset_request("file:///tasks", handler=ExperimentTestAgent.reply)
 
 
-def test_dataset_builder_sends_the_instruction_under_the_fields_alias():
-    tasks = _dataset_request(
-        "file:///tasks", handler=ExperimentTestAgent.reply_to_aliased_prompt
-    ).tasks
-    assert isinstance(tasks, DatasetTasks)
-    assert tasks.instruction_field == "instruction"
-
-
 @agent.defn(name="RegisteredDatasetAgent")
 class DatasetBuilderAgent:
     @agent.init
@@ -295,31 +276,6 @@ def test_dataset_builder_reads_the_workflow_type_from_the_agent():
     assert request.agent == "RegisteredDatasetAgent"
     assert isinstance(request.tasks, DatasetTasks)
     assert request.tasks.init_data_fields == []
-
-
-class AliasedSettings(BaseModel):
-    plain: str = ""
-    renamed: str = Field(default="", validation_alias="persona")
-
-
-@agent.defn
-class AliasedSettingsAgent:
-    @agent.init
-    def __init__(self, config: AgentConfig, data: AliasedSettings | None = None) -> None:
-        pass
-
-    @agent.accepts
-    async def ask(self, request: Prompt) -> Reply:
-        """Reply to the task prompt."""
-        return Reply(text=request.text)
-
-
-def test_dataset_builder_lists_the_keys_the_agents_init_data_is_read_from():
-    tasks = _dataset_request(
-        "file:///tasks", agent=AliasedSettingsAgent, handler=AliasedSettingsAgent.ask
-    ).tasks
-    assert isinstance(tasks, DatasetTasks)
-    assert tasks.init_data_fields == ["plain", "persona"]
 
 
 @pytest.mark.asyncio(loop_scope="module")
