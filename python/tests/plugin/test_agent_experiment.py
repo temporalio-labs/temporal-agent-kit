@@ -2363,7 +2363,7 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
     [input_payload] = await experiment_env.data_converter.decode(
         history[0].workflow_execution_started_event_attributes.input.payloads
     )
-    assert "tasks" not in input_payload
+    assert input_payload["tasks"] is None
     assert input_payload["dataset"] == {"uri": tmp_path.as_uri()}
     scheduled = {
         name: [

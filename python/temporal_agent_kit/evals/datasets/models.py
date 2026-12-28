@@ -21,9 +21,7 @@ class TaskRef(BaseModel, Generic[LoaderData]):
     uri: str = Field(min_length=1)
     # What the loader recorded while reading the dataset, given back to its ``load_task``. The
     # default is validated so that a loader using ``TaskRef[SomeType]`` can't leave it out.
-    loader_data: LoaderData = Field(
-        default=cast(Any, None), validate_default=True, exclude_if=lambda value: value is None
-    )
+    loader_data: LoaderData = Field(default=cast(Any, None), validate_default=True)
 
 
 class DatasetManifest(BaseModel, Generic[LoaderData]):

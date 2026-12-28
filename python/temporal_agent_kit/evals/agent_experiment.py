@@ -151,17 +151,13 @@ class AgentExperimentInput(BaseModel):
         description="Task queues of other suites' workers, by suite workflow type. A suite not "
         "listed runs on the experiment's own task queue.",
     )
-    tasks: list[ExperimentTask] | None = Field(
-        default=None, min_length=1, exclude_if=lambda value: value is None
-    )
+    tasks: list[ExperimentTask] | None = Field(default=None, min_length=1)
     dataset: DatasetRef | None = Field(
         default=None,
-        exclude_if=lambda value: value is None,
         description="The dataset to run, instead of tasks.",
     )
     task_input: AgentTaskInput | None = Field(
         default=None,
-        exclude_if=lambda value: value is None,
         description="How the agent receives the dataset's tasks. Required with a dataset.",
     )
     load_timeout_seconds: int = Field(

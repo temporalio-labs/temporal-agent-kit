@@ -360,7 +360,7 @@ describe("experiment panes", () => {
   });
 
   it("a_dataset_experiment_opens_while_its_tasks_load_and_once_it_completes", () => {
-    const input = { ...LIVE_INPUT, tasks: undefined, dataset: { uri: "file:///srv/evals/support" } };
+    const input = { ...LIVE_INPUT, tasks: null, dataset: { uri: "file:///srv/evals/support" } };
     const loading = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null, summary: { ...RUN.summary, eval_suite: null, tasks: 0 } };
     open(loading, { experiment: loading, input, result: null, failure: null });
     const fold = new ProgressFold();
