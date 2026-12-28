@@ -73,11 +73,13 @@ agent_kit_pytest_test(
     deps = [
         "//python/temporal_agent_kit:__init__",
         "//python/temporal_agent_kit:agent",
+        "//python/temporal_agent_kit:agent_workflow",
         "//python/temporal_agent_kit:plugin",
         "//python/temporal_agent_kit/agent_protocol:__init__",
         "//python/temporal_agent_kit/evals:__init__",
         "//python/temporal_agent_kit/evals:agent_experiment",
         "//python/temporal_agent_kit/evals:eval_workflow",
+        "//python/temporal_agent_kit/evals:experiment_checks",
         "//python/temporal_agent_kit/evals:suite_params",
         "//python/temporal_agent_kit/evals:trial_usage",
         "//python/tests:conftest",

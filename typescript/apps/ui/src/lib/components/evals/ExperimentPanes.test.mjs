@@ -362,6 +362,7 @@ describe("experiment panes", () => {
     const text = render(ExperimentOverviewPane).body.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
     assert.match(text, /Agent OpenAIAgent, ClaudeAgent/, "each agent type once in the header");
     assert.match(text, /3 trials of OpenAIAgent, ClaudeAgent/);
+    assert.doesNotMatch(text, /starts with the same init data/, "different agents have defaults of their own");
     assert.match(text, /openai ?OpenAIAgent on openai.*?claude ?ClaudeAgent on claude .*?claude-next ?ClaudeAgent on claude-next/);
     experiments.runs = [{ ...RUN, summary: { ...RUN.summary, agents: ["OpenAIAgent", "ClaudeAgent"] } }];
     assert.match(render(ExperimentsPane).body, /OpenAIAgent, ClaudeAgent/);

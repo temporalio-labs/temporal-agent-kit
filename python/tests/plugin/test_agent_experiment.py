@@ -43,6 +43,7 @@ with workflow.unsafe.imports_passed_through():
         AgentExperiment,
         AgentExperimentResult,
         AgentTurn,
+        AgentVariant,
         AtMost,
         Check,
         CheckOutcome,
@@ -62,12 +63,14 @@ with workflow.unsafe.imports_passed_through():
         TrialUsage,
     )
     from temporal_agent_kit import plugin as plugin_module
+    from temporal_agent_kit.agent_workflow import InitDataShape
     from temporal_agent_kit.evals.agent_experiment import (
         AgentExperimentInput,
-        AgentVariant,
         ExperimentTask,
+        ExperimentVariant,
     )
     from temporal_agent_kit.evals.eval_workflow import _resolve_suite_checks, _suite_spec
+    from temporal_agent_kit.evals.experiment_checks import AgentContract, validation_errors
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
     from temporal_agent_kit.plugin import AgentKitPlugin
@@ -247,8 +250,13 @@ class SandboxEvals(EvalSuite[SandboxParams]):
     )
 
 
-def _variant(id: str, **fields: Any) -> AgentVariant:
-    return AgentVariant(
+DEFAULT_VARIANT = AgentVariant(
+    id="default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents"
+)
+
+
+def _variant(id: str, **fields: Any) -> ExperimentVariant:
+    return ExperimentVariant(
         id=id,
         **{"agent": "ExperimentTestAgent", "agent_task_queue": "experiment-agents", **fields},
     )
@@ -341,7 +349,7 @@ def _waiting_tasks(count: int) -> list[ExperimentTask]:
 async def test_experiment_applies_typed_task_params_and_records_resolved_criteria(experiment_env):
     request = (
         ExperimentBuilder(default_eval_suite=ParameterizedEvals)
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task(
             "alpha",
             handler="reply",
@@ -397,7 +405,7 @@ async def test_typed_params_round_trip_in_experiment_and_standalone_suite(experi
     )
     request = (
         ExperimentBuilder(default_eval_suite=RoundTripEvals)
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task("alpha", handler="reply", payload={"text": "alpha"}, eval_params=params)
         .build()
     )
@@ -433,10 +441,12 @@ async def test_each_trial_shares_its_own_id_with_its_agent_suite_params_and_eval
             repetitions=2,
         )
         .variant(
-            "default",
-            agent=ExperimentTestAgent,
-            agent_task_queue="experiment-agents",
-            start_data={"suffix": TRIAL_UUID},
+            AgentVariant(
+                id="default",
+                agent=ExperimentTestAgent,
+                agent_task_queue="experiment-agents",
+                start_data={"suffix": TRIAL_UUID},
+            )
         )
         .task(
             "alpha",
@@ -524,7 +534,7 @@ async def test_experiment_runs_the_suite_selected_by_each_task(
 ):
     request = (
         ExperimentBuilder(default_eval_suite=default_suite)
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task("alpha", handler="reply", payload={"text": "alpha"}, **first_task_suite)
         .task(
             "beta",
@@ -561,7 +571,7 @@ async def test_a_suite_runs_on_the_task_queue_its_worker_polls(experiment_env):
     request = (
         ExperimentBuilder(default_eval_suite=ExperimentTestEvals)
         .eval_suite(RemoteQueueEvals, task_queue="remote-evals")
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task("alpha", handler="reply", payload={"text": "alpha"})
         .task("beta", handler="reply", payload={"text": "beta"}, eval_suite=RemoteQueueEvals)
         .build()
@@ -647,7 +657,7 @@ def test_builder_rejects_a_queue_for_a_suite_no_task_uses():
     builder = (
         ExperimentBuilder(default_eval_suite=ExperimentTestEvals)
         .eval_suite(RemoteQueueEvals, task_queue="remote-evals")
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task("alpha", handler="reply", payload={"text": "alpha"})
     )
     with pytest.raises(ValueError, match="RemoteQueueEvals has a task queue but no task uses it"):
@@ -907,18 +917,28 @@ async def test_each_variant_runs_its_own_agent_type_on_its_own_queue(experiment_
     request = (
         ExperimentBuilder(default_eval_suite=ExperimentTestEvals)
         .variant(
-            "suffix",
-            agent=ExperimentTestAgent,
-            agent_task_queue="experiment-agents",
-            start_data={"suffix": "?"},
+            AgentVariant(
+                id="suffix",
+                agent=ExperimentTestAgent,
+                agent_task_queue="experiment-agents",
+                start_data={"suffix": "?"},
+            )
         )
         .variant(
-            "greeting",
-            agent=GreetingTestAgent,
-            agent_task_queue="greeting-agents",
-            start_data={"opener": "Hello"},
+            AgentVariant(
+                id="greeting",
+                agent=GreetingTestAgent,
+                agent_task_queue="greeting-agents",
+                start_data={"opener": "Hello"},
+            )
         )
-        .variant("suffix-defaults", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(
+            AgentVariant(
+                id="suffix-defaults",
+                agent=ExperimentTestAgent,
+                agent_task_queue="experiment-agents",
+            )
+        )
         .task("alpha", handler="reply", payload={"text": "alpha"})
         .build()
     )
@@ -949,19 +969,40 @@ async def test_each_variant_runs_its_own_agent_type_on_its_own_queue(experiment_
 
 def test_builder_reports_everything_the_agents_and_suites_refuse_at_once():
     builder = (
-        ExperimentBuilder(default_eval_suite=ExperimentTestEvals)
+        ExperimentBuilder(default_eval_suite=ExperimentTestEvals, repetitions=0)
         .variant(
-            "bad-suffix",
-            agent=ExperimentTestAgent,
-            agent_task_queue="experiment-agents",
-            start_data={"suffix": 1},
+            AgentVariant(
+                id="bad-suffix",
+                agent=ExperimentTestAgent,
+                agent_task_queue="experiment-agents",
+                start_data={"suffix": 1, "reject": TRIAL_UUID},
+            )
         )
-        .variant("no-opener", agent=GreetingTestAgent, agent_task_queue="greeting-agents")
         .variant(
-            "unwanted", agent=NoInitDataAgent, agent_task_queue="plain-agents", start_data={"a": 1}
+            AgentVariant(
+                id="no-opener",
+                agent=GreetingTestAgent,
+                agent_task_queue="greeting-agents",
+            )
+        )
+        .variant(
+            AgentVariant(
+                id="unwanted",
+                agent=NoInitDataAgent,
+                agent_task_queue="plain-agents",
+                start_data={"a": 1},
+            )
+        )
+        .variant(
+            AgentVariant(
+                id="",
+                agent=ExperimentTestAgent,
+                agent_task_queue="experiment-agents",
+                start_data={"suffix": "!", "started": date(2026, 12, 28)},  # pyright: ignore[reportArgumentType]
+            )
         )
         .task("fits-two", handler="reply", payload={"text": "alpha"})
-        .task("bad-payload", handler="reply", payload={"txt": "alpha"})
+        .task("bad-payload", handler="reply", payload={})
         .task("fits-one", handler="ask", payload={"text": "alpha"})
         .task("no-params", handler="reply", payload={"text": "alpha"}, eval_suite=RequiredEvals)
         .task(
@@ -975,25 +1016,85 @@ def test_builder_reports_everything_the_agents_and_suites_refuse_at_once():
         .eval_suite(RemoteQueueEvals, task_queue="unused")
     )
 
-    with pytest.raises(ValueError, match="^Invalid experiment:") as error:
+    with pytest.raises(ValueError) as error:
         builder.build()
 
-    message = str(error.value)
-    for problem in (
-        "variant 'bad-suffix': ExperimentTestAgent refuses its start_data: 1 validation error",
-        "variant 'no-opener': GreetingTestAgent requires start_data (Greeting)",
-        "variant 'unwanted': NoInitDataAgent takes no start_data",
+    assert str(error.value).splitlines() == [
+        "Invalid experiment:",
+        "variant 'bad-suffix': ExperimentTestAgent refuses its start_data: suffix: Input should be "
+        "a valid string",
+        "variant 'no-opener': GreetingTestAgent requires init data (Greeting)",
+        "variant 'unwanted': NoInitDataAgent takes no init data",
         "task 'fits-two': NoInitDataAgent has no handler 'reply', only ask",
-        "task 'bad-payload': ExperimentTestAgent.reply refuses its payload: ",
-        "task 'bad-payload': GreetingTestAgent.reply refuses its payload: ",
+        "task 'bad-payload': ExperimentTestAgent refuses its payload: text: Field required",
+        "task 'bad-payload': GreetingTestAgent refuses its payload: text: Field required",
+        "task 'bad-payload': NoInitDataAgent has no handler 'reply', only ask",
         "task 'fits-one': ExperimentTestAgent has no handler 'ask', only reply",
         "task 'fits-one': GreetingTestAgent has no handler 'ask', only reply",
-        "task 'no-params': RequiredEvals refuses its eval_params: 1 validation error",
+        "task 'no-params': NoInitDataAgent has no handler 'reply', only ask",
+        "task 'wrong-params': NoInitDataAgent has no handler 'reply', only ask",
+        "task 'fits-two': NoInitDataAgent has no handler 'reply', only ask",
+        "task 'no-params': RequiredEvals refuses its eval_params: expected_json: Field required",
         "task 'wrong-params': RequiredEvals requires RequiredParams, not ReplyParams",
         "RemoteQueueEvals has a task queue but no task uses it",
-        "experiment task IDs must be unique",
-    ):
-        assert problem in message
+        "tasks: experiment task IDs must be unique",
+        "variants.3.id: String should have at least 1 character",
+        "variants.3.start_data.started: input was not a valid JSON value",
+        "repetitions: Input should be greater than or equal to 1",
+    ]
+
+
+def test_an_invalid_field_hides_no_broken_matrix_rule():
+    with pytest.raises(ValidationError) as error:
+        _input(
+            repetitions=0,
+            default_eval_suite=None,
+            default_eval_task_queue="queue",
+            eval_task_queues={"Unused": "queue"},
+            tasks=[ExperimentTask(id="same", handler="reply", payload={})] * 2,
+            variants=[_variant("same")] * 2,
+        )
+
+    assert validation_errors(error.value) == [
+        "default_eval_task_queue: default_eval_task_queue requires a default_eval_suite",
+        "tasks: experiment task IDs must be unique; tasks missing an eval suite: same, same; "
+        "eval_task_queues names suites no task uses: Unused",
+        "variants: experiment variant IDs must be unique",
+        "repetitions: Input should be greater than or equal to 1",
+    ]
+
+
+def test_a_trial_uuid_that_does_not_fit_is_reported_as_it_was_written():
+    contract = AgentContract(
+        agent="TestAgent",
+        init_data=InitDataShape("shape", required=True, name=None),
+        handlers={},
+        errors=lambda shape, value: [f"{value} does not fit {shape}"],
+    )
+    assert contract.variant_problems("sandbox", {"id": TRIAL_UUID}) == [
+        "variant 'sandbox': TestAgent refuses its start_data: "
+        f"{{'id': '{TRIAL_UUID}'}} does not fit shape"
+    ]
+
+
+def test_one_variant_can_be_used_in_several_experiments():
+    first, second = (
+        ExperimentBuilder(default_eval_suite=suite)
+        .variant(DEFAULT_VARIANT)
+        .task("alpha", handler="reply", payload={"text": "alpha"})
+        .build()
+        for suite in (ExperimentTestEvals, ParameterizedEvals)
+    )
+    assert first.variants == second.variants == [_variant("default")]
+
+
+@pytest.mark.parametrize("not_a_suite", [Settings, ExperimentTestAgent])
+def test_builder_refuses_a_class_that_is_not_a_suite_where_it_is_given(not_a_suite):
+    message = f"{not_a_suite.__name__} is not an @agent.eval_suite_defn class"
+    with pytest.raises(TypeError, match=message):
+        ExperimentBuilder(default_eval_suite=not_a_suite)
+    with pytest.raises(TypeError, match=message):
+        ExperimentBuilder().task("alpha", handler="reply", payload={}, eval_suite=not_a_suite)
 
 
 class UndecoratedSubclass(ExperimentTestAgent):
@@ -1009,9 +1110,9 @@ class UndecoratedSubclass(ExperimentTestAgent):
         pytest.param(UndecoratedSubclass, id="undecorated-subclass-of-an-agent"),
     ],
 )
-def test_builder_refuses_a_variant_that_is_not_an_agent(not_an_agent):
+def test_a_variant_refuses_a_class_that_is_not_an_agent(not_an_agent):
     with pytest.raises(TypeError, match=f"{not_an_agent.__name__} is not an @agent.defn class"):
-        ExperimentBuilder().variant("default", agent=not_an_agent, agent_task_queue="agents")
+        AgentVariant(id="default", agent=not_an_agent, agent_task_queue="agents")
 
 
 @activity.defn(name=PRICE_USAGE_ACTIVITY)
@@ -1183,7 +1284,7 @@ def test_builder_rejects_invalid_suite_params_before_start(
     params, message, default_suite, suite_override
 ):
     builder = ExperimentBuilder(default_eval_suite=default_suite)
-    builder.variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+    builder.variant(DEFAULT_VARIANT)
     builder.task(
         "alpha", handler="reply", payload={"text": "alpha"}, eval_params=params, **suite_override
     )
@@ -1194,7 +1295,7 @@ def test_builder_rejects_invalid_suite_params_before_start(
 def test_builder_rejects_params_incompatible_with_a_criterion():
     builder = (
         ExperimentBuilder(default_eval_suite=RoundTripEvals)
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task(
             "alpha",
             handler="reply",
@@ -1221,7 +1322,7 @@ class DatedEvals(EvalSuite[DatedParams]):
 def test_equals_references_resolve_to_json_values():
     request = (
         ExperimentBuilder(default_eval_suite=DatedEvals)
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task(
             "alpha",
             handler="reply",
@@ -1298,7 +1399,7 @@ def test_custom_criterion_requires_a_description():
 def test_builder_rejects_distinct_suites_with_the_same_workflow_type(use_default):
     builder = ExperimentBuilder(
         default_eval_suite=ExperimentTestEvals if use_default else None,
-    ).variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+    ).variant(DEFAULT_VARIANT)
     if use_default:
         builder.task("alpha", handler="reply", payload={"text": "alpha"})
     else:
@@ -1316,7 +1417,7 @@ def test_builder_rejects_distinct_suites_with_the_same_workflow_type(use_default
 def test_builder_reports_all_tasks_missing_a_suite():
     builder = (
         ExperimentBuilder()
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task("alpha", handler="reply", payload={"text": "alpha"})
         .task("scored", handler="reply", payload={"text": "alpha"}, eval_suite=ExperimentTestEvals)
         .task("beta", handler="reply", payload={"text": "alpha"})
@@ -1329,7 +1430,7 @@ def test_builder_reports_all_tasks_missing_a_suite():
 def test_builder_summary_names_effective_shared_suite():
     request = (
         ExperimentBuilder(default_eval_suite=ExperimentTestEvals)
-        .variant("default", agent=ExperimentTestAgent, agent_task_queue="experiment-agents")
+        .variant(DEFAULT_VARIANT)
         .task("inherited", handler="reply", payload={"text": "alpha"})
         .task(
             "explicit",

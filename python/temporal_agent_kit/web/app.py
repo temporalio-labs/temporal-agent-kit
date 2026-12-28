@@ -10,11 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.converter import ExternalStorage
 from temporalio.envconfig import ClientConfig
@@ -502,10 +501,7 @@ def create_agent_kit_app(
             suite = registry.eval_suite(req.default_eval_suite)
             if suite is None:
                 raise UnknownEvalSuite(req.default_eval_suite)
-        try:
-            run = await start_experiment(app.state.temporal, registry, suite, req)
-        except ValidationError as exc:
-            raise RequestValidationError(exc.errors(include_url=False)) from exc
+        run = await start_experiment(app.state.temporal, registry, suite, req)
         return JSONResponse(
             content=run.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
         )

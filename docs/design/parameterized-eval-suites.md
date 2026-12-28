@@ -73,7 +73,7 @@ instance.
 ```python
 from temporal_agent_kit import agent
 from temporal_agent_kit.evals import (
-    AtMost, Check, Equals, EvalSuite, EvalSuiteParams, ExperimentBuilder,
+    AgentVariant, AtMost, Check, Equals, EvalSuite, EvalSuiteParams, ExperimentBuilder,
 )
 
 class ShortAnswerParams(EvalSuiteParams):
@@ -96,7 +96,7 @@ class OrderJsonEvals(EvalSuite[OrderJsonParams]):
 
 experiment = (
     ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
-    .variant("baseline", agent=SupportAgent, agent_task_queue="support")
+    .variant(AgentVariant(id="baseline", agent=SupportAgent, agent_task_queue="support"))
     .task("brief_reply", handler="ask",
           payload={"text": "What is a Temporal Workflow?"},
           eval_params=ShortAnswerParams(max_words=20))
@@ -352,8 +352,7 @@ class ExperimentBuilder(Generic[D]):
                  default_eval_task_queue: str | None = None, ...) -> None: ...
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self: ...
-    def variant(self, id: str, *, agent: type, agent_task_queue: str,
-                start_data: dict[str, JsonValue] | None = None) -> Self: ...
+    def variant(self, variant: AgentVariant) -> Self: ...  # takes the agent's class
 
     @overload  # runs the default suite
     def task(self, id: str, *, handler: str, payload: dict[str, JsonValue],
@@ -375,7 +374,10 @@ class ExperimentBuilder(Generic[D]):
   given and there is no default, are named by ID. It also checks every task's handler and payload
   against every variant's agent, and each variant's `start_data` against its own. All of it is
   reported in one `ValueError`.
-- **The wire models stay with the workflow.** `ExperimentTask`, `AgentVariant` and
+- **`AgentVariant` is reusable.** It holds the agent's class, checks that it is one, and can be
+  passed to several builders. `build()` turns it into the wire's `ExperimentVariant`, which holds
+  the agent's name.
+- **The wire models stay with the workflow.** `ExperimentTask`, `ExperimentVariant` and
   `AgentExperimentInput` live in `evals/agent_experiment.py` beside the workflow that reads them,
   and none is re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no
   static checks; the web route validates them against published schemas, or else the suite does
@@ -435,8 +437,8 @@ anything starts.
   - An unknown task suite returns 404 `unknown_eval_suite`, and a retired one 409
     `eval_suite_retired`, as for the default. An agent returns `unknown_agent` or
     `agent_retired`.
-  - Everything the schemas refuse returns in one 422 `invalid_experiment`, naming each task or
-    variant and field. So does an agent that publishes no schema.
+  - One 422 `invalid_experiment` lists everything the schemas refuse, naming each task or variant
+    and field, every agent that publishes no schema, and every problem with the matrix.
   - Two registered suites with one workflow type on different queues return 422
     `eval_suite_conflict`: one experiment's queue map can't route both.
 - **`POST /api/evals`.** Takes optional `params` for a stand-alone run, checked against the same

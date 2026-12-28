@@ -624,6 +624,11 @@ export function pricingSources(result: AgentExperimentResult): string[] {
   return [...new Set(result.trials.flatMap((t) => usageOf(t)?.pricing ?? []))];
 }
 
+/** Each agent the variants run, by workflow type, once and in the variants' order. */
+export function agentsOf(variants: AgentVariant[]): string[] {
+  return [...new Set(variants.map((variant) => variant.agent))];
+}
+
 /** One top-level key of the agent variants' init data whose value is not the same in every one. */
 export interface VariantDifference {
   key: string;

@@ -39,8 +39,13 @@ from temporal_agent_kit.evals import (
     StopExperimentAck,
     StopExperimentRequest,
 )
-from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
-from temporal_agent_kit.evals.suite_params import _fill_trial_uuid
+from temporal_agent_kit.evals.agent_experiment import (
+    AgentExperimentInput,
+    ExperimentTask,
+    ExperimentVariant,
+)
+from temporal_agent_kit.evals.experiment_checks import AgentContract, validation_errors
+from temporal_agent_kit.web.agent_starts import init_data_shape
 from temporal_agent_kit.web.evals import (
     UNREADABLE_RESULT,
     EvalRunFailure,
@@ -145,7 +150,11 @@ class EvalSuiteConflict(ValueError):
 
 
 class InvalidExperiment(ValueError):
-    """An experiment with tasks or start data its agents' and suites' published schemas refuse."""
+    """An experiment that breaks a rule of ``AgentExperimentInput``, that a published schema of its
+    agents or suites refuses, or that runs an agent with no published schema."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("Invalid experiment: " + "; ".join(problems))
 
 
 class AgentRetired(ValueError):
@@ -179,6 +188,40 @@ def experiments_query(registry: AgentRegistry) -> str:
     return f"WorkflowType = {quoted(AGENT_EXPERIMENT_WORKFLOW)} AND ({on_queues})"
 
 
+def _schema_problems(
+    start: ExperimentStart,
+    agents: list[AgentDescriptor],
+    suites: list[EvalSuiteDescriptor | None],
+) -> list[str]:
+    """What the published schemas refuse in ``start``, whose variants run ``agents`` and whose
+    tasks ``suites`` score, and each agent that publishes none."""
+    problems = [
+        f"task {task.id!r}: {suite.key!r} refuses its eval_params: {error}"
+        for task, suite in zip(start.tasks, suites, strict=True)
+        if suite is not None and task.eval_params is not None
+        for error in eval_params_errors(suite, task.eval_params)
+    ]
+    for agent in {agent.key: agent for agent in agents}.values():
+        if agent.start is None or agent.handlers is None:
+            problems.append(
+                f"agent {agent.key!r} publishes no schema document, so its tasks and start_data "
+                "cannot be checked"
+            )
+            continue
+        contract = AgentContract(
+            agent=repr(agent.key),
+            init_data=init_data_shape(agent.start),
+            handlers={handler.name: handler.input for handler in agent.handlers},
+            errors=schema_errors,
+        )
+        for variant in start.variants:
+            if variant.agent == agent.key:
+                problems += contract.variant_problems(variant.id, variant.start_data)
+        for task in start.tasks:
+            problems += contract.task_problems(task.id, task.handler, task.payload)
+    return problems
+
+
 async def start_experiment(
     temporal: Client,
     registry: AgentRegistry,
@@ -192,10 +235,9 @@ async def start_experiment(
     one, and each suite on the queue it was registered with.
 
     Raises :class:`UnknownAgent` for a variant's agent key the registry does not know,
-    :class:`UnknownEvalSuite` for a task suite key it does not know, one
-    :class:`InvalidExperiment` listing everything the published schemas refuse and every agent that
-    publishes none, :class:`EvalSuiteConflict` for two suites with one workflow type on different
-    task queues, and ``ValidationError`` for a matrix ``AgentExperimentInput`` refuses.
+    :class:`UnknownEvalSuite` for a task suite key it does not know, :class:`EvalSuiteConflict` for
+    two suites with one workflow type on different task queues, and one :class:`InvalidExperiment`
+    listing everything else wrong with the experiment.
     """
     agents: list[AgentDescriptor] = []
     for variant in start.variants:
@@ -218,52 +260,7 @@ async def start_experiment(
     for suite in used:
         if suite.retired:
             raise EvalSuiteRetired(suite.key)
-    problems = [
-        f"task {task.id!r}: {suite.key!r} refuses its eval_params: {error}"
-        for task, suite in zip(start.tasks, suites, strict=True)
-        if suite is not None and task.eval_params is not None
-        for error in eval_params_errors(suite, task.eval_params)
-    ]
-    for variant, agent in zip(start.variants, agents, strict=True):
-        if agent.start is None:
-            # Reported below, once per agent.
-            continue
-        init_data = agent.start.init_data
-        if variant.start_data is None:
-            if init_data is not None and init_data["required"]:
-                problems.append(f"variant {variant.id!r}: {agent.key!r} requires start_data")
-        elif init_data is None:
-            problems.append(f"variant {variant.id!r}: {agent.key!r} takes no start_data")
-        else:
-            # Checked as the agent receives it, with a trial's UUID in place.
-            problems += [
-                f"variant {variant.id!r}: {agent.key!r} refuses its start_data: {error}"
-                for error in schema_errors(
-                    init_data["schema"], _fill_trial_uuid(variant.start_data, str(uuid.uuid4()))
-                )
-            ]
-    for agent in {agent.key: agent for agent in agents}.values():
-        if agent.start is None or agent.handlers is None:
-            problems.append(
-                f"agent {agent.key!r} publishes no schema document, so its tasks and start_data "
-                "cannot be checked"
-            )
-            continue
-        handlers = {handler.name: handler for handler in agent.handlers}
-        for task in start.tasks:
-            handler = handlers.get(task.handler)
-            if handler is None:
-                problems.append(
-                    f"task {task.id!r}: {agent.key!r} has no handler {task.handler!r}, only "
-                    f"{', '.join(handlers)}"
-                )
-                continue
-            problems += [
-                f"task {task.id!r}: {agent.key!r} refuses its payload: {error}"
-                for error in schema_errors(handler.input, task.payload)
-            ]
-    if problems:
-        raise InvalidExperiment("Invalid experiment: " + "; ".join(problems))
+    problems = _schema_problems(start, agents, suites)
     # With no suite at all, AgentExperimentInput reports the tasks missing one.
     experiment_queue = used[0].task_queue if used else ""
     # Tasks without a suite of their own run the default suite on the experiment's queue.
@@ -274,38 +271,43 @@ async def start_experiment(
         queue = eval_task_queues.setdefault(suite.workflow_type, suite.task_queue)
         if queue != suite.task_queue:
             raise EvalSuiteConflict(suite.workflow_type)
-    request = AgentExperimentInput(
-        default_eval_suite=default_suite.workflow_type if default_suite is not None else None,
-        eval_task_queues={
-            workflow_type: queue
-            for workflow_type, queue in eval_task_queues.items()
-            if queue != experiment_queue
-        },
-        tasks=[
-            ExperimentTask(
-                id=task.id,
-                handler=task.handler,
-                payload=task.payload,
-                eval_suite=suite.workflow_type
-                if task.eval_suite is not None and suite is not None
-                else None,
-                eval_params=task.eval_params,
-            )
-            for task, suite in zip(start.tasks, suites, strict=True)
-        ],
-        variants=[
-            AgentVariant(
-                id=variant.id,
-                agent=agent.workflow_type,
-                agent_task_queue=agent.task_queue,
-                start_data=variant.start_data,
-            )
-            for variant, agent in zip(start.variants, agents, strict=True)
-        ],
-        repetitions=start.repetitions,
-        max_concurrency=start.max_concurrency,
-        trial_timeout_seconds=start.trial_timeout_seconds,
-    )
+    try:
+        request = AgentExperimentInput(
+            default_eval_suite=default_suite.workflow_type if default_suite is not None else None,
+            eval_task_queues={
+                workflow_type: queue
+                for workflow_type, queue in eval_task_queues.items()
+                if queue != experiment_queue
+            },
+            tasks=[
+                ExperimentTask(
+                    id=task.id,
+                    handler=task.handler,
+                    payload=task.payload,
+                    eval_suite=suite.workflow_type
+                    if task.eval_suite is not None and suite is not None
+                    else None,
+                    eval_params=task.eval_params,
+                )
+                for task, suite in zip(start.tasks, suites, strict=True)
+            ],
+            variants=[
+                ExperimentVariant(
+                    id=variant.id,
+                    agent=agent.workflow_type,
+                    agent_task_queue=agent.task_queue,
+                    start_data=variant.start_data,
+                )
+                for variant, agent in zip(start.variants, agents, strict=True)
+            ],
+            repetitions=start.repetitions,
+            max_concurrency=start.max_concurrency,
+            trial_timeout_seconds=start.trial_timeout_seconds,
+        )
+    except ValidationError as exc:
+        raise InvalidExperiment([*problems, *validation_errors(exc)]) from exc
+    if problems:
+        raise InvalidExperiment(problems)
     experiment_id = start.experiment_id or f"agent-experiment-{uuid.uuid4()}"
     try:
         handle = await temporal.start_workflow(

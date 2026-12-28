@@ -18,7 +18,10 @@ py_library(
     srcs = ["agent_starts.py"],
     imports = ["../.."],
     visibility = ["//:__subpackages__"],
-    deps = [":registry_store"],
+    deps = [
+        ":registry_store",
+        "//python/temporal_agent_kit:agent_workflow",
+    ],
 )
 
 py_library(
@@ -280,13 +283,14 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
+        ":agent_starts",
         ":evals",
         ":registry",
         ":registry_changes",
         ":sessions",
         "//python/temporal_agent_kit/evals:__init__",
         "//python/temporal_agent_kit/evals:agent_experiment",
-        "//python/temporal_agent_kit/evals:suite_params",
+        "//python/temporal_agent_kit/evals:experiment_checks",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

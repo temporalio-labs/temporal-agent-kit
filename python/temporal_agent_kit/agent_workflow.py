@@ -30,6 +30,7 @@ from enum import StrEnum
 from typing import (
     Annotated,
     Any,
+    Generic,
     Literal,
     ParamSpec,
     TypeVar,
@@ -834,6 +835,29 @@ def agent_init_data(cls: type) -> AgentInitData | None:
     return None
 
 
+_Shape = TypeVar("_Shape")
+
+
+@dataclass(frozen=True)
+class InitDataShape(Generic[_Shape]):
+    """The init data an agent takes: its Pydantic model or JSON Schema, whether a caller must
+    supply it, and its name, if it has one."""
+
+    shape: _Shape
+    required: bool
+    name: str | None
+
+
+def init_data_problem(agent: str, takes: InitDataShape[Any] | None, data: object) -> str | None:
+    """Why ``agent`` cannot start with ``data``, judged only by whether data was given: ``None``
+    when it can. ``takes`` is ``None`` for an agent that takes no init data."""
+    if takes is None:
+        return None if data is None else f"{agent} takes no init data"
+    if data is None and takes.required:
+        return f"{agent} requires init data" + (f" ({takes.name})" if takes.name else "")
+    return None
+
+
 # ---------------------------------------------------------------------------
 # @agent.accepts — declare a message handler the runner discovers and dispatches to
 # ---------------------------------------------------------------------------
@@ -1005,6 +1029,15 @@ def agent_handlers(cls: type) -> dict[str, _AcceptedHandler]:
     if discovered is None:
         discovered = _discover_handlers(cls)
     return discovered
+
+
+def agent_workflow_type(cls: type) -> str:
+    """The Workflow Type of an ``@agent.defn`` class. Raises ``TypeError`` for any other class."""
+    definition = workflow._Definition.from_class(cls)
+    # Eval suites and plain workflows have a definition too; only ``defn`` stamps handlers.
+    if definition is None or definition.name is None or not hasattr(cls, _HANDLERS_ATTR):
+        raise TypeError(f"{cls.__qualname__} is not an @agent.defn class")
+    return definition.name
 
 
 # ---------------------------------------------------------------------------

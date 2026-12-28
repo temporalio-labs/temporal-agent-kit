@@ -348,10 +348,10 @@ task queue. You can also register `AgentExperiment` yourself.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
-- Call `.variant(...)` once for each agent configuration to compare. Give it a unique ID, the
-  `agent` class, and `agent_task_queue`, the queue that agent's worker polls. Supply the agent's
-  full initialization data in `start_data`, such as a system prompt, or omit it to use the agent's
-  normal startup behavior.
+- Call `.variant(AgentVariant(...))` once for each agent configuration to compare. An
+  `AgentVariant` has a unique `id`, the `agent` class, and `agent_task_queue`, the queue that
+  agent's worker polls. Supply the agent's full initialization data in `start_data`, such as a
+  system prompt, or omit it to use the agent's normal startup behavior.
 - `repetitions` is the number of trials to run for each task and variant pair. It defaults to one.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
@@ -371,6 +371,8 @@ checks the whole experiment and reports every problem in one error:
   accept its payload.
 - **Variants** must supply `start_data` that fits their own agent.
 
+Passing a class that is not an agent or an eval suite raises a `TypeError` right away.
+
 The builder writes Workflow Type names and JSON params to the request, and the suite validates and
 records the resolved params.
 
@@ -380,6 +382,7 @@ and criterion in the suite.
 ```python
 from temporal_agent_kit.evals import (
     AgentExperiment,
+    AgentVariant,
     AtMost,
     Check,
     EvalSuite,
@@ -396,9 +399,10 @@ class ShortAnswerEvals(EvalSuite[ShortAnswerParams]):
     checks = (Check(reply_word_count, criterion=AtMost(ShortAnswerParams.max_words)),)
 
 
+baseline = AgentVariant(id="baseline", agent=SupportAgent, agent_task_queue="support")
 request = (
     ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
-    .variant("baseline", agent=SupportAgent, agent_task_queue="support")
+    .variant(baseline)
     .task("brief", handler="ask", payload={"text": "Explain Workflows."},
           eval_params=ShortAnswerParams(max_words=20))
     .task("standard", handler="ask", payload={"text": "Explain Activities."})
@@ -417,18 +421,22 @@ Params models are frozen, strict, and forbid unknown fields. Params arrive as JS
 ### Compare agent types
 
 Give each variant its own agent to run several agent types on the same tasks. The same agent can
-also appear on two queues, to compare two deployments of it.
+also appear on two queues, to compare two deployments of it. Define a variant once to use it in
+several experiments.
 
 ```python
+openai = AgentVariant(id="openai", agent=OpenAISupportAgent, agent_task_queue="support-openai")
+claude = AgentVariant(
+    id="claude",
+    agent=ClaudeSupportAgent,
+    agent_task_queue="support-claude",
+    start_data={"max_turns": 5},
+)
+
 request = (
     ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
-    .variant("openai", agent=OpenAISupportAgent, agent_task_queue="support-openai")
-    .variant(
-        "claude",
-        agent=ClaudeSupportAgent,
-        agent_task_queue="support-claude",
-        start_data={"max_turns": 5},
-    )
+    .variant(openai)
+    .variant(claude)
     .task("brief", handler="ask", payload={"text": "Explain Workflows."})
     .build()
 )
@@ -453,8 +461,8 @@ class SandboxParams(EvalSuiteParams):
     sandbox_id: str = TRIAL_UUID
 
 
-builder.variant(
-    "baseline",
+AgentVariant(
+    id="baseline",
     agent=SupportAgent,
     agent_task_queue="support",
     start_data={"sandbox_id": TRIAL_UUID},

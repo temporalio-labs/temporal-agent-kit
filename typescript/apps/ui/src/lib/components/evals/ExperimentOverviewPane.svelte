@@ -27,7 +27,7 @@
   import JsonReply from "$lib/components/chat/JsonReply.svelte";
   import Chip from "$lib/components/primitives/Chip.svelte";
   import { endedFigures, progressFigures } from "$lib/state/experimentProgress";
-  import { inputMatrix, variantDifferences } from "$lib/state/experimentStats";
+  import { agentsOf, inputMatrix, variantDifferences } from "$lib/state/experimentStats";
   import { experiments, statusOf } from "$lib/state/experiments.svelte";
   import ExperimentFrame from "./ExperimentFrame.svelte";
   import ExperimentProgress from "./ExperimentProgress.svelte";
@@ -90,7 +90,7 @@
   {#snippet setup(input: AgentExperimentInput, run: ExperimentRun)}
     {@const suite = run.summary ? run.summary.eval_suite : input.default_eval_suite}
     {@const differences = variantDifferences(input.variants)}
-    {@const agents = [...new Set(input.variants.map((v) => v.agent))].join(", ")}
+    {@const agents = agentsOf(input.variants)}
     {#if onReport}
       <nav class="reports" aria-labelledby="experiment-reports">
         <span class="kicker reports-label" id="experiment-reports">Reports</span>
@@ -108,10 +108,10 @@
     {:else if ended}
       <ExperimentProgress run={ended.run} figures={ended.figures} phase={ended.phase} index={1} />
     {/if}
-    <ExperimentSection index={firstSection} label="Run" title={`${count(input.tasks.length * input.variants.length * input.repetitions, "trial")} of ${agents}${suite ? ` scored by ${suite}` : ""}`}>
+    <ExperimentSection index={firstSection} label="Run" title={`${count(input.tasks.length * input.variants.length * input.repetitions, "trial")} of ${agents.join(", ")}${suite ? ` scored by ${suite}` : ""}`}>
       <dl class="facts">
         <dt>Agent</dt>
-        <dd class="mono">{agents}</dd>
+        <dd class="mono">{agents.join(", ")}</dd>
         <dt>Eval suite</dt>
         <dd class="mono">{suite ?? "—"}</dd>
         <dt>Trials</dt>
@@ -154,7 +154,7 @@
             </tbody>
           </table>
         </div>
-      {:else if input.variants.length > 1}
+      {:else if input.variants.length > 1 && agents.length === 1}
         <p class="item note">Every agent variant starts with the same init data.</p>
       {/if}
       {#each input.variants as variant, i (variant.id)}

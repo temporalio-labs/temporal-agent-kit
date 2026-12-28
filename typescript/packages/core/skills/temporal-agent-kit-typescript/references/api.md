@@ -149,10 +149,16 @@ Each variant names its own agent, so one experiment can compare agent types on t
 
 Before the experiment starts, every task's `handler` and `payload` are checked against the
 published schema of every variant's agent, and each variant's `start_data` against its own agent's.
-Each task's `eval_params` are checked against its suite's published params schema. Everything the
-published schemas refuse returns in one 422 (`invalid_experiment`), and so does an agent registered
-without a schema document. Rules a schema can't express, such as a custom Pydantic validator, are
-checked only when a trial runs.
+Each task's `eval_params` are checked against its suite's published params schema. One 422
+(`invalid_experiment`) lists everything the schemas refuse, every agent registered without a schema
+document, and every problem with the matrix, such as a repeated ID.
+
+The published schema is the contract, so it can differ from what the agent's own model accepts:
+
+- **Stricter.** Send each value as the type the schema names: `"5"` is refused for an integer, even
+  though a Pydantic agent would convert it. Name an aliased field by its alias.
+- **Looser.** Rules a schema can't express, such as a custom Pydantic validator, are checked only
+  when a trial runs.
 
 A task can name its own suite by registry key in `eval_suite`, and tune it with `eval_params`.
 Without a `default_eval_suite`, every task names its own. Each suite runs on the task queue it was
@@ -175,8 +181,8 @@ Two suites with the same workflow type on different task queues cannot be used t
 `repetitions`, `max_concurrency` and `trial_timeout_seconds` default as in `AgentExperimentInput`,
 and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
 key returns 404 (`unknown_agent`, `unknown_eval_suite`), a retired one 409 (`agent_retired`,
-`eval_suite_retired`), an invalid matrix 422, and the ID of a running workflow 409
-(`experiment_id_taken`).
+`eval_suite_retired`), a body of the wrong shape 422 with a `detail` list, and the ID of a running
+workflow 409 (`experiment_id_taken`).
 
 `GET /api/experiments` lists the experiments on the registered suites' task queues a page at a
 time, newest first, whoever started them, each with its `summary` (`agents` and suite workflow
