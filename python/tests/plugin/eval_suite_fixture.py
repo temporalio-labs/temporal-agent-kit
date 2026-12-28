@@ -1,4 +1,5 @@
-"""An eval suite imported by the Workflow sandbox during integration tests."""
+"""Eval suites, evaluators and messages shared by the eval and experiment tests. The Workflow
+sandbox imports this module during integration tests."""
 
 from datetime import timedelta
 
@@ -14,9 +15,9 @@ with workflow.unsafe.imports_passed_through():
         reply_word_count,
         total_input_tokens,
     )
-    from pydantic import BaseModel
+    from pydantic import BaseModel, ConfigDict
     from temporal_agent_kit import agent
-    from temporal_agent_kit.agent_protocol import MessageHandlerEnd, ToolErrorEvent
+    from temporal_agent_kit.agent_protocol import MessageHandlerEnd, TokenUsage, ToolErrorEvent
     from temporal_agent_kit.evals import AtMost, Check, EvaluatorInput, EvaluatorResult, EvalSuite, Custom
 
 
@@ -159,3 +160,58 @@ class ScriptedAgentEvals(EvalSuite):
         reported_inline_error,
         unavailable_judge,
     )
+
+
+# The model call each experiment test agent reports.
+MODEL = "gpt-4o-mini"
+CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500)
+
+
+class Request(BaseModel):
+    """The text to echo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    wait: bool = False
+
+
+class Reply(BaseModel):
+    """The transformed text."""
+
+    text: str
+
+
+@agent.evaluator_defn
+async def count_replies(evaluation: EvaluatorInput) -> EvaluatorResult[int]:
+    return EvaluatorResult(
+        status="completed", value=len(evaluation.turn_events.source_events.replies)
+    )
+
+
+@agent.evaluator_defn
+async def reply_text(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
+    text = evaluation.turn_events.source_events.reply_text
+    if text is None:
+        return EvaluatorResult(status="skipped", reasoning="No reply.")
+    return EvaluatorResult(status="completed", value=text)
+
+
+@agent.eval_suite_defn
+class ExperimentTestEvals(EvalSuite):
+    checks = (Check(count_replies, criterion=Custom(lambda count: count > 0, description="Agent replied")),)
+    observations = (reply_text,)
+
+
+@agent.evaluator_defn
+async def slow_reply_text(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
+    """Hold the suite for a minute, long enough to stop the experiment while it scores."""
+    await workflow.sleep(60)
+    return EvaluatorResult(
+        status="completed", value=evaluation.turn_events.source_events.reply_text
+    )
+
+
+@agent.eval_suite_defn
+class SlowExperimentEvals(EvalSuite):
+    observations = (slow_reply_text,)

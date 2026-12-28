@@ -7,13 +7,9 @@ from pydantic import JsonValue
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from temporal_agent_kit.evals.eval_workflow import (
-    EvalSuite,
-    _resolve_suite_checks,
-    _suite_spec,
-    _value_error_message,
-)
+from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
 from temporal_agent_kit.evals.suite_params import _decode_params
+from temporal_agent_kit.evals.value_errors import value_error_message
 
 VALIDATE_EVAL_SUITE_ACTIVITY = "agentkit.eval.validate_suite"
 """The Activity an experiment runs on each suite's own task queue, before any trial, to check the
@@ -44,5 +40,5 @@ class EvalSuiteActivities:
             try:
                 _resolve_suite_checks(declaration, _decode_params(declaration.params, params))
             except ValueError as exc:
-                errors[task_id] = _value_error_message(exc)
+                errors[task_id] = value_error_message(exc)
         return errors

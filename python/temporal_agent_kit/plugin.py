@@ -325,7 +325,7 @@ class AgentKitPlugin(SimplePlugin):
                     raise ValueError(f"duplicate Activity name {name!r} in AgentKitPlugin")
                 registered[name] = fn
                 activities.append(fn)
-        if runs_experiments or runs_suites:
+        if runs_experiments:
             activities = _merge_activities(activities, [EvalSuiteActivities(suites).validate])
         config["activities"] = activities
         return config

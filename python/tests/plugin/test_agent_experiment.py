@@ -24,7 +24,6 @@ with workflow.unsafe.imports_passed_through():
         AgentConfig,
         ModelInteractionEnded,
         ModelInteractionStarted,
-        TokenUsage,
         ToolApprovalPolicy,
     )
     from temporal_agent_kit.evals import (
@@ -67,30 +66,21 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.evals.suite_params import _decode_params, _fill_trial_uuid, _ParamRef
     from temporal_agent_kit.evals.trial_usage import PRICE_USAGE_ACTIVITY, ModelTokens
     from temporal_agent_kit.plugin import AgentKitPlugin
-
-
-MODEL = "gpt-4o-mini"
-CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500)
+    from tests.plugin.eval_suite_fixture import (
+        CALL_USAGE,
+        MODEL,
+        ExperimentTestEvals,
+        Reply,
+        Request,
+        SlowExperimentEvals,
+        count_replies,
+        reply_text,
+    )
 
 
 class Settings(BaseModel):
     suffix: str
     reject: str | None = None
-
-
-class Request(BaseModel):
-    """The text to echo."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    text: str
-    wait: bool = False
-
-
-class Reply(BaseModel):
-    """The transformed text."""
-
-    text: str
 
 
 @agent.defn
@@ -119,44 +109,9 @@ class ExperimentTestAgent:
         return Reply(text=request.text + self._settings.suffix)
 
 
-@agent.evaluator_defn
-async def count_replies(evaluation: EvaluatorInput) -> EvaluatorResult[int]:
-    return EvaluatorResult(
-        status="completed", value=len(evaluation.turn_events.source_events.replies)
-    )
-
-
-@agent.evaluator_defn
-async def reply_text(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
-    text = evaluation.turn_events.source_events.reply_text
-    if text is None:
-        return EvaluatorResult(status="skipped", reasoning="No reply.")
-    return EvaluatorResult(status="completed", value=text)
-
-
-@agent.eval_suite_defn
-class ExperimentTestEvals(EvalSuite):
-    checks = (Check(count_replies, criterion=Custom(lambda count: count > 0, description="Agent replied")),)
-    observations = (reply_text,)
-
-
 @agent.eval_suite_defn(name="ExperimentTestEvals")
 class AlternateEvals(EvalSuite):
     checks = (Check(count_replies, criterion=AtMost(0)),)
-
-
-@agent.evaluator_defn
-async def slow_reply_text(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
-    """Hold the suite for a minute, long enough to stop the experiment while it scores."""
-    await workflow.sleep(60)
-    return EvaluatorResult(
-        status="completed", value=evaluation.turn_events.source_events.reply_text
-    )
-
-
-@agent.eval_suite_defn
-class SlowExperimentEvals(EvalSuite):
-    observations = (slow_reply_text,)
 
 
 @agent.activity_evaluator_defn

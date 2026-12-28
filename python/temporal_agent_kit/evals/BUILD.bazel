@@ -157,7 +157,7 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
-        ":eval_workflow",
+        ":value_errors",
         "//python/temporal_agent_kit/evals/datasets:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",
@@ -172,7 +172,16 @@ py_library(
     deps = [
         ":eval_workflow",
         ":suite_params",
+        ":value_errors",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],
+)
+
+py_library(
+    name = "value_errors",
+    srcs = ["value_errors.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = ["@pypi//pydantic"],
 )

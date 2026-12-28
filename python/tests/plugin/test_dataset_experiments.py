@@ -24,7 +24,6 @@ with workflow.unsafe.imports_passed_through():
         AgentConfig,
         ModelInteractionEnded,
         ModelInteractionStarted,
-        TokenUsage,
         ToolApprovalPolicy,
     )
     from temporal_agent_kit.evals import (
@@ -37,14 +36,11 @@ with workflow.unsafe.imports_passed_through():
         AgentVariant,
         AtMost,
         Check,
-        Custom,
         DatasetExperimentBuilder,
         DatasetIdentity,
         DatasetRef,
         EvalSuite,
         EvalSuiteParams,
-        EvaluatorInput,
-        EvaluatorResult,
         ExperimentEvent,
         ExperimentSummary,
         FolderDatasetLoader,
@@ -65,31 +61,21 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.evals.eval_suite_activities import VALIDATE_EVAL_SUITE_ACTIVITY
     from temporal_agent_kit.plugin import AgentKitPlugin
     from temporal_agent_kit.sandbox import SandboxConfig, UnsupportedSandbox
-
-
-MODEL = "gpt-4o-mini"
-CALL_USAGE = TokenUsage(input_tokens=1_000, cached_tokens=200, output_tokens=500)
+    from tests.plugin.eval_suite_fixture import (
+        CALL_USAGE,
+        MODEL,
+        ExperimentTestEvals,
+        Reply,
+        Request,
+        SlowExperimentEvals,
+        count_replies,
+    )
 
 
 class Settings(BaseModel):
     suffix: str
     sandbox_id: str = ""
     sandbox: SandboxConfig | None = None
-
-
-class Request(BaseModel):
-    """The text to echo."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    text: str
-    wait: bool = False
-
-
-class Reply(BaseModel):
-    """The transformed text."""
-
-    text: str
 
 
 class Prompt(BaseModel):
@@ -166,9 +152,6 @@ class ExperimentTestAgent:
         if request.wait:
             await workflow.sleep(60)
         text = request.text + self._settings.suffix + self._settings.sandbox_id
-        sandbox = self._settings.sandbox
-        if sandbox is not None and sandbox.sandbox_id is not None:
-            text += sandbox.sandbox_id
         return Reply(text=text)
 
     @agent.accepts
@@ -190,41 +173,6 @@ class ExperimentTestAgent:
     async def reply_to_named_prompt(self, request: NamedPrompt) -> Reply:
         """Reply to a prompt supplied under its field name."""
         return await self.reply(Request(text=request.text))
-
-
-@agent.evaluator_defn
-async def count_replies(evaluation: EvaluatorInput) -> EvaluatorResult[int]:
-    return EvaluatorResult(
-        status="completed", value=len(evaluation.turn_events.source_events.replies)
-    )
-
-
-@agent.evaluator_defn
-async def reply_text(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
-    text = evaluation.turn_events.source_events.reply_text
-    if text is None:
-        return EvaluatorResult(status="skipped", reasoning="No reply.")
-    return EvaluatorResult(status="completed", value=text)
-
-
-@agent.eval_suite_defn
-class ExperimentTestEvals(EvalSuite):
-    checks = (Check(count_replies, criterion=Custom(lambda count: count > 0, description="Agent replied")),)
-    observations = (reply_text,)
-
-
-@agent.evaluator_defn
-async def slow_reply_text(evaluation: EvaluatorInput) -> EvaluatorResult[str]:
-    """Hold the suite for a minute, long enough to stop the experiment while it scores."""
-    await workflow.sleep(60)
-    return EvaluatorResult(
-        status="completed", value=evaluation.turn_events.source_events.reply_text
-    )
-
-
-@agent.eval_suite_defn
-class SlowExperimentEvals(EvalSuite):
-    observations = (slow_reply_text,)
 
 
 class ReplyLimit(EvalSuiteParams):
@@ -931,9 +879,9 @@ async def test_a_worker_without_a_dataset_loader_says_how_to_give_it_one(experim
             experiment_env, _dataset_request("file:///tasks"), queue
         )
 
-    assert message == (
-        "this worker has no dataset loader to read file:///tasks with: "
-        "pass one to its plugin, AgentKitPlugin(dataset_loader=...)"
+    assert message.endswith(
+        "\nIf this worker has no dataset loader, give its plugin one: "
+        "AgentKitPlugin(dataset_loader=...)"
     )
 
 

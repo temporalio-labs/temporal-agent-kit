@@ -7,7 +7,7 @@ from typing import Self
 from pydantic import BaseModel, Field, model_validator
 
 from temporal_agent_kit.evals.datasets.models import Task
-from temporal_agent_kit.evals.eval_workflow import _value_error_message
+from temporal_agent_kit.evals.value_errors import value_error_message
 from temporal_agent_kit.sandbox import SandboxConfig
 
 
@@ -46,7 +46,7 @@ def parse_dataset(raw: bytes, source: str) -> DatasetSettings:
     try:
         return DatasetSettings.model_validate(tomllib.loads(raw.decode("utf-8")))
     except ValueError as exc:
-        raise ValueError(f"{source}: {_value_error_message(exc)}") from exc
+        raise ValueError(f"{source}: {value_error_message(exc)}") from exc
 
 
 def parse_task(
@@ -61,7 +61,7 @@ def parse_task(
         settings = tomllib.loads(settings_toml.decode("utf-8"))
         task = Task.model_validate({**settings, "id": task_id, "instruction": text})
     except ValueError as exc:
-        raise ValueError(f"task.toml: {_value_error_message(exc)}") from exc
+        raise ValueError(f"task.toml: {value_error_message(exc)}") from exc
     if task.environment is None and sandbox_files_uri is None:
         return task
     environment = (task.environment or SandboxConfig()).model_copy(

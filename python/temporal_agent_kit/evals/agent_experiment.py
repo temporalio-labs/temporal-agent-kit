@@ -354,7 +354,7 @@ class AgentExperiment:
         self._trials: list[_Trial] = []
         # Whether the dataset's tasks are still to be loaded, so there is no matrix yet.
         self._loading = isinstance(request.tasks, DatasetTasks)
-        self._load_task: asyncio.Task[list[_RunnableTask]] | None = None
+        self._dataset_load: asyncio.Task[list[_RunnableTask]] | None = None
         if not isinstance(request.tasks, DatasetTasks):
             timeouts = _TrialTimeouts.of(request.trial_timeout_seconds)
             self._build_matrix(request, [_RunnableTask(task, timeouts) for task in request.tasks])
@@ -384,9 +384,9 @@ class AgentExperiment:
         if isinstance(source, DatasetTasks):
             tasks: list[_RunnableTask] = []
             if self._stop is None:
-                self._load_task = asyncio.create_task(self._load_dataset(request, source))
+                self._dataset_load = asyncio.create_task(self._load_dataset(request, source))
                 try:
-                    tasks = await self._load_task
+                    tasks = await self._dataset_load
                 except (FailureError, asyncio.CancelledError) as exc:
                     if self._stop is None or not is_cancelled_exception(exc):
                         raise
@@ -445,10 +445,11 @@ class AgentExperiment:
             if is_cancelled_exception(exc):
                 raise
             message = _error_message(exc.cause or exc)
-            if "is not registered on this worker" in message:
-                message = (
-                    f"this worker has no dataset loader to read {source.dataset.uri} with: "
-                    "pass one to its plugin, AgentKitPlugin(dataset_loader=...)"
+            # The type Temporal gives an Activity the worker does not have.
+            if isinstance(exc.cause, ApplicationError) and exc.cause.type == "NotFoundError":
+                message += (
+                    "\nIf this worker has no dataset loader, give its plugin one: "
+                    "AgentKitPlugin(dataset_loader=...)"
                 )
             raise _preparation_failed(message) from exc
         self._dataset = DatasetIdentity(
@@ -590,8 +591,8 @@ class AgentExperiment:
         self._publish(
             ExperimentStopping(stop=self._stop, in_flight=len(in_flight), not_started=not_started)
         )
-        if self._load_task is not None:
-            self._load_task.cancel()
+        if self._dataset_load is not None:
+            self._dataset_load.cancel()
         for trial in in_flight:
             if not trial.scored:
                 trial.stopped = True

@@ -12,15 +12,7 @@ from inspect import Parameter, iscoroutinefunction, signature
 from math import isfinite
 from typing import Annotated, Any, ClassVar, Generic, Literal, cast, get_args, get_origin, overload
 
-from pydantic import (
-    BaseModel,
-    Field,
-    JsonValue,
-    StrictFloat,
-    StrictInt,
-    TypeAdapter,
-    ValidationError,
-)
+from pydantic import BaseModel, Field, JsonValue, StrictFloat, StrictInt, TypeAdapter
 from pydantic_core import to_jsonable_python
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -583,16 +575,6 @@ def _serialize_result(result: EvaluatorResult[Any]) -> EvaluatorResult[JsonValue
 def _execution_error(exc: BaseException) -> EvaluatorResult[JsonValue]:
     return EvaluatorResult[JsonValue](
         status="error", error_kind="execution", reasoning=_error_message(exc)
-    )
-
-
-def _value_error_message(exc: ValueError) -> str:
-    """``exc`` on one line, a validation error as each invalid field and why."""
-    if not isinstance(exc, ValidationError):
-        return str(exc)
-    return "; ".join(
-        ": ".join(part for part in (".".join(map(str, error["loc"])), error["msg"]) if part)
-        for error in exc.errors()
     )
 
 

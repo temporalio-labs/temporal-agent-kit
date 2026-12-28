@@ -34,6 +34,7 @@ from temporal_agent_kit.evals.dataset_activities import (
     LOAD_DATASET_TASK_ACTIVITY,
     READ_DATASET_ACTIVITY,
 )
+from temporal_agent_kit.evals.eval_suite_activities import VALIDATE_EVAL_SUITE_ACTIVITY
 from temporal_agent_kit.evals.trajectory_activities import CAPTURE_TRAJECTORY_ACTIVITY
 from temporal_agent_kit.event_export.activity import EXPORT_EVENTS_ACTIVITY
 from temporal_agent_kit.event_export.metrics_activity import READ_METRICS_ACTIVITY
@@ -257,7 +258,11 @@ async def test_a_worker_running_an_eval_suite_also_runs_agent_experiment(workflo
             plugins=[AgentKitPlugin()],
         )
         assert _registered_workflow_names(worker) == expected
-        experiment_activities = {CAPTURE_TRAJECTORY_ACTIVITY, PRICE_USAGE_ACTIVITY}
+        experiment_activities = {
+            CAPTURE_TRAJECTORY_ACTIVITY,
+            PRICE_USAGE_ACTIVITY,
+            VALIDATE_EVAL_SUITE_ACTIVITY,
+        }
         served = experiment_activities & _registered_activity_names(worker)
         assert served == (experiment_activities if "AgentExperiment" in expected else set())
 

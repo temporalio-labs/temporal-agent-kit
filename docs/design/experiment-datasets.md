@@ -24,7 +24,8 @@ Goals:
   no agent and no handler.
 - **Harbor's task folders load unchanged.** `instruction.md`, `task.toml` and `environment/` mean
   what they mean there. A prompt-only task is a folder with an `instruction.md`.
-- **Catch every mistake before the first trial, all at once.** The error names each broken task.
+- **Catch a dataset's mistakes before the first trial, all at once.** The error names each broken
+  task.
 - **Run what the agent can run.** A task that needs a GPU doesn't stop an agent without one from
   running the others.
 
@@ -108,7 +109,8 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 3. `agentkit.eval.validate_suite` checks the params of a suite's tasks, once per suite, on the queue
    that suite's worker polls. Only that worker has the suite's code.
 
-Any mistake fails the experiment with one non-retryable `DatasetPreparationFailed`:
+Any mistake these steps find fails the experiment with one non-retryable
+`DatasetPreparationFailed`:
 
 ```text
 2 of 7 tasks cannot run
@@ -119,6 +121,9 @@ Task 'no-text': InvalidExperimentTask: instruction.md must contain an instructio
 A loader raises `ValueError` or `FileNotFoundError` for something a retry can't fix. Anything else
 is tried up to three times, each limited by `load_timeout_seconds`. A stop is accepted while tasks
 load.
+
+The agent isn't asked about a task until its trial runs. An instruction its handler rejects, or an
+`[agent]` value of the wrong type, ends that trial as `agent_failed`.
 
 ### What history holds
 
