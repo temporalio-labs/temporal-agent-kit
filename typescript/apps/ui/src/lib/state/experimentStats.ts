@@ -95,7 +95,7 @@ export interface Matrix {
 export function matrixOf(result: AgentExperimentResult, input: AgentExperimentInput | null): Matrix {
   const uniq = (ids: string[]) => [...new Set(ids)];
   return {
-    tasks: input?.tasks?.map((t) => t.id) ?? uniq(result.trials.map((t) => t.trial.task_id)),
+    tasks: Array.isArray(input?.tasks) ? input.tasks.map((t) => t.id) : uniq(result.trials.map((t) => t.trial.task_id)),
     variants: input?.variants.map((v) => v.id) ?? uniq(result.trials.map((t) => t.trial.variant_id)),
     repetitions: input?.repetitions ?? Math.max(0, ...result.trials.map((t) => t.trial.repetition))
   };

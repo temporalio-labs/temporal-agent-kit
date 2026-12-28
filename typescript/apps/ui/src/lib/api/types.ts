@@ -276,6 +276,15 @@ export interface ExperimentTask {
   eval_params?: JsonRecord | null;
 }
 
+/** A dataset an experiment loads its tasks from, and how its agent receives them. */
+export interface DatasetTasks {
+  dataset: { uri: string };
+  handler: string;
+  instruction_field: string;
+  init_data_fields: string[];
+  load_timeout_seconds: number;
+}
+
 /** An agent's complete init data for one variant; none starts it as a session starts. */
 export interface AgentVariant {
   id: string;
@@ -288,8 +297,7 @@ export interface AgentExperimentInput {
   agent: string;
   agent_task_queue: string;
   default_eval_suite: string | null;
-  /** `null` when the experiment runs a dataset, whose tasks it loads itself. */
-  tasks: ExperimentTask[] | null;
+  tasks: ExperimentTask[] | DatasetTasks;
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;

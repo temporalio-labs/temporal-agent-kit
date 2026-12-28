@@ -74,15 +74,11 @@ class StandInExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        workflow.upsert_memo(
-            {
-                EXPERIMENT_MEMO: ExperimentSummary.of(request, request.tasks or []).model_dump(
-                    mode="json"
-                )
-            }
-        )
+        tasks = request.tasks if isinstance(request.tasks, list) else []
+        summary = ExperimentSummary.of(request, tasks)
+        workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         self._publish(ExperimentStarted(trials=0, max_concurrency=request.max_concurrency))
-        handler = request.tasks[0].handler if request.tasks else None
+        handler = tasks[0].handler if tasks else None
         if handler == _FAIL:
             raise ApplicationError("no agent answered", type="AgentUnavailable", non_retryable=True)
         if handler == _WAIT:
@@ -285,8 +281,11 @@ async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run
             {
                 "agent": _AGENT_TYPE,
                 "agent_task_queue": _AGENT_QUEUE,
-                "dataset": {"uri": "file:///srv/evals/support"},
-                "task_input": {"handler": "solve", "instruction_field": "text"},
+                "tasks": {
+                    "dataset": {"uri": "file:///srv/evals/support"},
+                    "handler": "solve",
+                    "instruction_field": "text",
+                },
                 "variants": [{"id": "baseline"}],
             }
         ),
@@ -296,13 +295,13 @@ async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run
     async with _http(env, task_queue) as http:
         detail = await _closed(http, handle.id)
 
-    assert detail["input"]["dataset"] == {"uri": "file:///srv/evals/support"}
-    assert detail["input"]["task_input"] == {
+    assert detail["input"]["tasks"] == {
+        "dataset": {"uri": "file:///srv/evals/support"},
         "handler": "solve",
         "instruction_field": "text",
         "init_data_fields": [],
+        "load_timeout_seconds": 100,
     }
-    assert detail["input"]["tasks"] is None
     assert detail["result"]["experiment_id"] == handle.id
 
 

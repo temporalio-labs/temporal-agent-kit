@@ -13,8 +13,8 @@ from typing_extensions import TypeVar
 from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data
 from temporal_agent_kit.evals.agent_experiment import (
     AgentExperimentInput,
-    AgentTaskInput,
     AgentVariant,
+    DatasetTasks,
     ExperimentTask,
 )
 from temporal_agent_kit.evals.datasets import DatasetRef
@@ -265,13 +265,13 @@ class DatasetExperimentBuilder(_Builder):
             stream_model_deltas=stream_model_deltas,
         )
         self._agent = definition.name
-        self._dataset = ref
-        self._task_input = AgentTaskInput(
+        self._tasks = DatasetTasks(
+            dataset=ref,
             handler=handler_name,
             instruction_field=instruction_field,
             init_data_fields=[key for key in init_fields if key is not None],
+            load_timeout_seconds=load_timeout_seconds,
         )
-        self._load_timeout_seconds = load_timeout_seconds
 
     def build(self) -> AgentExperimentInput:
         default = self._default_suite
@@ -283,9 +283,7 @@ class DatasetExperimentBuilder(_Builder):
             eval_task_queues={
                 _suite_spec(suite)[0]: queue for suite, queue in self._suite_task_queues.items()
             },
-            dataset=self._dataset,
-            task_input=self._task_input,
-            load_timeout_seconds=self._load_timeout_seconds,
+            tasks=self._tasks,
             variants=list(self._variants),
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,

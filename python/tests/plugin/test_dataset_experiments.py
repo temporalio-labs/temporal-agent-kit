@@ -55,7 +55,7 @@ with workflow.unsafe.imports_passed_through():
         TrialScored,
         TrialUnsupported,
     )
-    from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput
+    from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, DatasetTasks
     from temporal_agent_kit.evals.dataset_activities import (
         LOAD_DATASET_TASK_ACTIVITY,
         READ_DATASET_ACTIVITY,
@@ -342,9 +342,9 @@ def test_dataset_builder_rejects_an_input_with_more_than_one_field():
 def test_dataset_builder_sends_the_instruction_under_the_key_the_field_is_read_from(
     handler, model, key
 ):
-    task_input = _dataset_request("file:///tasks", handler=handler).task_input
-    assert task_input is not None
-    assert task_input.instruction_field == key
+    tasks = _dataset_request("file:///tasks", handler=handler).tasks
+    assert isinstance(tasks, DatasetTasks)
+    assert tasks.instruction_field == key
     assert model.model_validate({key: "hello"}).text == "hello"
 
 
@@ -365,8 +365,8 @@ def test_dataset_builder_reads_the_workflow_type_from_the_agent():
         "file:///tasks", agent=DatasetBuilderAgent, handler=DatasetBuilderAgent.ask
     )
     assert request.agent == "RegisteredDatasetAgent"
-    assert request.task_input is not None
-    assert request.task_input.init_data_fields == []
+    assert isinstance(request.tasks, DatasetTasks)
+    assert request.tasks.init_data_fields == []
 
 
 class AliasedSettings(BaseModel):
@@ -388,11 +388,11 @@ class AliasedSettingsAgent:
 
 
 def test_dataset_builder_lists_the_keys_the_agents_init_data_is_read_from():
-    task_input = _dataset_request(
+    tasks = _dataset_request(
         "file:///tasks", agent=AliasedSettingsAgent, handler=AliasedSettingsAgent.ask
-    ).task_input
-    assert task_input is not None
-    assert task_input.init_data_fields == ["plain", "persona"]
+    ).tasks
+    assert isinstance(tasks, DatasetTasks)
+    assert tasks.init_data_fields == ["plain", "persona"]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -504,8 +504,8 @@ async def test_an_agent_with_no_sandbox_field_runs_a_task_without_its_sandbox(
     # ExperimentTestAgent refuses this much memory when it is told of it.
     _write_dataset(tmp_path, {"memory": ("alpha", "[environment]\nmemory_mb = 16384\n")})
     request = _dataset_request(tmp_path.as_uri())
-    assert request.task_input is not None
-    request.task_input.init_data_fields.remove("sandbox")
+    assert isinstance(request.tasks, DatasetTasks)
+    request.tasks.init_data_fields.remove("sandbox")
     queue = "dataset-no-sandbox-field"
     async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
         result = await _run_dataset(experiment_env, request, queue)
@@ -1038,8 +1038,13 @@ async def test_a_dataset_task_is_loaded_and_checked_once_for_all_its_trials(expe
     [input_payload] = await experiment_env.data_converter.decode(
         history[0].workflow_execution_started_event_attributes.input.payloads
     )
-    assert input_payload["tasks"] is None
-    assert input_payload["dataset"] == {"uri": tmp_path.as_uri()}
+    assert input_payload["tasks"] == {
+        "dataset": {"uri": tmp_path.as_uri()},
+        "handler": "reply_to_prompt",
+        "instruction_field": "text",
+        "init_data_fields": ["suffix", "sandbox_id", "sandbox"],
+        "load_timeout_seconds": 100,
+    }
     scheduled = {
         name: [
             event.event_id

@@ -89,7 +89,7 @@
 <ExperimentFrame {api} head {onNewExperiment} actions={canStop ? actions : undefined}>
   {#snippet setup(input: AgentExperimentInput, run: ExperimentRun)}
     {@const suite = run.summary ? run.summary.eval_suite : input.default_eval_suite}
-    {@const tasks = input.tasks?.length ?? run.summary?.tasks ?? 0}
+    {@const tasks = Array.isArray(input.tasks) ? input.tasks.length : (run.summary?.tasks ?? 0)}
     {@const differences = variantDifferences(input.variants)}
     {#if onReport}
       <nav class="reports" aria-labelledby="experiment-reports">
@@ -169,7 +169,7 @@
       {/each}
     </ExperimentSection>
 
-    {#if input.tasks}
+    {#if Array.isArray(input.tasks)}
       <ExperimentSection index={firstSection + 2} label="Tasks" title={`The ${count(input.tasks.length, "message")} each trial sends the agent`} flush>
         {#each input.tasks as task, i (task.id)}
           <div class="item">

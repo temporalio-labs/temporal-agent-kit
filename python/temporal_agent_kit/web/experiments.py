@@ -214,6 +214,18 @@ async def start_experiment(
         queue = eval_task_queues.setdefault(suite.workflow_type, suite.task_queue)
         if queue != suite.task_queue:
             raise EvalSuiteConflict(suite.workflow_type)
+    tasks = [
+        ExperimentTask(
+            id=task.id,
+            handler=task.handler,
+            payload=task.payload,
+            eval_suite=suite.workflow_type
+            if task.eval_suite is not None and suite is not None
+            else None,
+            eval_params=task.eval_params,
+        )
+        for task, suite in zip(start.tasks, suites, strict=True)
+    ]
     request = AgentExperimentInput(
         agent=agent.workflow_type,
         agent_task_queue=agent.task_queue,
@@ -223,18 +235,7 @@ async def start_experiment(
             for workflow_type, queue in eval_task_queues.items()
             if queue != experiment_queue
         },
-        tasks=[
-            ExperimentTask(
-                id=task.id,
-                handler=task.handler,
-                payload=task.payload,
-                eval_suite=suite.workflow_type
-                if task.eval_suite is not None and suite is not None
-                else None,
-                eval_params=task.eval_params,
-            )
-            for task, suite in zip(start.tasks, suites, strict=True)
-        ],
+        tasks=tasks,
         variants=start.variants,
         repetitions=start.repetitions,
         max_concurrency=start.max_concurrency,
@@ -253,7 +254,7 @@ async def start_experiment(
     execution = await handle.describe()
     # The memo is written by the experiment's first workflow task, which may not have run yet, so
     # the summary comes from the input instead.
-    return _experiment_run(execution, ExperimentSummary.of(request, request.tasks or []), None)
+    return _experiment_run(execution, ExperimentSummary.of(request, tasks), None)
 
 
 async def list_experiments(

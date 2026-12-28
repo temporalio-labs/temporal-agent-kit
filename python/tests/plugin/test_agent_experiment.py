@@ -618,7 +618,7 @@ def test_each_suite_runs_on_its_listed_queue_or_the_experiments(task_suite, expe
         ],
     )
 
-    assert request.tasks is not None
+    assert isinstance(request.tasks, list)
     assert request.eval_task_queue(request.tasks[0].eval_suite) == expected
 
 
@@ -1094,7 +1094,7 @@ def test_equals_references_resolve_to_json_values():
         .build()
     )
 
-    assert request.tasks is not None
+    assert isinstance(request.tasks, list)
     [task] = request.tasks
     assert task.eval_params == {"as_of": "2026-05-01"}
     _, declaration = _suite_spec(DatedEvals)
@@ -1202,40 +1202,32 @@ def test_builder_summary_names_effective_shared_suite():
         .task("explicit", handler="reply", payload={}, eval_suite=ExperimentTestEvals)
         .build()
     )
-    assert ExperimentSummary.of(request, request.tasks or []).eval_suite == "ExperimentTestEvals"
+    assert isinstance(request.tasks, list)
+    assert ExperimentSummary.of(request, request.tasks).eval_suite == "ExperimentTestEvals"
 
 
 @pytest.mark.parametrize(
     ("invalid_fields", "message"),
     [
         ({"tasks": []}, "tasks"),
-        ({"tasks": None}, "Specify exactly one of tasks or dataset"),
+        ({"tasks": None}, "tasks"),
         (
-            {
-                "dataset": {"uri": "file:///srv/evals/support"},
-                "task_input": {"handler": "reply_to_prompt", "instruction_field": "text"},
-            },
-            "Specify exactly one of tasks or dataset",
+            {"tasks": {"dataset": {"uri": "file:///tasks"}, "instruction_field": "text"}},
+            "tasks.DatasetTasks.handler",
         ),
         (
-            {"task_input": {"handler": "reply_to_prompt", "instruction_field": "text"}},
-            "task_input is required with a dataset, and only with one",
+            {"dataset": {"uri": "file:///tasks"}},
+            "Extra inputs are not permitted",
         ),
         (
             {
-                "tasks": None,
-                "default_eval_suite": None,
-                "dataset": {"uri": "file:///srv/evals/support"},
-            },
-            "task_input is required with a dataset, and only with one",
-        ),
-        (
-            {
-                "tasks": None,
+                "tasks": {
+                    "dataset": {"uri": "file:///tasks"},
+                    "handler": "reply_to_prompt",
+                    "instruction_field": "text",
+                },
                 "default_eval_suite": None,
                 "default_eval_task_queue": "evals",
-                "dataset": {"uri": "file:///srv/evals/support"},
-                "task_input": {"handler": "reply_to_prompt", "instruction_field": "text"},
             },
             "default_eval_task_queue requires a default_eval_suite",
         ),
@@ -1272,10 +1264,9 @@ def test_builder_summary_names_effective_shared_suite():
     ],
     ids=[
         "empty-tasks",
-        "neither-tasks-nor-dataset",
-        "both-tasks-and-dataset",
-        "task-input-without-dataset",
-        "dataset-without-task-input",
+        "no-tasks",
+        "dataset-without-handler",
+        "dataset-beside-tasks",
         "dataset-with-queue-but-no-default-suite",
         "zero-timeout",
         "duplicate-task-ids",

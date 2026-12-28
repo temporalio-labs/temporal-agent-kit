@@ -62,17 +62,22 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 {
   "agent": "SupportAgent",
   "agent_task_queue": "support",
-  "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
-  "task_input": {"handler": "ask", "instruction_field": "text", "init_data_fields": []},
+  "tasks": {
+    "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
+    "handler": "ask",
+    "instruction_field": "text",
+    "init_data_fields": []
+  },
   "default_eval_suite": "ShortAnswerEvals",
   "default_eval_task_queue": "support-evals",
   "variants": [{"id": "baseline"}]
 }
 ```
 
-- **`dataset` says what to run, `task_input` how this agent takes it.** The builder reads
-  `task_input` from the agent class: the handler, the one string field of its input, and the
-  fields of its init data.
+- **`tasks` is a list of tasks, or a dataset to load them from.** One field holds either, so a
+  request can't have both or neither. With a dataset it also says how this agent takes each task,
+  which the builder reads from the agent class: the handler, the one string field of its input, and
+  the fields of its init data.
 - **A task's sandbox reaches the agent in its init data**, in a field named `sandbox`. It is a
   `SandboxConfig` with the task's `[environment]`. The `user`, `network_mode` and `allowed_hosts` in
   `[agent]` describe the sandbox too, so they go in it, and replace the `[environment]`'s as they do
@@ -177,7 +182,7 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 - **A digest for folders.** Two results from the same folder can't be told apart when its files
   changed in between. History holds the instructions but not the contents of `environment/`. A
   digest over the task folders would close this for every loader.
-- **An agent per variant.** `task_input` would move to the variant with `agent`, and a
+- **An agent per variant.** How the agent takes a task would move to the variant with `agent`, and a
   task could be unsupported for one variant and not another.
 - **Sandbox teardown.** Evaluators open the sandbox after the agent closes, so the agent can't stop
   it. [#389](https://github.com/temporalio-labs/temporal-agent-kit/pull/389) proposes a hook that

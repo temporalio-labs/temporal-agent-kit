@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import product
-from typing import Any, Self, cast
+from typing import Annotated, Any, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from temporalio import workflow
@@ -68,9 +68,9 @@ __all__ = [
     "AgentExperiment",
     "AgentExperimentInput",
     "AgentExperimentResult",
-    "AgentTaskInput",
     "AgentVariant",
     "DatasetIdentity",
+    "DatasetTasks",
     "ExperimentSummary",
     "ExperimentTask",
     "StopExperimentAck",
@@ -113,12 +113,13 @@ class ExperimentTask(BaseModel):
     eval_params: dict[str, JsonValue] | None = None
 
 
-class AgentTaskInput(BaseModel):
-    """How an experiment's agent receives a dataset's tasks. The dataset itself names no agent, so
-    the same one runs with any."""
+class DatasetTasks(BaseModel):
+    """A dataset to load an experiment's tasks from, and how the agent receives them. The dataset
+    itself names no agent, so the same one runs with any."""
 
     model_config = ConfigDict(extra="forbid")
 
+    dataset: DatasetRef
     handler: str = Field(min_length=1)
     instruction_field: str = Field(
         min_length=1,
@@ -128,6 +129,12 @@ class AgentTaskInput(BaseModel):
         default_factory=list,
         description="The fields of the agent's init data. A task fills sandbox with the one it "
         "needs, and others with its own [agent] fields.",
+    )
+    load_timeout_seconds: int = Field(
+        default=100,
+        ge=1,
+        description="The time limit for each attempt to read the dataset, load one of its tasks, "
+        "or check an eval suite's params. Each is tried up to three times.",
     )
 
 
@@ -150,21 +157,8 @@ class AgentExperimentInput(BaseModel):
         description="Task queues of other suites' workers, by suite workflow type. A suite not "
         "listed runs on the experiment's own task queue.",
     )
-    tasks: list[ExperimentTask] | None = Field(default=None, min_length=1)
-    dataset: DatasetRef | None = Field(
-        default=None,
-        description="The dataset to run, instead of tasks.",
-    )
-    task_input: AgentTaskInput | None = Field(
-        default=None,
-        description="How the agent receives the dataset's tasks. Required with a dataset.",
-    )
-    load_timeout_seconds: int = Field(
-        default=100,
-        ge=1,
-        description="The time limit for each attempt to read the dataset, load one of its tasks, "
-        "or check an eval suite's params. Each is tried up to three times. Unused without a "
-        "dataset.",
+    tasks: Annotated[list[ExperimentTask], Field(min_length=1)] | DatasetTasks = Field(
+        description="The tasks to run, or the dataset to load them from."
     )
     variants: list[AgentVariant] = Field(min_length=1)
     repetitions: int = Field(default=1, ge=1)
@@ -183,14 +177,10 @@ class AgentExperimentInput(BaseModel):
             raise ValueError("experiment variant IDs must be unique")
         if any(not queue for queue in self.eval_task_queues.values()):
             raise ValueError("eval_task_queues requires non-empty task queues")
-        if (self.tasks is None) == (self.dataset is None):
-            raise ValueError("Specify exactly one of tasks or dataset")
-        if (self.dataset is None) != (self.task_input is None):
-            raise ValueError("task_input is required with a dataset, and only with one")
         if self.default_eval_suite is None and self.default_eval_task_queue is not None:
             raise ValueError("default_eval_task_queue requires a default_eval_suite")
         tasks = self.tasks
-        if tasks is None:
+        if isinstance(tasks, DatasetTasks):
             return self
         if len({task.id for task in tasks}) != len(tasks):
             raise ValueError("experiment task IDs must be unique")
@@ -359,9 +349,9 @@ class AgentExperiment:
         self._dataset: DatasetIdentity | None = None
         self._trials: list[_Trial] = []
         # Whether the dataset's tasks are still to be loaded, so there is no matrix yet.
-        self._preparing = request.dataset is not None
+        self._preparing = isinstance(request.tasks, DatasetTasks)
         self._preparation: asyncio.Task[list[_RunnableTask]] | None = None
-        if request.tasks is not None:
+        if not isinstance(request.tasks, DatasetTasks):
             timeouts = _TrialTimeouts.of(request.trial_timeout_seconds)
             self._build_matrix(request, [_RunnableTask(task, timeouts) for task in request.tasks])
 
@@ -384,12 +374,13 @@ class AgentExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        summary = ExperimentSummary.of(request, request.tasks or [])
+        source = request.tasks
+        summary = ExperimentSummary.of(request, [] if isinstance(source, DatasetTasks) else source)
         workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
-        if request.dataset is not None:
+        if isinstance(source, DatasetTasks):
             tasks: list[_RunnableTask] = []
             if self._stop is None:
-                self._preparation = asyncio.create_task(self._load_dataset(request))
+                self._preparation = asyncio.create_task(self._load_dataset(request, source))
                 try:
                     tasks = await self._preparation
                 except (FailureError, asyncio.CancelledError) as exc:
@@ -429,13 +420,13 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _load_dataset(self, request: AgentExperimentInput) -> list[_RunnableTask]:
+    async def _load_dataset(
+        self, request: AgentExperimentInput, source: DatasetTasks
+    ) -> list[_RunnableTask]:
         """Load every task and check it against its eval suite and the agent. Raises one
         ``DatasetPreparationFailed`` naming every task at fault."""
-        dataset = cast(DatasetRef, request.dataset)
-        task_input = cast(AgentTaskInput, request.task_input)
-        self._publish(ExperimentPreparing(dataset=dataset))
-        timeout = timedelta(seconds=request.load_timeout_seconds)
+        self._publish(ExperimentPreparing(dataset=source.dataset))
+        timeout = timedelta(seconds=source.load_timeout_seconds)
         options = workflow.ActivityConfig(
             start_to_close_timeout=timeout,
             schedule_to_start_timeout=timeout,
@@ -443,14 +434,14 @@ class AgentExperiment:
         )
         try:
             manifest = await workflow.execute_activity_method(
-                DatasetActivities.read, dataset, **options
+                DatasetActivities.read, source.dataset, **options
             )
         except ActivityError as exc:
             if is_cancelled_exception(exc):
                 raise
             raise _preparation_failed(_error_message(exc.cause or exc)) from exc
         self._dataset = DatasetIdentity(
-            uri=dataset.uri,
+            uri=source.dataset.uri,
             name=manifest.name,
             version=manifest.version,
             source_revision=manifest.source_revision,
@@ -493,7 +484,7 @@ class AgentExperiment:
             start_data = {
                 name: value
                 for name, value in (task.agent.model_extra or {}).items()
-                if name in task_input.init_data_fields
+                if name in source.init_data_fields
             }
             sandbox_settings: dict[str, Any] = {}
             if task.agent.user is not None:
@@ -501,7 +492,7 @@ class AgentExperiment:
             if task.agent.network_mode is not None:
                 sandbox_settings["network_mode"] = task.agent.network_mode
                 sandbox_settings["allowed_hosts"] = task.agent.allowed_hosts
-            if "sandbox" in task_input.init_data_fields and (task.environment or sandbox_settings):
+            if "sandbox" in source.init_data_fields and (task.environment or sandbox_settings):
                 sandbox = (task.environment or SandboxConfig()).model_copy(
                     update={**sandbox_settings, "sandbox_id": TRIAL_UUID}
                 )
@@ -519,8 +510,8 @@ class AgentExperiment:
                 _RunnableTask(
                     ExperimentTask(
                         id=task.id,
-                        handler=task_input.handler,
-                        payload={task_input.instruction_field: task.instruction},
+                        handler=source.handler,
+                        payload={source.instruction_field: task.instruction},
                         eval_suite=suite,
                         eval_params=task.eval.params,
                     ),
