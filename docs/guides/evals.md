@@ -703,7 +703,7 @@ Register it with `AgentKitPlugin(dataset_loader=SupportDatasetLoader())`, and ru
 
 | Raised | Result |
 | --- | --- |
-| `ValueError`, `FileNotFoundError` or `OverflowError` | The dataset or task is wrong. It is not retried, and the experiment fails before its first trial. |
+| `ValueError` or `FileNotFoundError` | The dataset or task is wrong. It is not retried, and the experiment fails before its first trial. |
 | Anything else | Tried three times, then the experiment fails. |
 
 ### Experiment results

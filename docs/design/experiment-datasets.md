@@ -111,9 +111,9 @@ Task 'bad-params': eval suite 'ShortAnswerEvals': max_words: Input should be a v
 Task 'no-text': InvalidExperimentTask: instruction.md must contain an instruction
 ```
 
-A loader raises `ValueError`, `FileNotFoundError` or `OverflowError` for something a retry can't
-fix. Anything else is tried up to three times, each limited by `load_timeout_seconds`. A stop is
-accepted while tasks load.
+A loader raises `ValueError` or `FileNotFoundError` for something a retry can't fix. Anything else
+is tried up to three times, each limited by `load_timeout_seconds`. A stop is accepted while tasks
+load.
 
 ### What history holds
 

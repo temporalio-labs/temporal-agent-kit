@@ -1,3 +1,5 @@
+"""The models a dataset is read into, and the references its loader returns."""
+
 from typing import Any, Generic, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -9,12 +11,16 @@ LoaderData = TypeVar("LoaderData", default=None)
 
 
 class DatasetRef(BaseModel):
+    """Names a dataset, by a URI the worker's ``DatasetLoader`` reads."""
+
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     uri: str = Field(min_length=1)
 
 
 class TaskRef(BaseModel, Generic[LoaderData]):
+    """One task of a dataset, and where to load it from."""
+
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     id: str = Field(min_length=1)
@@ -25,6 +31,11 @@ class TaskRef(BaseModel, Generic[LoaderData]):
 
 
 class DatasetManifest(BaseModel, Generic[LoaderData]):
+    """A dataset's identity and a reference to each of its tasks, in the order they run.
+
+    ``version`` is the one its author gave it. ``source_revision`` is the exact revision read, such
+    as a commit SHA, or ``None`` for a source without one."""
+
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     name: str = Field(min_length=1)
@@ -34,6 +45,9 @@ class DatasetManifest(BaseModel, Generic[LoaderData]):
 
 
 class TaskEval(BaseModel):
+    """The ``[eval]`` table: the suite that scores the task, or ``None`` for the experiment's
+    default, and that suite's params."""
+
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     suite: str | None = Field(default=None, min_length=1)
@@ -41,6 +55,8 @@ class TaskEval(BaseModel):
 
 
 class AgentTaskSettings(BaseModel):
+    """The ``[agent]`` table: the agent's time limit, and settings that go in its init data."""
+
     # Each extra field fills the field of the same name in the agent's init data, if it has one.
     model_config = ConfigDict(extra="allow", frozen=True, strict=True)
     __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
@@ -59,6 +75,8 @@ class AgentTaskSettings(BaseModel):
 
 
 class VerifierTaskSettings(BaseModel):
+    """The ``[verifier]`` table: the eval suite's time limit."""
+
     model_config = ConfigDict(frozen=True, strict=True)
 
     timeout_sec: float | None = Field(default=None, gt=0, allow_inf_nan=False)

@@ -23,7 +23,17 @@ from temporalio.workflow import ActivityConfig
 
 from temporal_agent_kit import agent
 from temporal_agent_kit.agent_protocol import RUN_SUBAGENT_TURN_ACTIVITY
-from temporal_agent_kit.evals import AgentExperiment, EvaluatorInput, EvaluatorResult, EvalSuite
+from temporal_agent_kit.evals import (
+    AgentExperiment,
+    EvaluatorInput,
+    EvaluatorResult,
+    EvalSuite,
+    FolderDatasetLoader,
+)
+from temporal_agent_kit.evals.dataset_activities import (
+    LOAD_DATASET_TASK_ACTIVITY,
+    READ_DATASET_ACTIVITY,
+)
 from temporal_agent_kit.evals.trajectory_activities import CAPTURE_TRAJECTORY_ACTIVITY
 from temporal_agent_kit.event_export.activity import EXPORT_EVENTS_ACTIVITY
 from temporal_agent_kit.event_export.metrics_activity import READ_METRICS_ACTIVITY
@@ -250,6 +260,28 @@ async def test_a_worker_running_an_eval_suite_also_runs_agent_experiment(workflo
         experiment_activities = {CAPTURE_TRAJECTORY_ACTIVITY, PRICE_USAGE_ACTIVITY}
         served = experiment_activities & _registered_activity_names(worker)
         assert served == (experiment_activities if "AgentExperiment" in expected else set())
+
+
+async def test_a_worker_with_a_dataset_loader_registers_its_activities():
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        worker = Worker(
+            env.client,
+            task_queue="plugin-test",
+            workflows=[_StubWorkflow],
+            plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+        )
+        assert {READ_DATASET_ACTIVITY, LOAD_DATASET_TASK_ACTIVITY} <= _registered_activity_names(
+            worker
+        )
+
+
+def test_a_dataset_loader_with_an_unresolvable_annotation_is_rejected_by_the_plugin():
+    class BrokenLoader(FolderDatasetLoader):
+        async def load_task(self, ref: "Missing"):  # noqa: F821
+            raise AssertionError("never called")
+
+    with pytest.raises(NameError, match="Missing"):
+        AgentKitPlugin(dataset_loader=BrokenLoader())
 
 
 @pytest.mark.parametrize(

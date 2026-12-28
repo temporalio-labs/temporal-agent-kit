@@ -1,15 +1,12 @@
 """Read a dataset's ``dataset.toml`` and its tasks' ``instruction.md`` and ``task.toml``."""
 
 import tomllib
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from pydantic import BaseModel, Field
 
-from temporal_agent_kit.evals.datasets.models import (
-    DatasetManifest,
-    Task,
-    TaskRef,
-)
+from temporal_agent_kit.evals.datasets.models import Task
 from temporal_agent_kit.evals.eval_workflow import _value_error_message
 from temporal_agent_kit.sandbox import SandboxConfig
 
@@ -31,8 +28,18 @@ class _DatasetToml(BaseModel):
     tasks: list[_TaskEntry] = Field(default=[], min_length=1)
 
 
-def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifest:
-    """Read dataset metadata and task references relative to the dataset root."""
+@dataclass(frozen=True)
+class DatasetSettings:
+    """What a ``dataset.toml`` says."""
+
+    name: str | None
+    version: str | None
+    # Each listed task's ID, and its folder relative to the dataset's root.
+    tasks: list[tuple[str, PurePosixPath]]
+
+
+def parse_dataset(raw: bytes, source: str) -> DatasetSettings:
+    """Read a ``dataset.toml``. ``source`` names it in errors."""
     try:
         settings = _DatasetToml.model_validate(tomllib.loads(raw.decode("utf-8")))
         tasks = []
@@ -43,12 +50,8 @@ def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifes
             path = PurePosixPath(entry.path or folder)
             if path.is_absolute() or ".." in path.parts:
                 raise ValueError(f"Task {entry.name!r} must reference a path inside the dataset")
-            tasks.append(TaskRef(id=entry.name, uri=path.as_posix()))
-        return DatasetManifest(
-            name=settings.dataset.name or default_name,
-            version=settings.dataset.version,
-            tasks=tuple(tasks),
-        )
+            tasks.append((entry.name, path))
+        return DatasetSettings(settings.dataset.name, settings.dataset.version, tasks)
     except ValueError as exc:
         raise ValueError(f"{source}: {_value_error_message(exc)}") from exc
 

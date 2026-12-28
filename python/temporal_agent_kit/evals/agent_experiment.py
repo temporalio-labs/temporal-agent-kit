@@ -48,16 +48,10 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     TrialUnsupported,
     WorkflowExecution,
 )
-from temporal_agent_kit.evals.datasets import (
-    LOAD_DATASET_TASK_ACTIVITY,
-    READ_DATASET_ACTIVITY,
-    DatasetManifest,
-    DatasetRef,
-    Task,
-    TaskRef,
-)
+from temporal_agent_kit.evals.dataset_activities import DatasetActivities
+from temporal_agent_kit.evals.datasets import DatasetRef, Task, TaskRef
 from temporal_agent_kit.evals.eval_workflow import (
-    VALIDATE_EVAL_SUITE_ACTIVITY,
+    EvalSuiteActivities,
     EvalSuiteInput,
     EvalSuiteResult,
     _error_message,
@@ -98,8 +92,6 @@ STOP_EXPERIMENT_UPDATE = "stop_experiment"
 _CLOSE_GRACE_SECONDS = 5
 _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 _LOAD_RETRY = RetryPolicy(maximum_attempts=3)
-# The experiment passes each loader's data through as JSON; its load Activity gives it a type.
-_Manifest = DatasetManifest[JsonValue]
 
 
 class AgentVariant(BaseModel):
@@ -128,8 +120,15 @@ class AgentTaskInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     handler: str = Field(min_length=1)
-    instruction_field: str = Field(min_length=1)
-    init_data_fields: list[str] = []
+    instruction_field: str = Field(
+        min_length=1,
+        description="The field of the handler's input that takes a task's instruction.",
+    )
+    init_data_fields: list[str] = Field(
+        default_factory=list,
+        description="The fields of the agent's init data. A task fills sandbox with the one it "
+        "needs, and others with its own [agent] fields.",
+    )
 
 
 class AgentExperimentInput(BaseModel):
@@ -235,11 +234,18 @@ class ExperimentSummary(BaseModel):
     repetitions: int
 
     @classmethod
-    def of(cls, request: AgentExperimentInput) -> ExperimentSummary:
-        tasks = request.tasks or []
+    def of(
+        cls,
+        request: AgentExperimentInput,
+        tasks: Sequence[ExperimentTask],
+        dataset: DatasetIdentity | None = None,
+    ) -> ExperimentSummary:
+        """The summary of ``request`` running ``tasks``: its own, or the ones loaded from
+        ``dataset``."""
         suites = {task.eval_suite or request.default_eval_suite for task in tasks}
         return cls(
             agent=request.agent,
+            dataset=dataset,
             eval_suite=next(iter(suites)) if len(suites) == 1 else None,
             tasks=len(tasks),
             variants=len(request.variants),
@@ -294,10 +300,10 @@ class _TrialTimeouts:
         build_seconds = task.environment.build_timeout_sec if task and task.environment else None
         agent_seconds = task.agent.timeout_sec if task else None
         eval_seconds = task.verifier.timeout_sec if task else None
-        sandbox_build = timedelta(seconds=build_seconds or 0)
-        agent = timedelta(seconds=agent_seconds or 0) or trial
-        evaluation = timedelta(seconds=eval_seconds or 0) or trial
-        if build_seconds or agent_seconds or eval_seconds:
+        sandbox_build = timedelta(seconds=0 if build_seconds is None else build_seconds)
+        agent = trial if agent_seconds is None else timedelta(seconds=agent_seconds)
+        evaluation = trial if eval_seconds is None else timedelta(seconds=eval_seconds)
+        if any(limit is not None for limit in (build_seconds, agent_seconds, eval_seconds)):
             trial = sandbox_build + agent + evaluation
         return cls(
             sandbox_build=sandbox_build,
@@ -378,7 +384,7 @@ class AgentExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        summary = ExperimentSummary.of(request)
+        summary = ExperimentSummary.of(request, request.tasks or [])
         workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         if request.dataset is not None:
             tasks: list[_RunnableTask] = []
@@ -391,10 +397,7 @@ class AgentExperiment:
                         raise
             self._build_matrix(request, tasks)
             self._preparing = False
-            summary = ExperimentSummary.of(
-                request.model_copy(update={"tasks": [task.data for task in tasks]})
-            )
-            summary.dataset = self._dataset
+            summary = ExperimentSummary.of(request, [task.data for task in tasks], self._dataset)
             workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         if self._trials:
             self._publish(
@@ -439,11 +442,8 @@ class AgentExperiment:
             retry_policy=_LOAD_RETRY,
         )
         try:
-            manifest = await workflow.execute_activity(
-                READ_DATASET_ACTIVITY,
-                dataset,
-                result_type=_Manifest,
-                **options,
+            manifest = await workflow.execute_activity_method(
+                DatasetActivities.read, dataset, **options
             )
         except ActivityError as exc:
             if is_cancelled_exception(exc):
@@ -463,11 +463,8 @@ class AgentExperiment:
         async def load(ref: TaskRef[JsonValue]) -> Task | None:
             try:
                 async with slots:
-                    return await workflow.execute_activity(
-                        LOAD_DATASET_TASK_ACTIVITY,
-                        ref,
-                        result_type=Task,
-                        **options,
+                    return await workflow.execute_activity_method(
+                        DatasetActivities.load_task, ref, **options
                     )
             except ActivityError as exc:
                 if is_cancelled_exception(exc):
@@ -535,10 +532,9 @@ class AgentExperiment:
         async def validate(suite: str, params: dict[str, dict[str, JsonValue] | None]) -> None:
             queue = request.eval_task_queue(suite) or workflow.info().task_queue
             try:
-                errors = await workflow.execute_activity(
-                    VALIDATE_EVAL_SUITE_ACTIVITY,
+                errors = await workflow.execute_activity_method(
+                    EvalSuiteActivities.validate,
                     args=[suite, params],
-                    result_type=dict[str, str],
                     **{**options, "task_queue": queue},
                 )
             except ActivityError as exc:
@@ -710,10 +706,7 @@ class AgentExperiment:
                 raise
             trial.outcome = TrialStopped(agent=agent, eval=evaluation)
         except (FailureError, TimeoutError) as exc:
-            # What failed the child: the error it raised, or the one an Activity it ran raised.
-            cause = exc.cause if isinstance(exc, FailureError) else None
-            if isinstance(cause, ActivityError):
-                cause = cause.cause or cause
+            cause = _child_cause(exc)
             if trial.stopped and agent is not None and is_cancelled_exception(exc):
                 trial.outcome = TrialStopped(agent=agent, eval=evaluation)
             elif (
@@ -724,23 +717,12 @@ class AgentExperiment:
             ):
                 trial.outcome = TrialUnsupported(agent=agent, reason=cause.message)
             else:
-                if deadline.expired() or isinstance(exc, TimeoutError):
-                    error = f"Trial exceeded its {_seconds(timeouts.trial)} timeout"
-                elif not (
-                    isinstance(exc, ChildWorkflowError)
-                    and isinstance(exc.cause, TemporalTimeoutError)
-                ):
-                    error = _error_message(cause) if cause is not None else exc.message
-                elif completed_agent is not None:
-                    error = f"Eval suite exceeded its {_seconds(timeouts.eval)} timeout"
-                else:
-                    build = timeouts.sandbox_build
-                    build_part = f"{_seconds(build)} to build its sandbox, " if build else ""
-                    error = (
-                        f"Agent exceeded its {_seconds(timeouts.agent_execution)} execution timeout "
-                        f"({build_part}{_seconds(timeouts.agent)} to run and "
-                        f"{_CLOSE_GRACE_SECONDS}s shutdown grace)"
-                    )
+                error = _failure_message(
+                    exc,
+                    timeouts,
+                    deadline_expired=deadline.expired(),
+                    agent_completed=completed_agent is not None,
+                )
                 if scored is not None:
                     scored_agent, scored_eval, result = scored
                     trial.outcome = TrialScored(
@@ -773,6 +755,36 @@ def _preparation_failed(message: str) -> ApplicationError:
     return ApplicationError(message, type="DatasetPreparationFailed", non_retryable=True)
 
 
+def _child_cause(exc: FailureError | TimeoutError) -> BaseException | None:
+    """What failed the child: the error it raised, or the one an Activity it ran raised."""
+    cause = exc.cause if isinstance(exc, FailureError) else None
+    if isinstance(cause, ActivityError):
+        return cause.cause or cause
+    return cause
+
+
+def _failure_message(
+    exc: FailureError | TimeoutError,
+    timeouts: _TrialTimeouts,
+    *,
+    deadline_expired: bool,
+    agent_completed: bool,
+) -> str:
+    if deadline_expired or isinstance(exc, TimeoutError):
+        return f"Trial exceeded its {_seconds(timeouts.trial)} timeout"
+    if isinstance(exc, ChildWorkflowError) and isinstance(exc.cause, TemporalTimeoutError):
+        if agent_completed:
+            return f"Eval suite exceeded its {_seconds(timeouts.eval)} timeout"
+        build = timeouts.sandbox_build
+        build_part = f"{_seconds(build)} to build its sandbox, " if build else ""
+        return (
+            f"Agent exceeded its {_seconds(timeouts.agent_execution)} execution timeout "
+            f"({build_part}{_seconds(timeouts.agent)} to run and "
+            f"{_CLOSE_GRACE_SECONDS}s shutdown grace)"
+        )
+    return _error_message(_child_cause(exc) or exc)
+
+
 def _seconds(duration: timedelta) -> str:
     return f"{duration.total_seconds():.15g}s"
 
@@ -792,8 +804,7 @@ async def _price_usage(evaluation: EvalSuiteResult) -> tuple[TrialUsage | None, 
     except ActivityError as exc:
         if is_cancelled_exception(exc):
             raise
-        cause = exc.cause
-        return None, _error_message(cause) if cause is not None else exc.message
+        return None, _error_message(exc.cause or exc)
     return usage, None
 
 

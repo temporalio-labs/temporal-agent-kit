@@ -253,7 +253,7 @@ async def start_experiment(
     execution = await handle.describe()
     # The memo is written by the experiment's first workflow task, which may not have run yet, so
     # the summary comes from the input instead.
-    return _experiment_run(execution, ExperimentSummary.of(request), None)
+    return _experiment_run(execution, ExperimentSummary.of(request, request.tasks or []), None)
 
 
 async def list_experiments(

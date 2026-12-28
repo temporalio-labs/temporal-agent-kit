@@ -13,7 +13,7 @@ from urllib.request import urlopen
 from pydantic import BaseModel, ConfigDict
 
 from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
-from temporal_agent_kit.evals.datasets.dataset_format import parse_manifest, parse_task
+from temporal_agent_kit.evals.datasets.dataset_format import parse_dataset, parse_task
 
 _OWNER = re.compile(r"[A-Za-z0-9-]+")
 _REPOSITORY = re.compile(r"([A-Za-z0-9_.-]+)@([a-fA-F0-9]{40})")
@@ -107,28 +107,27 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
         raw = _read_file(repository, revision, manifest_path, entries[manifest_path])
     elif names_manifest:
         raise ValueError(f"GitHub file was not found: {repository}@{revision}/{manifest_path}")
+    settings = parse_dataset(raw, uri)
     default_name = root.name or repository.rsplit("/", 1)[-1]
-    manifest = parse_manifest(raw, uri, default_name)
-
-    refs = manifest.tasks
-    if not refs:
-        if root / "instruction.md" in entries or root / "task.toml" in entries:
-            refs = (TaskRef(id=default_name, uri="."),)
-        else:
-            refs = tuple(
-                TaskRef(id=folder.name, uri=folder.name)
-                for folder, entry in sorted(entries.items())
-                if folder.parent == root
-                and entry.type == "tree"
-                and (folder / "instruction.md" in entries or folder / "task.toml" in entries)
-            )
-
-    tasks = []
-    for ref in refs:
-        folder = root / ref.uri
-        tasks.append(
+    if settings.tasks:
+        folders = [(task_id, root / path) for task_id, path in settings.tasks]
+    elif root / "instruction.md" in entries or root / "task.toml" in entries:
+        folders = [(default_name, root)]
+    else:
+        folders = [
+            (folder.name, folder)
+            for folder, entry in sorted(entries.items())
+            if folder.parent == root
+            and entry.type == "tree"
+            and (folder / "instruction.md" in entries or folder / "task.toml" in entries)
+        ]
+    return DatasetManifest[GitHubTaskFiles](
+        name=settings.name or default_name,
+        version=settings.version,
+        source_revision=revision,
+        tasks=tuple(
             TaskRef[GitHubTaskFiles](
-                id=ref.id,
+                id=task_id,
                 uri=f"github://{repository}@{revision}/{quote(folder.as_posix())}",
                 loader_data=GitHubTaskFiles(
                     instruction=entries.get(folder / "instruction.md"),
@@ -136,12 +135,8 @@ def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
                     environment=entries.get(folder / "environment"),
                 ),
             )
-        )
-    return DatasetManifest[GitHubTaskFiles](
-        name=manifest.name,
-        version=manifest.version,
-        source_revision=revision,
-        tasks=tuple(tasks),
+            for task_id, folder in folders
+        ),
     )
 
 

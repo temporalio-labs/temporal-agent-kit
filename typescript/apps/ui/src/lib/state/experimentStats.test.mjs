@@ -146,7 +146,7 @@ describe("variant scores", () => {
     const input = { agent: "A", agent_task_queue: "q", eval_suite: "S", tasks: [{ id: "a" }, { id: "b" }], variants: [{ id: "x" }, { id: "y" }], repetitions: 1, max_concurrency: 1, trial_timeout_seconds: 1 };
     assert.deepEqual(matrixOf(result, input), { tasks: ["a", "b"], variants: ["x", "y"], repetitions: 1 });
     assert.deepEqual(matrixOf(result, null).tasks, ["b", "a"]);
-    assert.deepEqual(matrixOf(result, { ...input, tasks: undefined }), { tasks: ["b", "a"], variants: ["x", "y"], repetitions: 1 }, "a dataset's tasks are not in the input");
+    assert.deepEqual(matrixOf(result, { ...input, tasks: null }), { tasks: ["b", "a"], variants: ["x", "y"], repetitions: 1 }, "a dataset's tasks are not in the input");
   });
 });
 

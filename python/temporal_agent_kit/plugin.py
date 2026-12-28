@@ -201,8 +201,7 @@ class AgentKitPlugin(SimplePlugin):
       ``@agent.eval_suite_defn`` suite, unless the worker registers it already.
     * **Experiment activities** — on every worker that registers a suite or ``AgentExperiment``,
       the one that checks the params a dataset's tasks give a suite. With a ``dataset_loader``,
-      also the ones that read a dataset and load its tasks, on every worker that runs
-      ``AgentExperiment``.
+      also the ones that read a dataset and load its tasks.
 
     Args:
         tools: The agent's tools. The activity-backed ones get their durable bodies
@@ -250,13 +249,15 @@ class AgentKitPlugin(SimplePlugin):
     ) -> None:
         self._event_sink = event_sink
         # Validate registrations at plugin construction so errors point to the caller.
-        self._dataset_loader = dataset_loader
         self._has_evaluators = bool(evaluators)
         self._eval_activities = _evaluator_activities(evaluators)
         self._worker_activities: list[Callable[..., Any]] = [
             *_tool_activities(tools),
             *_filesystem_activities(filesystems),
         ]
+        if dataset_loader is not None:
+            dataset_activities = DatasetActivities(dataset_loader)
+            self._worker_activities += [dataset_activities.read, dataset_activities.load_task]
 
         def data_converter(converter: DataConverter | None) -> DataConverter:
             return _data_converter(converter, offload=large_payload_offload)
@@ -319,9 +320,6 @@ class AgentKitPlugin(SimplePlugin):
                 activities.append(fn)
         if runs_experiments or runs_suites:
             activities = _merge_activities(activities, [EvalSuiteActivities(suites).validate])
-        if runs_experiments and self._dataset_loader is not None:
-            dataset = DatasetActivities(self._dataset_loader)
-            activities = _merge_activities(activities, [dataset.read, dataset.load_task])
         config["activities"] = activities
         return config
 

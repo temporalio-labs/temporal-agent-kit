@@ -55,7 +55,7 @@ class TrialRef(BaseModel):
     task_id: str
     variant_id: str
     repetition: int
-    # A UUID generated for this trial. It replaces every ``TRIAL_UUID`` in its variant's start
+    # A UUID generated for this trial. It replaces every ``TRIAL_UUID`` in its agent's start
     # data and its eval suite params, and the suite's evaluators receive it as ``trial_uuid``.
     trial_uuid: str
 
@@ -76,7 +76,7 @@ class TrialUnsupported(BaseModel):
 
 
 class TrialAgentFailed(BaseModel):
-    """The agent failed or ran past the trial's timeout, so nothing was scored."""
+    """The agent failed or ran out of time, so nothing was scored."""
 
     status: Literal["agent_failed"] = "agent_failed"
     # ``None`` when the agent never started.
@@ -85,7 +85,7 @@ class TrialAgentFailed(BaseModel):
 
 
 class TrialEvalFailed(BaseModel):
-    """The agent completed its turn, but the eval suite failed or ran past the trial's timeout."""
+    """The agent completed its turn, but the eval suite failed or ran out of time."""
 
     status: Literal["eval_failed"] = "eval_failed"
     agent: WorkflowExecution

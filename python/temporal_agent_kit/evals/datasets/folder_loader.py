@@ -1,11 +1,11 @@
 """Load experiment datasets from folders, named by absolute file URIs."""
 
 import asyncio
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
-from temporal_agent_kit.evals.datasets.dataset_format import parse_manifest, parse_task
+from temporal_agent_kit.evals.datasets.dataset_format import parse_dataset, parse_task
 
 
 class FolderDatasetLoader:
@@ -46,22 +46,23 @@ def _read_dataset(uri: str) -> DatasetManifest:
         if not manifest_path.is_file():
             raise ValueError(f"{manifest_path} must be a regular file")
         manifest_bytes = manifest_path.read_bytes()
-    manifest = parse_manifest(manifest_bytes, str(manifest_path), root.name)
-    if manifest.tasks:
-        tasks = tuple(
-            TaskRef(id=ref.id, uri=(root / PurePosixPath(ref.uri)).as_uri())
-            for ref in manifest.tasks
-        )
+    settings = parse_dataset(manifest_bytes, str(manifest_path))
+    if settings.tasks:
+        folders = [(task_id, root / path) for task_id, path in settings.tasks]
     elif (root / "instruction.md").exists() or (root / "task.toml").exists():
-        tasks = (TaskRef(id=root.name, uri=root.as_uri()),)
+        folders = [(root.name, root)]
     else:
-        tasks = tuple(
-            TaskRef(id=folder.name, uri=folder.as_uri())
+        folders = [
+            (folder.name, folder)
             for folder in sorted(root.iterdir())
             if folder.is_dir()
             and ((folder / "instruction.md").exists() or (folder / "task.toml").exists())
-        )
-    return manifest.model_copy(update={"tasks": tasks})
+        ]
+    return DatasetManifest(
+        name=settings.name or root.name,
+        version=settings.version,
+        tasks=tuple(TaskRef(id=task_id, uri=folder.as_uri()) for task_id, folder in folders),
+    )
 
 
 def _load_task(ref: TaskRef) -> Task:

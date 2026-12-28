@@ -75,7 +75,11 @@ class StandInExperiment:
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
         workflow.upsert_memo(
-            {EXPERIMENT_MEMO: ExperimentSummary.of(request).model_dump(mode="json")}
+            {
+                EXPERIMENT_MEMO: ExperimentSummary.of(request, request.tasks or []).model_dump(
+                    mode="json"
+                )
+            }
         )
         self._publish(ExperimentStarted(trials=0, max_concurrency=request.max_concurrency))
         handler = request.tasks[0].handler if request.tasks else None

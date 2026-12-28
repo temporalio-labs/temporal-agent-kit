@@ -39,13 +39,27 @@ class _Task:
 
 
 class _Builder:
-    """What both builders share: an experiment's variants, suite queues and plain settings."""
+    """What both builders share: an experiment's variants, suite queues and limits."""
 
-    def __init__(self, default_eval_suite: type[EvalSuite[Any]] | None, **settings: Any) -> None:
-        # Fields of ``AgentExperimentInput``, passed on as they are.
-        self._settings = settings
+    def __init__(
+        self,
+        *,
+        agent_task_queue: str,
+        default_eval_suite: type[EvalSuite[Any]] | None,
+        default_eval_task_queue: str | None,
+        repetitions: int,
+        max_concurrency: int,
+        trial_timeout_seconds: int,
+        stream_model_deltas: bool,
+    ) -> None:
+        self._agent_task_queue = agent_task_queue
         self._default_suite = default_eval_suite
+        self._default_task_queue = default_eval_task_queue
         self._suite_task_queues: dict[type[EvalSuite[Any]], str] = {}
+        self._repetitions = repetitions
+        self._max_concurrency = max_concurrency
+        self._trial_timeout_seconds = trial_timeout_seconds
+        self._stream_model_deltas = stream_model_deltas
         self._variants: list[AgentVariant] = []
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
@@ -81,15 +95,15 @@ class ExperimentBuilder(_Builder, Generic[_D]):
         stream_model_deltas: bool = False,
     ) -> None:
         super().__init__(
-            default_eval_suite,
-            agent=agent,
             agent_task_queue=agent_task_queue,
+            default_eval_suite=default_eval_suite,
             default_eval_task_queue=default_eval_task_queue,
             repetitions=repetitions,
             max_concurrency=max_concurrency,
             trial_timeout_seconds=trial_timeout_seconds,
             stream_model_deltas=stream_model_deltas,
         )
+        self._agent = agent
         self._tasks: list[_Task] = []
 
     @overload
@@ -177,11 +191,17 @@ class ExperimentBuilder(_Builder, Generic[_D]):
                 raise ValueError(f"{suite.__qualname__} has a task queue but no task uses it")
             eval_task_queues[name] = task_queue
         return AgentExperimentInput(
-            **self._settings,
+            agent=self._agent,
+            agent_task_queue=self._agent_task_queue,
             default_eval_suite=default_spec[0] if default_spec is not None else None,
+            default_eval_task_queue=self._default_task_queue,
             eval_task_queues=eval_task_queues,
             tasks=tasks,
             variants=list(self._variants),
+            repetitions=self._repetitions,
+            max_concurrency=self._max_concurrency,
+            trial_timeout_seconds=self._trial_timeout_seconds,
+            stream_model_deltas=self._stream_model_deltas,
         )
 
 
@@ -208,10 +228,10 @@ class DatasetExperimentBuilder(_Builder):
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
     ) -> None:
-        name = handler.__name__
-        accepted = agent_handlers(agent).get(name)
+        handler_name = handler.__name__
+        accepted = agent_handlers(agent).get(handler_name)
         if accepted is None or accepted.method is not handler:
-            raise TypeError(f"{name!r} is not an accepted handler on {agent.__qualname__}")
+            raise TypeError(f"{handler_name!r} is not an accepted handler on {agent.__qualname__}")
         definition = workflow._Definition.from_class(agent)
         if definition is None or definition.name is None:
             raise TypeError(f"{agent.__qualname__} must have a registered Workflow Type")
@@ -236,32 +256,41 @@ class DatasetExperimentBuilder(_Builder):
                 f"name, not {info.validation_alias!r}"
             )
         super().__init__(
-            default_eval_suite,
-            dataset=ref,
-            agent=definition.name,
             agent_task_queue=agent_task_queue,
-            task_input=AgentTaskInput(
-                handler=name,
-                instruction_field=instruction_field,
-                init_data_fields=[key for key in init_fields if key is not None],
-            ),
+            default_eval_suite=default_eval_suite,
             default_eval_task_queue=default_eval_task_queue,
             repetitions=repetitions,
             max_concurrency=max_concurrency,
-            load_timeout_seconds=load_timeout_seconds,
             trial_timeout_seconds=trial_timeout_seconds,
             stream_model_deltas=stream_model_deltas,
         )
+        self._agent = definition.name
+        self._dataset = ref
+        self._task_input = AgentTaskInput(
+            handler=handler_name,
+            instruction_field=instruction_field,
+            init_data_fields=[key for key in init_fields if key is not None],
+        )
+        self._load_timeout_seconds = load_timeout_seconds
 
     def build(self) -> AgentExperimentInput:
         default = self._default_suite
         return AgentExperimentInput(
-            **self._settings,
+            agent=self._agent,
+            agent_task_queue=self._agent_task_queue,
             default_eval_suite=_suite_spec(default)[0] if default is not None else None,
+            default_eval_task_queue=self._default_task_queue,
             eval_task_queues={
                 _suite_spec(suite)[0]: queue for suite, queue in self._suite_task_queues.items()
             },
+            dataset=self._dataset,
+            task_input=self._task_input,
+            load_timeout_seconds=self._load_timeout_seconds,
             variants=list(self._variants),
+            repetitions=self._repetitions,
+            max_concurrency=self._max_concurrency,
+            trial_timeout_seconds=self._trial_timeout_seconds,
+            stream_model_deltas=self._stream_model_deltas,
         )
 
 

@@ -98,7 +98,7 @@ async def test_invalid_manifest_fields_report_their_location(tmp_path, settings,
         await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
 
 
-async def test_sandbox_eval_and_timeout_settings_are_normalized(tmp_path):
+async def test_a_tasks_settings_are_read_from_each_table_of_its_task_toml(tmp_path):
     _task(
         tmp_path,
         "sandbox",

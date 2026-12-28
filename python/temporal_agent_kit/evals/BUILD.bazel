@@ -86,6 +86,7 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":agent_experiment_events",
+        ":dataset_activities",
         ":eval_workflow",
         ":suite_params",
         ":trajectory_activities",
