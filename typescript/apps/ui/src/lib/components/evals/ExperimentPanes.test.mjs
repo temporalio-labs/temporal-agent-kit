@@ -360,11 +360,12 @@ describe("experiment panes", () => {
   });
 
   it("a_dataset_experiment_opens_while_its_tasks_load_and_once_it_completes", () => {
-    const input = { ...LIVE_INPUT, tasks: null, dataset: { uri: "file:///srv/evals/support" } };
+    const dataset = { uri: "file:///srv/evals/support" };
+    const input = { ...LIVE_INPUT, tasks: { dataset, handler: "ask", instruction_field: "text", init_data_fields: [], load_timeout_seconds: 100 } };
     const loading = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null, summary: { ...RUN.summary, eval_suite: null, tasks: 0 } };
     open(loading, { experiment: loading, input, result: null, failure: null });
     const fold = new ProgressFold();
-    fold.apply({ type: "experiment_preparing", dataset: input.dataset, timestamp: new Date().toISOString(), resume_offset: 1 });
+    fold.apply({ type: "experiment_preparing", dataset, timestamp: new Date().toISOString(), resume_offset: 1 });
     experiments.progress = { [loading.run_id]: fold.snapshot() };
     const { body } = render(ExperimentOverviewPane);
     assert.match(body, /Stop experiment/);

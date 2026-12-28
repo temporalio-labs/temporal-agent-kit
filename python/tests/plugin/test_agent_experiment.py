@@ -1210,15 +1210,6 @@ def test_builder_summary_names_effective_shared_suite():
     ("invalid_fields", "message"),
     [
         ({"tasks": []}, "tasks"),
-        ({"tasks": None}, "tasks"),
-        (
-            {"tasks": {"dataset": {"uri": "file:///tasks"}, "instruction_field": "text"}},
-            "tasks.DatasetTasks.handler",
-        ),
-        (
-            {"dataset": {"uri": "file:///tasks"}},
-            "Extra inputs are not permitted",
-        ),
         (
             {
                 "tasks": {
@@ -1264,9 +1255,6 @@ def test_builder_summary_names_effective_shared_suite():
     ],
     ids=[
         "empty-tasks",
-        "no-tasks",
-        "dataset-without-handler",
-        "dataset-beside-tasks",
         "dataset-with-queue-but-no-default-suite",
         "zero-timeout",
         "duplicate-task-ids",

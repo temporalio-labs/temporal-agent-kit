@@ -275,6 +275,12 @@ async def test_a_worker_with_a_dataset_loader_registers_its_activities():
         )
 
 
+@pytest.mark.parametrize("not_a_loader", [FolderDatasetLoader, object()], ids=["class", "object"])
+def test_anything_but_a_dataset_loader_instance_is_rejected_by_the_plugin(not_a_loader):
+    with pytest.raises(TypeError, match=r"dataset_loader=\.\.\.\) got .* not a dataset loader"):
+        AgentKitPlugin(dataset_loader=not_a_loader)
+
+
 def test_a_dataset_loader_with_an_unresolvable_annotation_is_rejected_by_the_plugin():
     class BrokenLoader(FolderDatasetLoader):
         async def load_task(self, ref: "Missing"):  # noqa: F821

@@ -65,6 +65,7 @@ from temporalio.worker import WorkerConfig
 
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
 from temporal_agent_kit.evals.dataset_activities import DatasetActivities
+from temporal_agent_kit.evals.datasets import DatasetLoader
 from temporal_agent_kit.evals.eval_workflow import EvalSuiteActivities, is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
@@ -74,7 +75,6 @@ from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
 
 if TYPE_CHECKING:
     from temporal_agent_kit.code_mode.activity_fs import AnyFileSystem
-    from temporal_agent_kit.evals.datasets import DatasetLoader
     from temporal_agent_kit.evals.evaluators import Evaluator
 
 
@@ -256,6 +256,12 @@ class AgentKitPlugin(SimplePlugin):
             *_filesystem_activities(filesystems),
         ]
         if dataset_loader is not None:
+            # A class passes the protocol's own check, since it has the methods too.
+            if isinstance(dataset_loader, type) or not isinstance(dataset_loader, DatasetLoader):
+                raise TypeError(
+                    f"AgentKitPlugin(dataset_loader=...) got {dataset_loader!r}, which is not a "
+                    "dataset loader. Pass an instance, such as FolderDatasetLoader()."
+                )
             dataset_activities = DatasetActivities(dataset_loader)
             self._worker_activities += [dataset_activities.read, dataset_activities.load_task]
 

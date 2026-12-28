@@ -368,7 +368,7 @@ export interface TrialUnsupported {
   reason: string;
 }
 
-/** The agent failed or ran past the trial's timeout, so nothing was scored. */
+/** The agent failed or ran out of time, so nothing was scored. */
 export interface TrialAgentFailed {
   status: "agent_failed";
   /** null when the agent never started. */
@@ -376,7 +376,7 @@ export interface TrialAgentFailed {
   error: string;
 }
 
-/** The agent completed its turn, but the eval suite failed or ran past the trial's timeout. */
+/** The agent completed its turn, but the eval suite failed or ran out of time. */
 export interface TrialEvalFailed {
   status: "eval_failed";
   agent: WorkflowExecutionRef;
@@ -472,6 +472,12 @@ export interface StopExperimentAck {
   not_started: number;
 }
 
+/** The experiment is loading its dataset's tasks; `experiment_started` follows once they are ready. */
+export interface ExperimentPreparing {
+  type: "experiment_preparing";
+  dataset: { uri: string };
+}
+
 export interface ExperimentStarted {
   type: "experiment_started";
   trials: number;
@@ -484,7 +490,8 @@ export interface TrialAgentStarted {
   agent_execution: WorkflowExecutionRef;
 }
 
-/** The trial's agent completed its turn, or failed. A stopped agent publishes none. */
+/** The trial's agent completed its turn, or failed. An agent that was stopped, or that cannot run
+    the task, publishes none. */
 export interface TrialAgentEnded {
   type: "trial_agent_ended";
   trial: TrialRef;
@@ -518,6 +525,7 @@ export interface ExperimentEnded {
 }
 
 export type ExperimentEventBody =
+  | ExperimentPreparing
   | ExperimentStarted
   | TrialAgentStarted
   | TrialAgentEnded

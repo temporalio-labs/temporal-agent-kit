@@ -168,7 +168,7 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 
 | Change | Who is affected | Migration |
 | --- | --- | --- |
-| `AgentExperimentInput.tasks` is optional | Code that reads an experiment's input | Check `dataset` when `tasks` is `None` |
+| `AgentExperimentInput.tasks` is a list of tasks or a `DatasetTasks` | Code that reads an experiment's input | Check which one it holds |
 | `TrialOutcome` gains `unsupported` | Code that matches every outcome | Handle it, and leave it out of pass rates |
 | `experiment_preparing` can come before `experiment_started` | Readers of the event stream | Ignore it, or show that tasks are loading |
 | `ExperimentSummary.tasks` is 0 until a dataset is loaded | Readers of the memo | Treat 0 as not known yet |
@@ -199,5 +199,5 @@ alone says what ran. A folder has none; see [Open questions](#open-questions).
 - `python/temporal_agent_kit/evals/experiment_builder.py`: `DatasetExperimentBuilder`.
 - `python/temporal_agent_kit/evals/agent_experiment.py`: the wire input, loading, and trials.
 - `python/temporal_agent_kit/sandbox.py`: `SandboxConfig` and `UnsupportedSandbox`.
-- Tests: `python/tests/plugin/test_agent_experiment.py`, `test_dataset_folders.py`,
+- Tests: `python/tests/plugin/test_dataset_experiments.py`, `test_dataset_folders.py`,
   `test_dataset_github.py`.

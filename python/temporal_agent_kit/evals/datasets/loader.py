@@ -1,6 +1,6 @@
 """Interface for loading experiment datasets."""
 
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from temporal_agent_kit.evals.datasets.models import (
     DatasetManifest,
@@ -11,6 +11,7 @@ from temporal_agent_kit.evals.datasets.models import (
 )
 
 
+@runtime_checkable
 class DatasetLoader(Protocol[LoaderData]):
     """Reads a dataset's task references, then loads each task from its reference.
 

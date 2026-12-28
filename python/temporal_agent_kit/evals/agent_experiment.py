@@ -250,18 +250,21 @@ class AgentExperimentResult(BaseModel):
     experiment_run_id: str
     dataset: DatasetIdentity | None = None
     trials: list[ExperimentTrialResult]
+    # ``None`` when the experiment ran every trial.
     stop: ExperimentStop | None = None
 
 
 class StopExperimentRequest(BaseModel):
     """Stop an experiment: no further trial starts, and the trials in flight are cancelled."""
 
+    # Why, such as "every trial is failing". Recorded with the stop.
     reason: str | None = None
 
 
 class StopExperimentAck(BaseModel):
     """What a stop found. Counts are taken as the stop is handled."""
 
+    # An earlier stop was already recorded; this one changed nothing.
     already_stopping: bool
     in_flight: int
     not_started: int
@@ -439,7 +442,13 @@ class AgentExperiment:
         except ActivityError as exc:
             if is_cancelled_exception(exc):
                 raise
-            raise _preparation_failed(_error_message(exc.cause or exc)) from exc
+            message = _error_message(exc.cause or exc)
+            if "is not registered on this worker" in message:
+                message = (
+                    f"this worker has no dataset loader to read {source.dataset.uri} with: "
+                    "pass one to its plugin, AgentKitPlugin(dataset_loader=...)"
+                )
+            raise _preparation_failed(message) from exc
         self._dataset = DatasetIdentity(
             uri=source.dataset.uri,
             name=manifest.name,
