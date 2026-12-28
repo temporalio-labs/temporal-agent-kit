@@ -331,9 +331,9 @@ newest first, but cannot list the runs of one session.
 
 ## Run an agent experiment
 
-Use `AgentExperiment` to compare agents, or configurations of one agent, on the same inputs. A **trial** runs
-one task with one variant. After the agent closes, the suite evaluates the trial's final
-turn, including completed turns whose handler reported an error.
+Use `AgentExperiment` to compare agents, or configurations of one agent, on the same inputs. A
+**trial** runs one task with one variant. After the agent closes, the suite evaluates the trial's
+final turn, including completed turns whose handler reported an error.
 
 Use `ExperimentBuilder` to create the request for `AgentExperiment`.
 [Set up the eval suites](#run-an-eval-suite). `AgentKitPlugin` registers `AgentExperiment` on
@@ -348,10 +348,10 @@ task queue. You can also register `AgentExperiment` yourself.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
-- Add each agent configuration to compare with `.variant(...)`. A variant has a unique ID, its
-  `agent` class, and `agent_task_queue`, the queue that agent's worker polls, which can be the
-  experiment's or another. It can supply the agent's full initialization data in `start_data`,
-  such as a system prompt. Omit `start_data` to use the agent's normal startup behavior.
+- Call `.variant(...)` once for each agent configuration to compare. Give it a unique ID, the
+  `agent` class, and `agent_task_queue`, the queue that agent's worker polls. Supply the agent's
+  full initialization data in `start_data`, such as a system prompt, or omit it to use the agent's
+  normal startup behavior.
 - `repetitions` is the number of trials to run for each task and variant pair. It defaults to one.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
@@ -365,9 +365,14 @@ task queue. You can also register `AgentExperiment` yourself.
   `ReplyDelta` events.
 
 Every task needs its own suite or an experiment default. Before the experiment starts, `build()`
-validates each task against its suite and against every variant's agent, which must have the task's
-handler and accept its payload, and each variant's `start_data` against its own agent. It reports
-everything the agents and suites refuse in one error. The builder writes Workflow Type names and JSON params to the request, and the suite validates and records the resolved params.
+checks the whole experiment and reports every problem in one error:
+
+- **Tasks** must fit their suite and every variant's agent, which needs the task's handler and must
+  accept its payload.
+- **Variants** must supply `start_data` that fits their own agent.
+
+The builder writes Workflow Type names and JSON params to the request, and the suite validates and
+records the resolved params.
 
 For example, declare a numeric limit that varies across tasks while keeping the same evaluator
 and criterion in the suite.
@@ -584,9 +589,9 @@ An experiment opens as its own pane with one report beside it, Experiment result
 
 The **Experiment** pane names the experiment and shows what it ran, as it was started and while it
 still runs: its run settings, the init data keys whose values differ between agent variants, each
-agent variant's agent and init data, and each task's handler and payload. Its **Reports** switch which report
-is shown beside it. Each report is split into numbered sections, and the reports share k, what
-counts as a pass, and whether eval errors are left out of the counts or counted as fails:
+agent variant's agent and init data, and each task's handler and payload. Its **Reports** switch
+which report is shown beside it. Each report is split into numbered sections, and the reports share
+k, what counts as a pass, and whether eval errors are left out of the counts or counted as fails:
 
 - **Experiment results** gives each agent variant's pass@k (at least one of k trials passes) and
   pass^k (all k pass), how both move as k grows, and every task under every agent variant down to

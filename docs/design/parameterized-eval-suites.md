@@ -377,9 +377,9 @@ class ExperimentBuilder(Generic[D]):
   reported in one `ValueError`.
 - **The wire models stay with the workflow.** `ExperimentTask`, `AgentVariant` and
   `AgentExperimentInput` live in `evals/agent_experiment.py` beside the workflow that reads them,
-  and none is re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no static
-  checks; the web route validates them against published schemas, or else the suite does when it
-  runs.
+  and none is re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no
+  static checks; the web route validates them against published schemas, or else the suite does
+  when it runs.
 
 ## Results
 

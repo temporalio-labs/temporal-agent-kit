@@ -18,9 +18,9 @@
 <script lang="ts">
   /* The experiment's top-level view: what it is, the switch for the one report shown beside it,
      its progress and a stop while it runs, and what it ran, as it was started: its run settings,
-     each agent variant's agent and init data with what differs between them first, and each task's handler
-     and payload. Read from the experiment's input, so it is here while the experiment runs and
-     after it fails. */
+     each agent variant's agent and init data with what differs between them first, and each
+     task's handler and payload. Read from the experiment's input, so it is here while the
+     experiment runs and after it fails. */
   import { ArrowRight, Square } from "@lucide/svelte";
   import type { AgentApi } from "$lib/api/client";
   import type { AgentExperimentInput, ExperimentRun } from "$lib/api/types";

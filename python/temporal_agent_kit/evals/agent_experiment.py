@@ -79,8 +79,7 @@ _USAGE_RETRY = RetryPolicy(maximum_attempts=3)
 
 class AgentVariant(BaseModel):
     """One agent to compare: its Workflow Type, the task queue its worker polls, and its complete
-    initialization data in ``start_data``. Without it the agent starts with its defaults, as a new
-    session does."""
+    initialization data, or its defaults when ``start_data`` is unset."""
 
     model_config = ConfigDict(extra="forbid")
 

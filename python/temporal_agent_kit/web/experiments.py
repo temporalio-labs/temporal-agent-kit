@@ -126,7 +126,7 @@ class ExperimentStart(BaseModel):
     """A matrix to run, with the agents and suites resolved from the registry."""
 
     tasks: list[ExperimentStartTask] = Field(min_length=1)
-    variants: list[ExperimentStartVariant] = Field(min_length=1)
+    variants: list[ExperimentStartVariant]
     repetitions: int = AgentExperimentInput.model_fields["repetitions"].default
     max_concurrency: int = AgentExperimentInput.model_fields["max_concurrency"].default
     trial_timeout_seconds: int = AgentExperimentInput.model_fields["trial_timeout_seconds"].default
@@ -145,8 +145,7 @@ class EvalSuiteConflict(ValueError):
 
 
 class InvalidExperiment(ValueError):
-    """Tasks or start data that do not fit the schemas of the agents and suites that would take
-    them."""
+    """An experiment with tasks or start data its agents' and suites' published schemas refuse."""
 
 
 class AgentRetired(ValueError):
@@ -192,11 +191,11 @@ async def start_experiment(
     The experiment runs on the default suite's task queue, or the first task's suite's without
     one, and each suite on the queue it was registered with.
 
-    Raises :class:`UnknownAgent` and :class:`UnknownEvalSuite` for a variant's agent key and a task
-    suite key the registry does not know, one :class:`InvalidExperiment` for every task, start data
-    and eval params a published schema refuses and every agent that publishes none,
-    :class:`EvalSuiteConflict` for two suites with one workflow type on different task queues,
-    and ``ValidationError`` for a matrix ``AgentExperimentInput`` refuses.
+    Raises :class:`UnknownAgent` for a variant's agent key the registry does not know,
+    :class:`UnknownEvalSuite` for a task suite key it does not know, one
+    :class:`InvalidExperiment` listing everything the published schemas refuse and every agent that
+    publishes none, :class:`EvalSuiteConflict` for two suites with one workflow type on different
+    task queues, and ``ValidationError`` for a matrix ``AgentExperimentInput`` refuses.
     """
     agents: list[AgentDescriptor] = []
     for variant in start.variants:
@@ -227,7 +226,7 @@ async def start_experiment(
     ]
     for variant, agent in zip(start.variants, agents, strict=True):
         if agent.start is None:
-            # Reported once for the agent, with its missing handlers.
+            # Reported below, once per agent.
             continue
         init_data = agent.start.init_data
         if variant.start_data is None:
@@ -238,7 +237,7 @@ async def start_experiment(
         else:
             # Checked as the agent receives it, with a trial's UUID in place.
             problems += [
-                f"variant {variant.id!r}: {error}"
+                f"variant {variant.id!r}: {agent.key!r} refuses its start_data: {error}"
                 for error in schema_errors(
                     init_data["schema"], _fill_trial_uuid(variant.start_data, str(uuid.uuid4()))
                 )

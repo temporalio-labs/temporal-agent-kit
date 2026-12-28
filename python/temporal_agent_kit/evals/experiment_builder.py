@@ -32,6 +32,12 @@ class _Task:
     params: EvalSuiteParams | None
 
 
+@dataclass(frozen=True)
+class _Variant:
+    data: AgentVariant
+    agent: type
+
+
 class ExperimentBuilder(Generic[_D]):
     """Build a wire request after validating variants and tasks against the agents and suites that
     run them."""
@@ -53,7 +59,7 @@ class ExperimentBuilder(Generic[_D]):
         self._max_concurrency = max_concurrency
         self._trial_timeout_seconds = trial_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
-        self._variants: list[tuple[type, AgentVariant]] = []
+        self._variants: list[_Variant] = []
         self._tasks: list[_Task] = []
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self:
@@ -83,14 +89,14 @@ class ExperimentBuilder(Generic[_D]):
         if definition is None or definition.name is None or not hasattr(agent, _HANDLERS_ATTR):
             raise TypeError(f"{agent.__qualname__} is not an @agent.defn class")
         self._variants.append(
-            (
-                agent,
+            _Variant(
                 AgentVariant(
                     id=id,
                     agent=definition.name,
                     agent_task_queue=agent_task_queue,
                     start_data=start_data,
                 ),
+                agent,
             )
         )
         return self
@@ -130,30 +136,26 @@ class ExperimentBuilder(Generic[_D]):
         return self
 
     def build(self) -> AgentExperimentInput:
-        """The request, once every task and variant fits what runs it.
-
-        Raises one ``ValueError`` listing everything the agents and suites refuse, along with why
-        ``AgentExperimentInput`` refuses the matrix. A task must fit every variant's agent."""
+        """The request, once every task fits its suite and every variant's agent, and every
+        variant's start data fits its own agent. Raises one ``ValueError`` listing every problem."""
         problems: list[str] = []
-        for agent, variant in self._variants:
-            init_data = agent_init_data(agent)
-            if variant.start_data is None:
+        for variant in self._variants:
+            where = f"variant {variant.data.id!r}: {variant.agent.__qualname__}"
+            init_data = agent_init_data(variant.agent)
+            if variant.data.start_data is None:
                 if init_data is not None and init_data.required:
-                    problems.append(
-                        f"variant {variant.id!r}: {agent.__qualname__} requires start_data "
-                        f"({init_data.model.__name__})"
-                    )
+                    problems.append(f"{where} requires start_data ({init_data.model.__name__})")
             elif init_data is None:
-                problems.append(f"variant {variant.id!r}: {agent.__qualname__} takes no start_data")
+                problems.append(f"{where} takes no start_data")
             else:
                 try:
                     # As the agent validates it when a trial starts, with the trial's UUID in place.
                     init_data.model.model_validate(
-                        _fill_trial_uuid(variant.start_data, str(uuid4()))
+                        _fill_trial_uuid(variant.data.start_data, str(uuid4()))
                     )
                 except ValidationError as exc:
-                    problems.append(f"variant {variant.id!r}: {exc}")
-        for agent in dict.fromkeys(agent for agent, _ in self._variants):
+                    problems.append(f"{where} refuses its start_data: {exc}")
+        for agent in dict.fromkeys(variant.agent for variant in self._variants):
             handlers = agent_handlers(agent)
             for task in self._tasks:
                 handler = handlers.get(task.data.handler)
@@ -178,7 +180,7 @@ class ExperimentBuilder(Generic[_D]):
             suite = task.suite or default
             if suite is None:
                 # The matrix validator reports all tasks missing a suite together.
-                tasks.append(task.data)
+                tasks.append(task.data.model_copy())
                 continue
             name, declaration = (
                 default_spec if suite is default and default_spec is not None else _suite_spec(suite)
@@ -225,7 +227,7 @@ class ExperimentBuilder(Generic[_D]):
                 default_eval_task_queue=self._default_task_queue,
                 eval_task_queues=eval_task_queues,
                 tasks=tasks,
-                variants=[variant for _, variant in self._variants],
+                variants=[variant.data for variant in self._variants],
                 repetitions=self._repetitions,
                 max_concurrency=self._max_concurrency,
                 trial_timeout_seconds=self._trial_timeout_seconds,

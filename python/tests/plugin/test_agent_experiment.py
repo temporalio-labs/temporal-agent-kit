@@ -980,7 +980,7 @@ def test_builder_reports_everything_the_agents_and_suites_refuse_at_once():
 
     message = str(error.value)
     for problem in (
-        "variant 'bad-suffix': 1 validation error for Settings\nsuffix",
+        "variant 'bad-suffix': ExperimentTestAgent refuses its start_data: 1 validation error",
         "variant 'no-opener': GreetingTestAgent requires start_data (Greeting)",
         "variant 'unwanted': NoInitDataAgent takes no start_data",
         "task 'fits-two': NoInitDataAgent has no handler 'reply', only ask",
@@ -1352,12 +1352,7 @@ def test_builder_summary_names_effective_shared_suite():
             "experiment task IDs must be unique",
         ),
         (
-            {
-                "variants": [
-                    _variant("same").model_dump(),
-                    _variant("same", start_data={"suffix": "?"}).model_dump(),
-                ]
-            },
+            {"variants": [_variant("same"), _variant("same", start_data={"suffix": "?"})]},
             "experiment variant IDs must be unique",
         ),
         (

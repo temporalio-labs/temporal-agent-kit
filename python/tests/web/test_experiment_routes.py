@@ -423,6 +423,7 @@ async def test_retired_agents_and_suites_start_no_experiments(
         {"repetitions": 0},
         {"unexpected": True},
         {"agent": "route-agent"},
+        {"variants": []},
         {"variants": [{"id": "default"}]},
         {"default_eval_suite": None},
     ],
@@ -431,6 +432,7 @@ async def test_retired_agents_and_suites_start_no_experiments(
         "zero-repetitions",
         "unknown-field",
         "top-level-agent",
+        "no-variants",
         "variant-without-agent",
         "no-suite-for-a-task",
     ],
@@ -500,7 +502,8 @@ async def test_everything_the_published_schemas_refuse_is_reported_at_once(env, 
         "message": "Invalid experiment: "
         "task 'alpha': 'route-evals' refuses its eval_params: $.limit: '3' is not of type "
         "'integer'; "
-        "variant 'wrong-style': $.style: 2 is not of type 'string'; "
+        "variant 'wrong-style': 'route-agent' refuses its start_data: $.style: 2 is not of type "
+        "'string'; "
         "variant 'no-style': 'terse-agent' requires start_data; "
         "task 'alpha': 'route-agent' refuses its payload: $.text: 1 is not of type 'string'; "
         "task 'alpha': 'terse-agent' refuses its payload: $.text: 1 is not of type 'string'; "

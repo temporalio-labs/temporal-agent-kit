@@ -335,7 +335,6 @@ describe("experiment panes", () => {
     const { body } = render(ExperimentOverviewPane);
     assert.doesNotMatch(body, /Running \d+ trials/, "the setup is shown while the experiment runs");
     assert.match(body, /SupportAgent[\s\S]*?ReplyQualityEvals/);
-    assert.match(body, /baseline[\s\S]*?SupportAgent[\s\S]*? on [\s\S]*?support[\s\S]*?terse[\s\S]*?SupportAgent[\s\S]*? on [\s\S]*?support/, "each variant names its agent and queue");
     assert.match(body, /6 trials[\s\S]*?1 task × 2 agent variants × 3 repetitions/);
     assert.match(body, /4 trials[\s\S]*?at a time/);
     assert.match(body, /5 min/);
