@@ -1,8 +1,6 @@
 """Read a dataset's ``dataset.toml`` and its tasks' ``instruction.md`` and ``task.toml``."""
 
 import tomllib
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import PurePosixPath
 
 from pydantic import BaseModel, Field
@@ -35,7 +33,7 @@ class _DatasetToml(BaseModel):
 
 def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifest:
     """Read dataset metadata and task references relative to the dataset root."""
-    with _prefix_errors(source):
+    try:
         settings = _DatasetToml.model_validate(tomllib.loads(raw.decode("utf-8")))
         tasks = []
         for entry in settings.tasks:
@@ -51,6 +49,8 @@ def parse_manifest(raw: bytes, source: str, default_name: str) -> DatasetManifes
             version=settings.dataset.version,
             tasks=tuple(tasks),
         )
+    except ValueError as exc:
+        raise ValueError(f"{source}: {_value_error_message(exc)}") from exc
 
 
 def parse_task(
@@ -61,21 +61,14 @@ def parse_task(
     text = instruction.decode("utf-8")
     if not text.strip():
         raise ValueError("instruction.md must contain an instruction")
-    with _prefix_errors("task.toml"):
+    try:
         settings = tomllib.loads(settings_toml.decode("utf-8"))
         task = Task.model_validate({**settings, "id": task_id, "instruction": text})
+    except ValueError as exc:
+        raise ValueError(f"task.toml: {_value_error_message(exc)}") from exc
     if task.environment is None and sandbox_files_uri is None:
         return task
     environment = (task.environment or SandboxConfig()).model_copy(
         update={"sandbox_files_uri": sandbox_files_uri}
     )
     return task.model_copy(update={"environment": environment})
-
-
-@contextmanager
-def _prefix_errors(source: str) -> Iterator[None]:
-    """Start the message of a ``ValueError`` with ``source``, the file it is about."""
-    try:
-        yield
-    except ValueError as exc:
-        raise ValueError(f"{source}: {_value_error_message(exc)}") from exc
