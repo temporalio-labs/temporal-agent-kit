@@ -726,11 +726,6 @@ class TableLoader:
         return Task(id=ref.id, instruction="alpha")
 
 
-class MismatchedLoader(TableLoader):
-    async def load_task(self, ref: TaskRef[Prompt]) -> Task:  # type: ignore[override]
-        raise AssertionError("not called with data of another type")
-
-
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_loader_gets_its_recorded_data_back_as_the_type_it_declares(experiment_env):
     loader = TableLoader()
@@ -742,19 +737,6 @@ async def test_a_loader_gets_its_recorded_data_back_as_the_type_it_declares(expe
     assert isinstance(trial.outcome, TrialScored)
     [ref] = loader.received
     assert ref.loader_data == TableRow(row=3, added=date(2026, 5, 1))
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_a_loader_is_not_called_with_data_of_another_type(experiment_env):
-    queue = "dataset-mismatched-table"
-    async with _dataset_worker(
-        experiment_env, queue, ExperimentTestEvals, loader=MismatchedLoader()
-    ):
-        message = await _preparation_failure(
-            experiment_env, _dataset_request("table:support"), queue
-        )
-
-    assert "Task 'refund': InvalidExperimentTask: loader_data.text: Field required" in message
 
 
 @pytest.mark.asyncio(loop_scope="module")

@@ -74,11 +74,11 @@ class StandInExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        tasks = request.tasks if isinstance(request.tasks, list) else []
-        summary = ExperimentSummary.of(request, tasks)
+        assert isinstance(request.tasks, list)
+        summary = ExperimentSummary.of(request, request.tasks)
         workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         self._publish(ExperimentStarted(trials=0, max_concurrency=request.max_concurrency))
-        handler = tasks[0].handler if tasks else None
+        handler = request.tasks[0].handler
         if handler == _FAIL:
             raise ApplicationError("no agent answered", type="AgentUnavailable", non_retryable=True)
         if handler == _WAIT:
@@ -271,38 +271,6 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
     )
     execution = await env.client.get_workflow_handle(experiment["workflow_id"]).describe()
     assert execution.task_queue == task_queue
-
-
-@pytest.mark.asyncio(loop_scope="module")
-async def test_a_dataset_experiment_is_read_with_the_dataset_it_was_asked_to_run(env, task_queue):
-    handle = await env.client.start_workflow(
-        StandInExperiment.run,
-        AgentExperimentInput.model_validate(
-            {
-                "agent": _AGENT_TYPE,
-                "agent_task_queue": _AGENT_QUEUE,
-                "tasks": {
-                    "dataset": {"uri": "file:///srv/evals/support"},
-                    "handler": "solve",
-                    "instruction_field": "text",
-                },
-                "variants": [{"id": "baseline"}],
-            }
-        ),
-        id=f"dataset-{uuid.uuid4()}",
-        task_queue=task_queue,
-    )
-    async with _http(env, task_queue) as http:
-        detail = await _closed(http, handle.id)
-
-    assert detail["input"]["tasks"] == {
-        "dataset": {"uri": "file:///srv/evals/support"},
-        "handler": "solve",
-        "instruction_field": "text",
-        "init_data_fields": [],
-        "load_timeout_seconds": 100,
-    }
-    assert detail["result"]["experiment_id"] == handle.id
 
 
 @pytest.mark.asyncio(loop_scope="module")

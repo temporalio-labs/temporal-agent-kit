@@ -633,15 +633,11 @@ Any other error in setup is an `agent_failed` trial, which counts as a failure. 
 same sandbox by `evaluation.trial_uuid`, after the agent has closed, so keep it until they are
 done.
 
-The `SandboxConfig` holds the task's `[environment]`, with these `[agent]` settings on top:
-
-| `[agent]` field | In the `SandboxConfig` |
-| --- | --- |
-| `user` | The user to run commands as, by name or UID. |
-| `network_mode`, `allowed_hosts` | The network access to have. A `network_mode` in `[agent]` replaces both of the `[environment]`'s. |
-
-A setting the task leaves out is `None`, and a field `SandboxConfig` does not name is in its
-`model_extra`. Raise `UnsupportedSandbox` for a setting the agent must not run without.
+The `SandboxConfig` holds the task's `[environment]`, and the `user`, `network_mode` and
+`allowed_hosts` of its `[agent]`. A `network_mode` in `[agent]` replaces both of the
+`[environment]`'s network settings. A setting the task leaves out is `None`, and a field
+`SandboxConfig` does not name is in its `model_extra`. Raise `UnsupportedSandbox` for a setting the
+agent must not run without.
 
 `timeout_sec` is not passed on: the experiment enforces it as the agent's Temporal execution timeout,
 which also covers building the sandbox and closing. An agent that paces itself can read that limit
@@ -657,15 +653,6 @@ experiments:
 # task.toml
 [agent]
 persona = "strict reviewer"
-```
-
-```python
-from pydantic import BaseModel
-
-
-class StartData(BaseModel):
-    model: str = "gpt-4o-mini"
-    persona: str = "helpful"
 ```
 
 They are added to the ones the variant sets. A variant cannot set a field that a task sets too. A
