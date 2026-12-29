@@ -274,6 +274,18 @@ export interface ExperimentTask {
   payload: JsonRecord;
   eval_suite?: string | null;
   eval_params?: JsonRecord | null;
+  start_data?: JsonRecord | null;
+  agent_timeout_seconds?: number | null;
+  eval_timeout_seconds?: number | null;
+}
+
+/** A dataset an experiment loads its tasks from, and how its agent receives them. */
+export interface DatasetTasks {
+  dataset: { uri: string };
+  handler: string;
+  instruction_field: string;
+  init_data_fields: string[];
+  load_timeout_seconds: number;
 }
 
 /** An agent's complete init data for one variant; none starts it as a session starts. */
@@ -288,11 +300,12 @@ export interface AgentExperimentInput {
   agent: string;
   agent_task_queue: string;
   default_eval_suite: string | null;
-  tasks: ExperimentTask[];
+  tasks: ExperimentTask[] | DatasetTasks;
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;
-  trial_timeout_seconds: number;
+  default_agent_timeout_seconds: number;
+  default_eval_timeout_seconds: number;
   /** Whether trial agents stream model text deltas; off unless an evaluator reads them. */
   stream_model_deltas?: boolean;
 }
@@ -352,7 +365,14 @@ export interface TrialNotRun {
   status: "not_run";
 }
 
-/** The agent failed or ran past the trial's timeout, so nothing was scored. */
+/** The agent cannot run the trial's task, so nothing was scored. */
+export interface TrialUnsupported {
+  status: "unsupported";
+  agent: WorkflowExecutionRef;
+  reason: string;
+}
+
+/** The agent failed or ran out of time, so nothing was scored. */
 export interface TrialAgentFailed {
   status: "agent_failed";
   /** null when the agent never started. */
@@ -360,7 +380,7 @@ export interface TrialAgentFailed {
   error: string;
 }
 
-/** The agent completed its turn, but the eval suite failed or ran past the trial's timeout. */
+/** The agent completed its turn, but the eval suite failed or ran out of time. */
 export interface TrialEvalFailed {
   status: "eval_failed";
   agent: WorkflowExecutionRef;
@@ -388,7 +408,7 @@ export interface TrialStopped {
   eval: WorkflowExecutionRef | null;
 }
 
-export type TrialOutcome = TrialNotRun | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped;
+export type TrialOutcome = TrialNotRun | TrialUnsupported | TrialAgentFailed | TrialEvalFailed | TrialScored | TrialStopped;
 
 /** One trial and how it ended. */
 export interface ExperimentTrialResult {
@@ -456,6 +476,12 @@ export interface StopExperimentAck {
   not_started: number;
 }
 
+/** The experiment is loading and checking its dataset's tasks; `experiment_started` follows once they are ready. */
+export interface ExperimentPreparing {
+  type: "experiment_preparing";
+  dataset: { uri: string };
+}
+
 export interface ExperimentStarted {
   type: "experiment_started";
   trials: number;
@@ -468,7 +494,8 @@ export interface TrialAgentStarted {
   agent_execution: WorkflowExecutionRef;
 }
 
-/** The trial's agent completed its turn, or failed. A stopped agent publishes none. */
+/** The trial's agent completed its turn, or failed. An agent that was stopped, or that cannot run
+    the task, publishes none. */
 export interface TrialAgentEnded {
   type: "trial_agent_ended";
   trial: TrialRef;
@@ -502,6 +529,7 @@ export interface ExperimentEnded {
 }
 
 export type ExperimentEventBody =
+  | ExperimentPreparing
   | ExperimentStarted
   | TrialAgentStarted
   | TrialAgentEnded
@@ -522,11 +550,12 @@ export type ExperimentEventFrame = ExperimentEventBody & {
 export interface StartExperimentRequest {
   agent: string;
   default_eval_suite: string;
-  tasks: Omit<ExperimentTask, "eval_suite" | "eval_params">[];
+  tasks: Pick<ExperimentTask, "id" | "handler" | "payload">[];
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;
-  trial_timeout_seconds: number;
+  default_agent_timeout_seconds: number;
+  default_eval_timeout_seconds: number;
   experiment_id?: string | null;
 }
 

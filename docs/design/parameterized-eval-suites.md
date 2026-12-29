@@ -458,6 +458,12 @@ The console starts experiments with `default_eval_suite` and reads `CheckResult.
 
 ## Future direction: task catalogs
 
+> [Datasets](experiment-datasets.md) now cover the first part of this: tasks kept outside the
+> experiment's code, each with its own suite and params. They differ in one way. The experiment
+> names the dataset, and the workflow loads its tasks in Activities before the first trial, rather
+> than finding them copied into its input. Task sets declared in Python and published in the
+> registry are still future work.
+
 Types help in Python code, but on the wire an experiment is suite names plus JSON. That keeps
 tasks as data: they don't need to be deployed to a worker. Workers need only code: agents,
 evaluators, and suites.

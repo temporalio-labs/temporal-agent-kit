@@ -158,16 +158,16 @@ experiment starts; params it refuses return 422 (`invalid_eval_params`). Two sui
 workflow type on different task queues cannot be used together, and return 422
 (`eval_suite_conflict`).
 
-`repetitions`, `max_concurrency` and `trial_timeout_seconds` default as in `AgentExperimentInput`,
-and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
+`repetitions`, `max_concurrency`, `default_agent_timeout_seconds` and `default_eval_timeout_seconds`
+default as in `AgentExperimentInput`, and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
 key returns 404 (`unknown_agent`, `unknown_eval_suite`), a retired one 409 (`agent_retired`,
 `eval_suite_retired`), an invalid matrix 422, and the ID of a running workflow 409
 (`experiment_id_taken`).
 
 `GET /api/experiments` lists the experiments on the registered suites' task queues a page at a
 time, newest first, whoever started them, each with its `summary` (agent and suite workflow
-types and the number of tasks, variants and repetitions) from its memo, and its `stop`, with its
-`reason` and `requested_at`, when it was stopped.
+types, the number of tasks, variants and repetitions, and the `dataset` it loaded its tasks from,
+if any) from its memo, and its `stop`, with its `reason` and `requested_at`, when it was stopped.
 `GET /api/experiments/{workflow_id}` returns one with its `input`, and its
 `AgentExperimentResult` once it completes, including each trial's outcome, token usage and cost,
 or its error's type and message when it fails.

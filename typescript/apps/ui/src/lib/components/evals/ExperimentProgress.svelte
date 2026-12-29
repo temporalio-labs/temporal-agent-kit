@@ -63,7 +63,7 @@
       : phase === "stopped"
         ? `${figures.ended.toLocaleString()} of ${count(figures.total, "trial")} ran before it stopped, ${figures.outcomes.stopped.toLocaleString()} of them cut short; ${figures.notStarted.toLocaleString()} never started`
         : phase === "completed"
-          ? `All ${count(figures.total, "trial")} ran`
+          ? `${figures.notStarted ? `${figures.ended.toLocaleString()} of` : "All"} ${count(figures.total, "trial")} ran`
           : `${figures.ended.toLocaleString()} of ${count(figures.total, "trial")} ended, ${running.toLocaleString()} running, ${figures.notStarted.toLocaleString()} not started`
   );
 

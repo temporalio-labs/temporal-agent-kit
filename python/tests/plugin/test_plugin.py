@@ -23,7 +23,18 @@ from temporalio.workflow import ActivityConfig
 
 from temporal_agent_kit import agent
 from temporal_agent_kit.agent_protocol import RUN_SUBAGENT_TURN_ACTIVITY
-from temporal_agent_kit.evals import AgentExperiment, EvaluatorInput, EvaluatorResult, EvalSuite
+from temporal_agent_kit.evals import (
+    AgentExperiment,
+    EvaluatorInput,
+    EvaluatorResult,
+    EvalSuite,
+    FolderDatasetLoader,
+)
+from temporal_agent_kit.evals.dataset_activities import (
+    LOAD_DATASET_TASK_ACTIVITY,
+    READ_DATASET_ACTIVITY,
+)
+from temporal_agent_kit.evals.eval_suite_activities import VALIDATE_EVAL_SUITE_ACTIVITY
 from temporal_agent_kit.evals.trajectory_activities import CAPTURE_TRAJECTORY_ACTIVITY
 from temporal_agent_kit.event_export.activity import EXPORT_EVENTS_ACTIVITY
 from temporal_agent_kit.event_export.metrics_activity import READ_METRICS_ACTIVITY
@@ -234,8 +245,9 @@ def _registered_workflow_names(worker: Worker) -> list[str]:
         ([_StubWorkflow], ["PluginTestWorkflow"]),
         ([_PluginTestEvals], ["PluginTestEvals", "AgentExperiment"]),
         ([_PluginTestEvals, AgentExperiment], ["PluginTestEvals", "AgentExperiment"]),
+        ([AgentExperiment], ["AgentExperiment"]),
     ],
-    ids=["no-suite", "suite", "suite-and-explicit-experiment"],
+    ids=["no-suite", "suite", "suite-and-explicit-experiment", "experiment-only"],
 )
 async def test_a_worker_running_an_eval_suite_also_runs_agent_experiment(workflows, expected):
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -246,9 +258,32 @@ async def test_a_worker_running_an_eval_suite_also_runs_agent_experiment(workflo
             plugins=[AgentKitPlugin()],
         )
         assert _registered_workflow_names(worker) == expected
-        experiment_activities = {CAPTURE_TRAJECTORY_ACTIVITY, PRICE_USAGE_ACTIVITY}
+        experiment_activities = {
+            CAPTURE_TRAJECTORY_ACTIVITY,
+            PRICE_USAGE_ACTIVITY,
+            VALIDATE_EVAL_SUITE_ACTIVITY,
+        }
         served = experiment_activities & _registered_activity_names(worker)
         assert served == (experiment_activities if "AgentExperiment" in expected else set())
+
+
+async def test_a_worker_with_a_dataset_loader_registers_its_activities():
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        worker = Worker(
+            env.client,
+            task_queue="plugin-test",
+            workflows=[_StubWorkflow],
+            plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+        )
+        assert {READ_DATASET_ACTIVITY, LOAD_DATASET_TASK_ACTIVITY} <= _registered_activity_names(
+            worker
+        )
+
+
+@pytest.mark.parametrize("not_a_loader", [FolderDatasetLoader, object()], ids=["class", "object"])
+def test_anything_but_a_dataset_loader_instance_is_rejected_by_the_plugin(not_a_loader):
+    with pytest.raises(TypeError, match=r"dataset_loader=\.\.\.\) got .* not a dataset loader"):
+        AgentKitPlugin(dataset_loader=not_a_loader)
 
 
 @pytest.mark.parametrize(

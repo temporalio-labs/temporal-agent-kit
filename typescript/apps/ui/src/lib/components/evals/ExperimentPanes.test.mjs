@@ -233,7 +233,7 @@ describe("experiment panes", () => {
     variants: [{ id: "baseline", start_data: null }, { id: "concise", start_data: null }],
     repetitions: 3,
     max_concurrency: 4,
-    trial_timeout_seconds: 300
+    default_agent_timeout_seconds: 300, default_eval_timeout_seconds: 300
   };
   function openLive(extra = []) {
     const running = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null };
@@ -333,7 +333,7 @@ describe("experiment panes", () => {
       ],
       repetitions: 3,
       max_concurrency: 4,
-      trial_timeout_seconds: 300
+      default_agent_timeout_seconds: 300, default_eval_timeout_seconds: 300
     };
     open(running, { experiment: running, input, result: null, failure: null });
     const { body } = render(ExperimentOverviewPane);
@@ -349,7 +349,7 @@ describe("experiment panes", () => {
   });
 
   it("the_experiment_pane_names_the_experiment_and_switches_the_one_report_beside_it", () => {
-    const input = { agent: "SupportAgent", agent_task_queue: "support", default_eval_suite: "ReplyQualityEvals", tasks: [], variants: [{ id: "baseline", start_data: null }], repetitions: 3, max_concurrency: 4, trial_timeout_seconds: 300 };
+    const input = { agent: "SupportAgent", agent_task_queue: "support", default_eval_suite: "ReplyQualityEvals", tasks: [], variants: [{ id: "baseline", start_data: null }], repetitions: 3, max_concurrency: 4, default_agent_timeout_seconds: 300, default_eval_timeout_seconds: 300 };
     open(RUN, { ...DETAIL, input });
     const picked = [];
     const { body } = render(ExperimentOverviewPane, { props: { report: "experimentDiagnostics", onReport: (report) => picked.push(report) } });
@@ -357,6 +357,34 @@ describe("experiment panes", () => {
     const reports = [...body.matchAll(/<button type="button" class="report([^"]*)" aria-pressed="(true|false)"[^>]*><span class="report-name[^"]*">([^<]+)<\/span>/g)].map((m) => `${m[3]} ${m[2]}`);
     assert.deepEqual(reports, ["Experiment results false", "Evaluator diagnostics true", "Cost and performance false"]);
     assert.doesNotMatch(render(ExperimentResultsPane).body, /<h2[^>]*>agent-experiment-support/);
+  });
+
+  it("a_dataset_experiment_opens_while_its_tasks_load_and_once_it_completes", () => {
+    const dataset = { uri: "file:///srv/evals/support" };
+    const input = { ...LIVE_INPUT, tasks: { dataset, handler: "ask", instruction_field: "text", init_data_fields: [], load_timeout_seconds: 100 } };
+    const loading = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null, summary: { ...RUN.summary, eval_suite: null, tasks: 0 } };
+    open(loading, { experiment: loading, input, result: null, failure: null });
+    const fold = new ProgressFold();
+    fold.apply({ type: "experiment_preparing", dataset, timestamp: new Date().toISOString(), resume_offset: 1 });
+    experiments.progress = { [loading.run_id]: fold.snapshot() };
+    const { body } = render(ExperimentOverviewPane);
+    assert.match(body, /Stop experiment/);
+    assert.doesNotMatch(body, /NaN|undefined/);
+    render(ExperimentResultsPane);
+    experiments.progress = {};
+
+    open(RUN, { ...DETAIL, input });
+    assert.match(render(ExperimentOverviewPane).body, /All 12 trials ran/);
+    assert.match(render(ExperimentResultsPane).body, /refund-request[\s\S]*?order-status/);
+  });
+
+  it("an_unsupported_trial_is_read_as_not_run", () => {
+    const some = trials.map((t) => (t.trial.repetition === 3 ? { ...t, outcome: { status: "unsupported", agent: t.outcome.agent, reason: "needs a GPU" } } : t));
+    open(RUN, { ...DETAIL, input: LIVE_INPUT, result: { ...DETAIL.result, trials: some } });
+    const { body } = render(ExperimentOverviewPane);
+    assert.match(body, /8 of 12 trials ran/);
+    assert.match(body, /Not run <span class="n[^"]*">4<\/span>/);
+    render(ExperimentResultsPane);
   });
 
   it("the_experiment_pane_says_so_when_the_server_cannot_read_the_input", () => {

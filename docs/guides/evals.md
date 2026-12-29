@@ -348,6 +348,8 @@ task queue. You can also register `AgentExperiment` yourself.
 - `default_eval_suite` is the suite class used by tasks that omit `eval_suite`.
 - Add each task with its ID, handler, and payload. Supply `eval_suite` to choose a different
   suite and `eval_params` to supply typed values for the selected suite's criteria.
+- A task can add `start_data` fields to the variant's, and set its own `agent_timeout_seconds` and
+  `eval_timeout_seconds`. A task and a variant cannot set the same `start_data` field.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
@@ -358,8 +360,9 @@ task queue. You can also register `AgentExperiment` yourself.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
   point cover every task evenly and the variants advance together.
-- `trial_timeout_seconds` gives each trial a shared time budget for running the agent and its
-  eval suite. It defaults to 300 seconds and must be at least one second.
+- `default_agent_timeout_seconds` and `default_eval_timeout_seconds` limit a trial's agent, including
+  building its sandbox, and its eval suite, for tasks that set no limit of their own. Each defaults
+  to 300 seconds.
 - `stream_model_deltas` decides whether trial agents stream `reply_delta`, `thought_summary` and
   `text_annotation` events. It defaults to `False`: nobody watches a trial live, and each batch of
   deltas would add a Signal to the agent's History. Evaluators still get the reply from
@@ -415,7 +418,7 @@ Params models are frozen, strict, and forbid unknown fields. Params arrive as JS
 
 ### Share a per-trial ID between the agent and its suite
 
-Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data` or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
+Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's or a task's `start_data`, in a dataset task's [`[agent]` fields](#set-an-agents-start_data-from-a-task), or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
 
 ```python
 from temporal_agent_kit.evals import TRIAL_UUID
@@ -432,12 +435,276 @@ Evaluators receive the same ID as `evaluation.trial_uuid`, so an evaluator can f
 
 `TRIAL_UUID` is the string `"{{AGENT_KIT_TRIAL_UUID}}"`, so it can be typed into JSON as well. Only a whole string value is replaced, at any depth in objects and arrays: `"sandbox-{{AGENT_KIT_TRIAL_UUID}}"` stays as it is. A field that takes it must accept a string, not a `UUID`. The experiment's recorded input keeps the placeholder; each trial's agent and suite inputs hold its UUID, and the suite's `result.params` show it. A suite run outside an experiment generates its own trial ID, or takes one as `EvalSuiteInput.trial_uuid`, and uses it the same way.
 
+### Run a dataset
+
+A **dataset** is a set of tasks kept outside the experiment's code, in a folder or a Git
+repository. It says what each task asks and what running it takes. It names no agent, so the same
+dataset runs with any.
+
+Use `DatasetExperimentBuilder` to run an agent on one:
+
+```python
+from uuid import uuid4
+
+from temporal_agent_kit.evals import (
+    AgentExperiment,
+    AgentVariant,
+    DatasetExperimentBuilder,
+    DatasetRef,
+)
+
+request = (
+    DatasetExperimentBuilder(
+        DatasetRef(uri="file:///srv/evals/support"),
+        agent=SupportAgent,
+        handler=SupportAgent.ask,
+        agent_task_queue="support",
+        default_eval_suite=ShortAnswerEvals,
+        default_eval_task_queue="support-evals",
+    )
+    .variant(AgentVariant(id="baseline"))
+    .build()
+)
+result = await client.execute_workflow(
+    AgentExperiment.run, request, id=f"support-dataset-{uuid4()}", task_queue=task_queue
+)
+```
+
+`handler` is the agent's `@agent.accepts` method that takes each task's instruction. Its input
+must have exactly one field, a string.
+
+`default_eval_suite` scores every task that [names no suite of its own](#lay-out-the-files). A
+dataset made elsewhere names none, so it needs one. The other options, variants and suite task
+queues work as they do for [inline tasks](#experiment-inputs).
+
+The experiment worker reads the dataset through a loader. Pass one to `AgentKitPlugin`, and
+register each suite and its evaluators on the worker that runs them:
+
+```python
+from temporal_agent_kit.evals import FolderDatasetLoader
+from temporal_agent_kit.plugin import AgentKitPlugin
+
+experiment_plugin = AgentKitPlugin(dataset_loader=FolderDatasetLoader())
+eval_plugin = AgentKitPlugin(evaluators=ShortAnswerEvals.evaluators)
+```
+
+When the suites run on another worker, as here, add `AgentExperiment` to the experiment worker's
+`workflows`. The plugin adds it only to a worker that registers a suite.
+
+| Loader | `DatasetRef.uri` |
+| --- | --- |
+| `FolderDatasetLoader()` | An absolute `file:///...` URI of a task folder or dataset directory, readable from the experiment worker. For a `pathlib.Path` named `path`, use `path.resolve().as_uri()`. |
+| `GitHubDatasetLoader()` | `github://owner/repo@<full-commit-sha>/path`: a public repository, a 40-character commit SHA, and an optional path to a task folder or dataset directory. |
+
+#### Lay out the files
+
+Each task is a folder with its prompt in `instruction.md` and, when it needs any, its settings in
+`task.toml`. An optional `dataset.toml` at the root has the dataset's metadata and an explicit task
+list. Without a list, every folder directly inside with an `instruction.md` or `task.toml` is a
+task, in name order.
+
+```text
+support/
+├── dataset.toml
+├── food-options/
+│   └── instruction.md
+└── travel-options/
+    ├── instruction.md
+    └── task.toml
+```
+
+```toml
+# dataset.toml
+[dataset]
+name = "support-regressions"
+version = "1"
+
+[[tasks]]
+name = "food-options"
+
+[[tasks]]
+name = "org/travel"
+path = "travel-options"
+```
+
+A listed task's ID is its full `name`, such as `org/travel`. Without a `path`, its folder is the
+last part of the name. An unlisted task's ID is its folder's name.
+
+A task can name a suite of its own, by Workflow Type, and set params for the suite that scores it:
+
+```toml
+# travel-options/task.toml
+[eval]
+suite = "ShortAnswerEvals"
+
+[eval.params]
+max_words = 20
+
+[agent]
+timeout_sec = 120
+
+[environment]
+docker_image = "python:3.13-slim"
+cpus = 2
+```
+
+| `task.toml` table | Fields |
+| --- | --- |
+| `[eval]` | `suite` and `params`. Any other field is an error. |
+| `[agent]` | `timeout_sec`, how long the agent may run, and `user`, `network_mode` and `allowed_hosts`, which go in the [sandbox](#provision-a-trial-sandbox). `allowed_hosts` needs a `network_mode`. Any other field [goes in the agent's `start_data`](#set-an-agents-start_data-from-a-task). |
+| `[verifier]` | `timeout_sec`, how long the eval suite may run. A separate verifier environment is ignored: evaluators open the agent's sandbox. |
+| `[environment]` | The [sandbox](#provision-a-trial-sandbox) the task needs: `docker_image`, `cpus`, `gpus`, `memory_mb`, `storage_mb`, `build_timeout_sec`, `network_mode` and `allowed_hosts`. Other fields reach the agent as they are. |
+
+Any other table, such as `[metadata]`, and any other `[verifier]` field is ignored.
+
+Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` folder.
+
+A task that sets no `timeout_sec` for its agent or suite gets the experiment's
+`default_agent_timeout_seconds` or `default_eval_timeout_seconds`. A `build_timeout_sec` is added to
+the agent's limit.
+
+#### Fix every broken task at once
+
+The experiment loads and checks every task before its first trial. A task with no instruction,
+invalid suite params, a suite its queue's worker does not register, or no suite at all fails the
+experiment with one `DatasetPreparationFailed` that names every task at fault. So does a task that
+sets a `start_data` field, `sandbox` included, that one of the variants sets too, and a task queue
+given for a suite that no task uses.
+
+`load_timeout_seconds` limits each attempt to read the dataset, load a task, or check a suite's
+params. It defaults to 100, and each is tried up to three times.
+
+#### Tasks the agent cannot run
+
+A task can be valid and still be one this agent cannot run, such as a task that needs a GPU. Its
+trials end as `unsupported` with a `reason`, count neither as passes nor as failures, and the other
+tasks run. The agent decides this, by [raising `UnsupportedSandbox`](#provision-a-trial-sandbox)
+during setup.
+
+The experiment does not check that an agent applies a task's settings. An agent that ignores a
+sandbox it was asked for, or takes no `sandbox` in its `start_data`, runs the task without one, and is
+scored on the result.
+
+### Provision a trial sandbox
+
+Give the agent's `start_data` model a field named `sandbox`. For a dataset task that needs a sandbox,
+the experiment fills it with a `SandboxConfig` that has the trial's UUID as its `sandbox_id`. A
+production caller can set the same field. Give the model's other fields defaults, or set them in every
+variant's `start_data`: a task's sandbox alone is enough for the agent to receive a `start_data`.
+
+Provision it in `@agent.setup`, and raise `UnsupportedSandbox` there, or in an Activity it calls,
+for one the agent cannot provide:
+
+```python
+from datetime import timedelta
+
+from pydantic import BaseModel
+from temporalio import activity, workflow
+
+from temporal_agent_kit import agent
+from temporal_agent_kit.agent_protocol import AgentConfig
+from temporal_agent_kit.sandbox import SandboxConfig, UnsupportedSandbox
+
+
+class StartData(BaseModel):
+    model: str = "gpt-4o-mini"
+    sandbox: SandboxConfig | None = None
+
+
+@activity.defn
+async def provision(sandbox: SandboxConfig) -> None:
+    if sandbox.gpus:
+        raise UnsupportedSandbox("needs a GPU")
+    ...
+
+
+@agent.defn
+class SupportAgent:
+    @agent.init
+    def __init__(self, config: AgentConfig, data: StartData | None = None) -> None:
+        self._sandbox = data.sandbox if data is not None else None
+
+    @agent.setup
+    async def setup(self) -> None:
+        if self._sandbox is not None:
+            await workflow.execute_activity(
+                provision, self._sandbox, start_to_close_timeout=timedelta(minutes=10)
+            )
+```
+
+Any other error in setup is an `agent_failed` trial, which counts as a failure. Evaluators open the
+same sandbox by `evaluation.trial_uuid`, after the agent has closed, so keep it until they are
+done.
+
+The `SandboxConfig` holds the task's `[environment]`, and the `user`, `network_mode` and
+`allowed_hosts` of its `[agent]`. A `network_mode` in `[agent]` replaces both of the
+`[environment]`'s network settings. A setting the task leaves out is `None`, and a field
+`SandboxConfig` does not name is in its `model_extra`. Raise `UnsupportedSandbox` for a setting the
+agent must not run without.
+
+`timeout_sec` is not passed on: the experiment enforces it. An agent that paces itself can read
+`workflow.info().execution_timeout`, which also covers building the sandbox and closing.
+
+### Set an agent's `start_data` from a task
+
+Besides the settings above, a dataset can put fields of its own in `[agent]`. Each one fills the
+field of the same name in the agent's `start_data`, so the agent needs nothing specific to
+experiments:
+
+```toml
+# task.toml
+[agent]
+persona = "strict reviewer"
+```
+
+They are added to the ones the variant sets. A variant cannot set a field that a task sets too. A
+field the agent does not have is ignored, so a misspelled one is too. A value of the wrong type makes
+the agent refuse to start, and its trial ends as `agent_failed`.
+
+### Write a dataset loader
+
+Implement `read_dataset`, which returns a `DatasetManifest` with a `TaskRef` for each task in
+order, and `load_task`, which turns a `TaskRef` into a `Task`:
+
+```python
+from temporal_agent_kit.evals.datasets import DatasetManifest, DatasetRef, Task, TaskRef
+
+
+class SupportDatasetLoader:
+    async def read_dataset(self, ref: DatasetRef) -> DatasetManifest:
+        if ref.uri != "memory:support":
+            raise ValueError(f"Unknown dataset: {ref.uri}")
+        return DatasetManifest(
+            name="support",
+            tasks=(TaskRef(id="brief", uri="memory:support/brief"),),
+        )
+
+    async def load_task(self, ref: TaskRef) -> Task:
+        if ref.uri != "memory:support/brief":
+            raise ValueError(f"Unknown task: {ref.uri}")
+        return Task(id=ref.id, instruction="Explain Workflows.")
+```
+
+Beside `id` and `instruction`, a `Task` has the tables of a `task.toml`: `eval` (a `TaskEval`),
+`environment` (a `SandboxConfig`), `agent` (an `AgentTaskSettings`) and `verifier` (a
+`VerifierTaskSettings`).
+
+Register it with `AgentKitPlugin(dataset_loader=SupportDatasetLoader())`, and run
+`DatasetRef(uri="memory:support")`. What a loader raises decides what happens:
+
+| Raised | Result |
+| --- | --- |
+| `ValueError` or `FileNotFoundError` | The dataset or task is wrong. It is not retried, and the experiment fails before its first trial. |
+| Anything else | Tried three times, then the experiment fails. |
+
 ### Experiment results
 
-The workflow returns `AgentExperimentResult` with four fields.
+The workflow returns `AgentExperimentResult` with five fields.
 
 - `experiment_id` is the experiment's Workflow ID.
 - `experiment_run_id` is the experiment's Run ID.
+- `dataset` is the `DatasetIdentity` of the dataset it ran: its `uri`, `name` and `version`. It is
+  `null` for inline tasks.
 - `trials` lists every trial in the matrix, in task, variant, then repetition order. Each is an
   `ExperimentTrialResult`: its `trial`, a `TrialRef` with its `index`, `task_id`, `variant_id`,
   `repetition` and `trial_uuid`, and its `outcome`, one of the types below by `status`.
@@ -447,15 +714,17 @@ The workflow returns `AgentExperimentResult` with four fields.
 | `outcome.status` | Type | What it has |
 | --- | --- | --- |
 | `scored` | `TrialScored` | The `agent` and `eval` executions, the suite's `result`, and `usage`, a `TrialUsage` with the agent's model usage and cost, or `usage_error` when it could not be priced or the suite reported none. A usage error does not fail the trial or its evaluation; see [Token usage and cost](#token-usage-and-cost). A turn whose handler reported an error is scored too. |
-| `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a rejected message, invalid start data, or the trial's timeout. |
+| `unsupported` | `TrialUnsupported` | The `reason` the agent [cannot run the task](#tasks-the-agent-cannot-run), and the `agent` execution that refused its sandbox. |
+| `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a rejected message, invalid start data, or the agent's timeout. |
 | `eval_failed` | `TrialEvalFailed` | The `agent` execution, the `eval` execution, `null` if it never started, and the `error`. |
 | `stopped` | `TrialStopped` | The `agent` execution, and the `eval` execution when the stop came while the suite ran. |
 | `not_run` | `TrialNotRun` | Nothing: the trial had not started when the experiment stopped. |
 
 The turn a suite scored is `result.source`: always the first turn of the trial's agent.
 
-The experiment records its agent, eval suite, and matrix size in its memo under
-`EXPERIMENT_MEMO` as it starts, so a visibility listing shows them without reading its history.
+The experiment records its agent, dataset, eval suite, and matrix size in its memo under
+`EXPERIMENT_MEMO`, so a visibility listing shows them without reading its history. A dataset and
+its number of tasks are added once the dataset is prepared.
 
 ### Watch an experiment's progress
 
@@ -464,9 +733,10 @@ An experiment publishes its progress on a Workflow Stream, topic `EXPERIMENT_EVE
 
 | `event.type` | When |
 | --- | --- |
-| `experiment_started` | The experiment starts, with its number of `trials` and `max_concurrency`. |
+| `experiment_preparing` | The experiment starts loading and checking the tasks of its `dataset`. Not published for inline tasks. |
+| `experiment_started` | The first trials start, with its number of `trials` and `max_concurrency`. |
 | `trial_agent_started` | A trial's agent starts, with its `agent_execution`. |
-| `trial_agent_ended` | The agent completes its turn, or fails with `error`. |
+| `trial_agent_ended` | The agent completes its turn, or fails with `error`. Not published for an agent that was stopped or cannot run the task. |
 | `trial_eval_started` | The trial's eval suite starts, with its `eval_execution`. |
 | `trial_ended` | The trial ended or was stopped, with its `outcome`. |
 | `experiment_stopping` | A stop was accepted, with how many trials were in flight and not started. |
@@ -492,6 +762,7 @@ an optional `reason`. No further trial starts, and every trial whose agent or ev
 running has that workflow cancelled; a trial already pricing its usage finishes. The experiment
 waits for the cancelled workflows to close, then returns a result that lists every trial, with
 `stop` set. The Update returns a `StopExperimentAck` with the trials in flight and not started.
+Stopped while it is still preparing a dataset, the experiment returns no trials.
 
 ```python
 from temporal_agent_kit.evals import (

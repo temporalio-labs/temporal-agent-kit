@@ -75,7 +75,7 @@ export function newDraft(agent: AgentDescriptor | undefined, suite: string): Exp
 const wholeAtLeastOne = (s: string) => /^\s*\d+\s*$/.test(s) && Number(s) >= 1;
 
 /** How big a draft is: its trials, how many waves of them run at its concurrency, and the
-    longest the experiment can take if every trial uses its whole timeout. */
+    longest the experiment can take if every agent and eval suite uses its whole timeout. */
 export function draftSize(draft: ExperimentDraft): { trials: number; waves: number; longestSeconds: number } {
   const reps = wholeAtLeastOne(draft.repetitions) ? Number(draft.repetitions) : 0;
   const conc = wholeAtLeastOne(draft.concurrency) ? Number(draft.concurrency) : 0;
@@ -83,7 +83,7 @@ export function draftSize(draft: ExperimentDraft): { trials: number; waves: numb
   const trials = draft.tasks.length * draft.variants.length * reps;
   const waves = conc ? Math.ceil(trials / conc) : 0;
   /* Each trial's agent gets a few seconds' grace to close past its timeout. */
-  return { trials, waves, longestSeconds: waves * (timeout + 5) };
+  return { trials, waves, longestSeconds: waves * (2 * timeout + 5) };
 }
 
 export interface DraftProblems {
@@ -139,7 +139,7 @@ export function draftRequest(
   for (const [value, name] of [
     [draft.repetitions, "Repetitions"],
     [draft.concurrency, "Trials in flight"],
-    [draft.timeout, "Trial timeout"]
+    [draft.timeout, "Timeout"]
   ] as const) {
     if (!wholeAtLeastOne(value)) messages.push(`${name} must be a whole number of at least 1`);
   }
@@ -153,7 +153,8 @@ export function draftRequest(
       variants,
       repetitions: Number(draft.repetitions),
       max_concurrency: Number(draft.concurrency),
-      trial_timeout_seconds: Number(draft.timeout),
+      default_agent_timeout_seconds: Number(draft.timeout),
+      default_eval_timeout_seconds: Number(draft.timeout),
       experiment_id: draft.experimentId.trim() || null
     }
   };

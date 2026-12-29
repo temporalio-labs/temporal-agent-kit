@@ -74,9 +74,9 @@ class StandInExperiment:
 
     @workflow.run
     async def run(self, request: AgentExperimentInput) -> AgentExperimentResult:
-        workflow.upsert_memo(
-            {EXPERIMENT_MEMO: ExperimentSummary.of(request).model_dump(mode="json")}
-        )
+        assert isinstance(request.tasks, list)
+        summary = ExperimentSummary.of(request, request.tasks)
+        workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         self._publish(ExperimentStarted(trials=0, max_concurrency=request.max_concurrency))
         handler = request.tasks[0].handler
         if handler == _FAIL:
@@ -203,13 +203,15 @@ def _body(handler: str = "reply", **fields: Any) -> dict[str, Any]:
         "variants": [{"id": "default"}, {"id": "terse", "start_data": {"style": "terse"}}],
         "repetitions": 2,
         "max_concurrency": 3,
-        "trial_timeout_seconds": 60,
+        "default_agent_timeout_seconds": 60,
+        "default_eval_timeout_seconds": 30,
         **fields,
     }
 
 
 _SUMMARY = {
     "agent": _AGENT_TYPE,
+    "dataset": None,
     "eval_suite": _SUITE_TYPE,
     "tasks": 1,
     "variants": 2,
@@ -252,6 +254,7 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
     assert detail["result"] == {
         "experiment_id": experiment["workflow_id"],
         "experiment_run_id": experiment["run_id"],
+        "dataset": None,
         "trials": [],
         "stop": None,
     }
@@ -262,11 +265,8 @@ async def test_a_started_experiment_resolves_its_keys_and_reports_its_input_and_
         _SUITE_TYPE,
     )
     assert request["variants"][1] == {"id": "terse", "start_data": {"style": "terse"}}
-    assert (request["repetitions"], request["max_concurrency"], request["trial_timeout_seconds"]) == (
-        2,
-        3,
-        60,
-    )
+    assert (request["repetitions"], request["max_concurrency"]) == (2, 3)
+    assert (request["default_agent_timeout_seconds"], request["default_eval_timeout_seconds"]) == (60, 30)
     execution = await env.client.get_workflow_handle(experiment["workflow_id"]).describe()
     assert execution.task_queue == task_queue
 

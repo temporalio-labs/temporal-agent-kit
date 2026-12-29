@@ -64,6 +64,9 @@ from temporalio.plugin import SimplePlugin
 from temporalio.worker import WorkerConfig
 
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
+from temporal_agent_kit.evals.dataset_activities import DatasetActivities
+from temporal_agent_kit.evals.datasets import DatasetLoader
+from temporal_agent_kit.evals.eval_suite_activities import EvalSuiteActivities
 from temporal_agent_kit.evals.eval_workflow import is_eval_suite
 from temporal_agent_kit.evals.evaluators import _get_evaluator_name
 from temporal_agent_kit.evals.trajectory_activities import TrajectoryActivities
@@ -197,6 +200,9 @@ class AgentKitPlugin(SimplePlugin):
       Activity bodies of Activity-backed evaluators declared in ``evaluators``.
     * **Experiment workflow** — ``AgentExperiment``, on every worker that registers an
       ``@agent.eval_suite_defn`` suite, unless the worker registers it already.
+    * **Experiment activities** — on every worker that registers a suite or ``AgentExperiment``,
+      the one that checks the params a dataset's tasks give a suite. With a ``dataset_loader``,
+      also the ones that read a dataset and load its tasks.
 
     Args:
         tools: The agent's tools. The activity-backed ones get their durable bodies
@@ -208,6 +214,9 @@ class AgentKitPlugin(SimplePlugin):
         evaluators: The evaluators used by the worker's eval suites. Pass each suite's full
             evaluator list. Inline evaluators run in the Workflow. Activity evaluators must
             have names unique across the worker's Activities.
+        dataset_loader: Reads the datasets of the experiments this worker runs, such as
+            :class:`~temporal_agent_kit.evals.GitHubDatasetLoader`. ``None`` leaves the worker
+            able to run only experiments with inline tasks.
         large_payload_offload: Where the data converter offloads oversized payloads —
             large tool results routinely exceed Temporal's ~2 MB
             limit. Defaults to :func:`~temporal_agent_kit.utils.large_payload.local_payload_storage`,
@@ -233,6 +242,7 @@ class AgentKitPlugin(SimplePlugin):
         tools: Sequence[Callable[..., Any]] = (),
         filesystems: Sequence[type[AnyFileSystem]] = (),
         evaluators: Sequence[Evaluator[Any]] = (),
+        dataset_loader: DatasetLoader[Any] | None = None,
         # Defaulting to the shared local storage rather than to ``None`` keeps ``None`` free
         # to mean the one other thing a caller might want: no offloading at all.
         large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,
@@ -246,6 +256,15 @@ class AgentKitPlugin(SimplePlugin):
             *_tool_activities(tools),
             *_filesystem_activities(filesystems),
         ]
+        if dataset_loader is not None:
+            # A class passes the protocol's own check, since it has the methods too.
+            if isinstance(dataset_loader, type) or not isinstance(dataset_loader, DatasetLoader):
+                raise TypeError(
+                    f"AgentKitPlugin(dataset_loader=...) got {dataset_loader!r}, which is not a "
+                    "dataset loader. Pass an instance, such as FolderDatasetLoader()."
+                )
+            dataset_activities = DatasetActivities(dataset_loader)
+            self._worker_activities += [dataset_activities.read, dataset_activities.load_task]
 
         def data_converter(converter: DataConverter | None) -> DataConverter:
             return _data_converter(converter, offload=large_payload_offload)
@@ -283,12 +302,14 @@ class AgentKitPlugin(SimplePlugin):
             ],
         )
         workflows = list(config.get("workflows") or [])
-        runs_suites = any(isinstance(cls, type) and is_eval_suite(cls) for cls in workflows)
+        suites = [cls for cls in workflows if isinstance(cls, type) and is_eval_suite(cls)]
+        runs_suites = bool(suites)
         names = {_workflow_name(cls) for cls in workflows}
         if runs_suites and _workflow_name(AgentExperiment) not in names:
             workflows.append(AgentExperiment)
             config["workflows"] = workflows
-        if self._has_evaluators or runs_suites:
+        runs_experiments = AgentExperiment in workflows
+        if self._has_evaluators or runs_suites or runs_experiments:
             # Like the other Kit activities, a capture or pricing Activity the worker passes
             # itself is kept. Evaluator Activities must not collide with any of them.
             activities = _merge_activities(
@@ -304,6 +325,8 @@ class AgentKitPlugin(SimplePlugin):
                     raise ValueError(f"duplicate Activity name {name!r} in AgentKitPlugin")
                 registered[name] = fn
                 activities.append(fn)
+        if runs_experiments:
+            activities = _merge_activities(activities, [EvalSuiteActivities(suites).validate])
         config["activities"] = activities
         return config
 
