@@ -592,7 +592,7 @@ on the client is enough — Temporal applies a client's plugins to workers built
 ## Querying every session's events
 
 Every agent copies its event stream to the worker's event sink: after each turn, every 30
-seconds while a turn runs, after every 1,000 events, and once more before it closes. A turn
+seconds while a running turn publishes, after every 1,000 events, and once more before it closes. A turn
 never waits for the copy, and a failed copy is retried, idle or not, until it
 succeeds: the events stay in the stream.
 

@@ -263,7 +263,7 @@ The agent keeps a **watermark**: how far export has got, and the next `seq` to a
 everything after the watermark when any of these happens:
 
 - a turn ends;
-- 30 seconds pass while a turn is running;
+- 30 seconds after a running turn publishes something new. A turn that is only waiting, for an approval say, starts no timers, so it can wait for days without filling its history;
 - 1,000 events have been published since the last export;
 - it is closing. The export runs alongside `@agent.teardown`; once that returns, the agent exports what is left, with one prompt retry, and closes whether or not that works, after 30 seconds at most.
 

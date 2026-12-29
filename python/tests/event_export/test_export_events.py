@@ -71,10 +71,11 @@ UNREACHABLE = RuntimeError("the sink is unreachable")
 
 
 class Work(BaseModel):
-    """How many events to publish, then how long to keep the turn open."""
+    """How many events to publish, then how long to keep the turn open, ``rounds`` times over."""
 
     seconds: float
     publish: int = 0
+    rounds: int = 1
 
 
 @agent.defn(name="ExportProbeAgent")
@@ -94,12 +95,13 @@ class ExportProbeAgent:
 
     @agent.accepts
     async def work(self, message: Work) -> TextReply:
-        """Publish ``publish`` events, then keep the turn open for ``seconds``."""
-        for i in range(message.publish):
-            self._runner.publish(
-                ToolProgressDelta(tool_id="t", tool_name="work", progress_delta=str(i))
-            )
-        await workflow.sleep(message.seconds)
+        """Publish ``publish`` events, then keep the turn open for ``seconds``: one round."""
+        for _ in range(message.rounds):
+            for i in range(message.publish):
+                self._runner.publish(
+                    ToolProgressDelta(tool_id="t", tool_name="work", progress_delta=str(i))
+                )
+            await workflow.sleep(message.seconds)
         return TextReply(text="done")
 
 
@@ -475,6 +477,25 @@ async def test_a_long_turn_exports_while_it_runs(env: Env):
     # The first export ran at the first interval; the later ones had nothing new to copy.
     assert len(during_turn) == 1
     assert ranges[-1][1] == _turn_end_offset(env) + 1
+
+
+async def test_a_turn_that_waits_for_days_starts_one_timer_per_export(env: Env):
+    handle = await _start(env)
+    wait = timedelta(days=2)
+    await _send(handle, "work", {"seconds": wait.total_seconds(), "publish": 1, "rounds": 2})
+    await env.environment.sleep(wait.total_seconds() * 2)
+    await _exported(env, handle)
+
+    ranges = await _export_ranges(env, handle)
+    during_turn = [r for r in ranges if r[1] <= _turn_end_offset(env)]
+    assert len(during_turn) == 2
+    fired = [
+        event.timer_fired_event_attributes
+        async for event in handle.fetch_history_events()
+        if event.HasField("timer_fired_event_attributes")
+    ]
+    # Each round's own wait, and the interval that exported what it published.
+    assert len(fired) == 4
 
 
 async def test_a_busy_turn_exports_before_it_ends(env: Env):

@@ -24,8 +24,8 @@ from temporal_agent_kit.event_export.stream import (
 )
 
 EXPORT_INTERVAL_WHILE_BUSY = timedelta(seconds=30)
-"""How often a running turn exports, so a long turn (and the subagent turns it links) is not
-invisible in the sink until it ends."""
+"""The longest a running turn's events wait for an export, so a long turn (and the subagent turns
+it links) is not invisible in the sink until it ends."""
 
 EXPORT_AFTER_EVENTS = 1000
 """Export once this many events have been published since the last export."""
@@ -94,23 +94,28 @@ class EventExporter:
         if left := self._stream_offset() - self._watermark.cursor.offset:
             workflow.logger.warning("Closing with %d events not exported", left)
 
+    def _interval_needed(self) -> bool:
+        """Whether a running turn has events no export has tried to copy. Without that condition,
+        a turn waiting days for an approval would fill its history with timers."""
+        return self._busy() and self._stream_offset() > self._attempted
+
     def _volume_reached(self) -> bool:
         return self._stream_offset() - self._attempted >= EXPORT_AFTER_EVENTS
 
     async def _run(self) -> None:
         while not self._finishing:
-            busy = self._busy()
+            interval_needed = self._interval_needed()
             try:
-                # While a turn runs, the timeout is the interval timer. A change in busy wakes
-                # the loop to arm or disarm it.
+                # The timeout is the interval timer. A change in whether it is needed wakes the
+                # loop to arm or disarm it.
                 await workflow.wait_condition(
                     lambda: (
                         self._finishing
                         or self._requested
                         or self._volume_reached()
-                        or self._busy() != busy
+                        or self._interval_needed() != interval_needed
                     ),
-                    timeout=EXPORT_INTERVAL_WHILE_BUSY if busy else None,
+                    timeout=EXPORT_INTERVAL_WHILE_BUSY if interval_needed else None,
                     timeout_summary="event export interval",
                 )
             except asyncio.TimeoutError:
