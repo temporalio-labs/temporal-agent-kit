@@ -15,7 +15,6 @@ from temporal_agent_kit.evals.datasets import (
     Task,
     TaskRef,
 )
-from temporal_agent_kit.evals.value_errors import value_error_message
 
 READ_DATASET_ACTIVITY = "agentkit.eval.read_dataset"
 """The Activity an experiment runs once, on its own task queue, to list a dataset's tasks."""
@@ -63,4 +62,4 @@ class DatasetActivities:
 
 
 def _invalid(exc: Exception, error_type: str) -> ApplicationError:
-    return ApplicationError(value_error_message(exc), type=error_type, non_retryable=True)
+    return ApplicationError(str(exc), type=error_type, non_retryable=True)

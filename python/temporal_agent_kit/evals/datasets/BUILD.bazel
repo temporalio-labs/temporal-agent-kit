@@ -19,7 +19,6 @@ py_library(
     deps = [
         ":models",
         "//python/temporal_agent_kit:sandbox",
-        "//python/temporal_agent_kit/evals:value_errors",
         "@pypi//pydantic",
     ],
 )
