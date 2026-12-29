@@ -297,7 +297,7 @@ async def get_experiment(
     temporal: Client, task_queues: set[str], workflow_id: str, run_id: str | None = None
 ) -> ExperimentRunDetail | None:
     """The experiment run ``run_id`` under ``workflow_id``, or its latest run, with its input and
-    its result or failure. Only experiments on ``task_queues`` are visible."""
+    its result or failure; ``None`` when it is not an experiment on one of ``task_queues``."""
     execution = await _experiment_execution(temporal, task_queues, workflow_id, run_id)
     if execution is None:
         return None
@@ -331,7 +331,8 @@ async def experiment_events(
     temporal: Client, task_queues: set[str], workflow_id: str, from_offset: int = 0
 ) -> AsyncIterator[tuple[ExperimentEvent, int]] | None:
     """The latest run's events from ``from_offset`` on, each with the offset to pass back as
-    ``from_offset`` to resume after it. Only experiments on ``task_queues`` are visible.
+    ``from_offset`` to resume after it; ``None`` when ``workflow_id`` is not an experiment on one of
+    ``task_queues``.
 
     A running experiment's events follow live until it publishes ``experiment_ended``. A closed
     one's are read as they were retained, then the iterator ends."""
@@ -359,7 +360,8 @@ async def stop_experiment(
     workflow_id: str,
     request: StopExperimentRequest,
 ) -> StopExperimentAck | None:
-    """Stop the experiment's latest run on the console's task queues.
+    """Stop the experiment's latest run; ``None`` when ``workflow_id`` is not an experiment on one of
+    ``task_queues``.
 
     Raises ``ExperimentNotRunning`` when the run has closed, before or during the request."""
     execution = await _experiment_execution(temporal, task_queues, workflow_id)
