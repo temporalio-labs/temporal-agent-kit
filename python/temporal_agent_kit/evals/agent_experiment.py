@@ -49,7 +49,13 @@ from temporal_agent_kit.evals.agent_experiment_events import (
     WorkflowExecution,
 )
 from temporal_agent_kit.evals.dataset_activities import DatasetActivities
-from temporal_agent_kit.evals.datasets import DatasetRef, Task, TaskRef
+from temporal_agent_kit.evals.datasets import (
+    AgentTaskSettings,
+    DatasetRef,
+    Task,
+    TaskRef,
+    VerifierTaskSettings,
+)
 from temporal_agent_kit.evals.eval_suite_activities import EvalSuiteActivities
 from temporal_agent_kit.evals.eval_workflow import (
     EvalSuiteInput,
@@ -269,47 +275,13 @@ class StopExperimentAck(BaseModel):
 
 
 @dataclass(frozen=True)
-class _TrialTimeouts:
-    """How long each part of a trial may run.
-
-    A task that sets none of its own limits shares the trial timeout between its agent and suite.
-    One that sets any gives each part a limit of its own, and the agent or suite it sets none for
-    gets the trial timeout."""
-
-    sandbox_build: timedelta
-    agent: timedelta
-    eval: timedelta
-    trial: timedelta
-    # The agent's execution timeout: its build, its run, and the grace period it has to close.
-    agent_execution: timedelta
-
-    @classmethod
-    def of(cls, trial_timeout_seconds: int, task: Task | None = None) -> _TrialTimeouts:
-        """The limits for ``task``, or for an inline task."""
-        trial = timedelta(seconds=trial_timeout_seconds)
-        build_seconds = task.environment.build_timeout_sec if task and task.environment else None
-        agent_seconds = task.agent.timeout_sec if task else None
-        eval_seconds = task.verifier.timeout_sec if task else None
-        sandbox_build = timedelta(seconds=0 if build_seconds is None else build_seconds)
-        agent = trial if agent_seconds is None else timedelta(seconds=agent_seconds)
-        evaluation = trial if eval_seconds is None else timedelta(seconds=eval_seconds)
-        if any(limit is not None for limit in (build_seconds, agent_seconds, eval_seconds)):
-            trial = sandbox_build + agent + evaluation
-        return cls(
-            sandbox_build=sandbox_build,
-            agent=agent,
-            eval=evaluation,
-            trial=trial,
-            agent_execution=sandbox_build + agent + timedelta(seconds=_CLOSE_GRACE_SECONDS),
-        )
-
-
-@dataclass(frozen=True)
 class _RunnableTask:
     data: ExperimentTask
-    timeouts: _TrialTimeouts
-    # What the task adds to the variant's ``start_data``.
     start_data: dict[str, JsonValue] = field(default_factory=dict)
+    # The tables of a dataset task. An inline task has none.
+    environment: SandboxConfig = SandboxConfig()
+    agent: AgentTaskSettings = AgentTaskSettings()
+    verifier: VerifierTaskSettings = VerifierTaskSettings()
 
 
 @dataclass
@@ -353,8 +325,7 @@ class AgentExperiment:
         self._loading = isinstance(request.tasks, DatasetTasks)
         self._dataset_load: asyncio.Task[list[_RunnableTask]] | None = None
         if not isinstance(request.tasks, DatasetTasks):
-            timeouts = _TrialTimeouts.of(request.trial_timeout_seconds)
-            self._build_matrix(request, [_RunnableTask(task, timeouts) for task in request.tasks])
+            self._build_matrix(request, [_RunnableTask(task) for task in request.tasks])
 
     def _build_matrix(self, request: AgentExperimentInput, tasks: Sequence[_RunnableTask]) -> None:
         matrix = product(tasks, request.variants, range(1, request.repetitions + 1))
@@ -518,8 +489,10 @@ class AgentExperiment:
                         eval_suite=suite,
                         eval_params=task.eval.params,
                     ),
-                    _TrialTimeouts.of(request.trial_timeout_seconds, task),
                     start_data,
+                    environment=task.environment or SandboxConfig(),
+                    agent=task.agent,
+                    verifier=task.verifier,
                 )
             )
 
@@ -622,7 +595,17 @@ class AgentExperiment:
     async def _run_trial(
         self, request: AgentExperimentInput, trial_id: str, trial: _Trial
     ) -> None:
-        task, timeouts = trial.task.data, trial.task.timeouts
+        task = trial.task.data
+        build_limit = trial.task.environment.build_timeout_sec
+        agent_limit = trial.task.agent.timeout_sec
+        eval_limit = trial.task.verifier.timeout_sec
+        trial_timeout = timedelta(seconds=request.trial_timeout_seconds)
+        build_timeout = timedelta(seconds=build_limit or 0)
+        agent_timeout = timedelta(seconds=agent_limit) if agent_limit else trial_timeout
+        eval_timeout = timedelta(seconds=eval_limit) if eval_limit else trial_timeout
+        # A task that sets no limit shares the trial timeout between its agent and suite.
+        if build_limit or agent_limit or eval_limit:
+            trial_timeout = build_timeout + agent_timeout + eval_timeout
         handle: workflow.ChildWorkflowHandle[Any, Any] | None = None
         # How far the trial got: its agent once started, the same once its turn completed, its
         # suite once started, and the suite's result.
@@ -630,7 +613,7 @@ class AgentExperiment:
         completed_agent: WorkflowExecution | None = None
         evaluation: WorkflowExecution | None = None
         scored: tuple[WorkflowExecution, WorkflowExecution, EvalSuiteResult] | None = None
-        deadline = asyncio.timeout(timeouts.trial.total_seconds())
+        deadline = asyncio.timeout(trial_timeout.total_seconds())
         try:
             async with deadline:
                 args: list[Any] = [
@@ -650,7 +633,9 @@ class AgentExperiment:
                     id=f"{trial_id}/agent",
                     task_queue=request.agent_task_queue,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                    execution_timeout=timeouts.agent_execution,
+                    execution_timeout=build_timeout
+                    + agent_timeout
+                    + timedelta(seconds=_CLOSE_GRACE_SECONDS),
                     cancellation_type=workflow.ChildWorkflowCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
                 agent = WorkflowExecution(
@@ -674,7 +659,7 @@ class AgentExperiment:
                     task_queue=request.eval_task_queue(task.eval_suite),
                     result_type=EvalSuiteResult,
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                    execution_timeout=timeouts.eval,
+                    execution_timeout=eval_timeout,
                     cancellation_type=workflow.ChildWorkflowCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
                 evaluation = WorkflowExecution(
@@ -713,7 +698,10 @@ class AgentExperiment:
             else:
                 error = _failure_message(
                     exc,
-                    timeouts,
+                    trial_timeout=trial_timeout,
+                    build_timeout=build_timeout,
+                    agent_timeout=agent_timeout,
+                    eval_timeout=eval_timeout,
                     deadline_expired=deadline.expired(),
                     agent_completed=completed_agent is not None,
                 )
@@ -759,21 +747,24 @@ def _child_cause(exc: FailureError | TimeoutError) -> BaseException | None:
 
 def _failure_message(
     exc: FailureError | TimeoutError,
-    timeouts: _TrialTimeouts,
     *,
+    trial_timeout: timedelta,
+    build_timeout: timedelta,
+    agent_timeout: timedelta,
+    eval_timeout: timedelta,
     deadline_expired: bool,
     agent_completed: bool,
 ) -> str:
     if deadline_expired or isinstance(exc, TimeoutError):
-        return f"Trial exceeded its {_seconds(timeouts.trial)} timeout"
+        return f"Trial exceeded its {_seconds(trial_timeout)} timeout"
     if isinstance(exc, ChildWorkflowError) and isinstance(exc.cause, TemporalTimeoutError):
         if agent_completed:
-            return f"Eval suite exceeded its {_seconds(timeouts.eval)} timeout"
-        build = timeouts.sandbox_build
-        build_part = f"{_seconds(build)} to build its sandbox, " if build else ""
+            return f"Eval suite exceeded its {_seconds(eval_timeout)} timeout"
+        limit = build_timeout + agent_timeout + timedelta(seconds=_CLOSE_GRACE_SECONDS)
+        build_part = f"{_seconds(build_timeout)} to build its sandbox, " if build_timeout else ""
         return (
-            f"Agent exceeded its {_seconds(timeouts.agent_execution)} execution timeout "
-            f"({build_part}{_seconds(timeouts.agent)} to run and "
+            f"Agent exceeded its {_seconds(limit)} execution timeout "
+            f"({build_part}{_seconds(agent_timeout)} to run and "
             f"{_CLOSE_GRACE_SECONDS}s shutdown grace)"
         )
     return _error_message(_child_cause(exc) or exc)
