@@ -198,8 +198,10 @@ Continue-As-New, along with the stream state. It exports when any of these happe
 - **Volume:** N events or B bytes published since the last export. This works only where the
   agent sees every event: on workflow streams, where Activity-published events arrive as Signals.
   With Redis, Activities write to Redis directly, so the other triggers cover it.
-- **A timer while busy:** every T seconds while a turn is active, so a long turn is not invisible
-  until it ends.
+- **A timer while busy:** T seconds after an active turn publishes something no export has tried to
+  copy, so a long turn is not invisible until it ends. With nothing new there is no timer: one that
+  re-armed for as long as the turn is active would add about 14,400 history events a day, and a turn
+  waiting on an approval would reach Temporal's 51,200-event limit in under four days.
 - **At close,** with a timeout. The agent exports the end of the session while its teardown hook
   runs, then waits for a final export, up to the timeout, and closes anyway. Anything not exported stays in the stream, which the Query can still read while
   the closed run's history is retained.
