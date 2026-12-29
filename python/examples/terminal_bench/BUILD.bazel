@@ -22,9 +22,9 @@ agent_kit_module_binary(
 agent_kit_agent(
     name = "CodingAgent",
     agent = "examples.terminal_bench.workflow:CodingAgent",
-    description = "Runs the Cargo Flight Dispatch coding task in a per-trial Modal sandbox.",
+    description = "Runs a Terminal-Bench task in a per-trial Modal sandbox.",
     key = "cargo-coding-agent",
-    label = "Cargo Flight Dispatch agent",
+    label = "Terminal-Bench agent",
     task_queue = "cargo-agent",
     deps = [":workflow"],
 )
@@ -53,7 +53,6 @@ agent_kit_agent_registry(
 py_library(
     name = "modal_sandbox",
     srcs = ["modal_sandbox.py"],
-    data = ["sandbox.Dockerfile"],
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [

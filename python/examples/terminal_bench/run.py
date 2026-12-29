@@ -1,4 +1,4 @@
-"""Compare two coding prompts on Cargo Flight Dispatch using a running Temporal server."""
+"""Compare two coding prompts on a Terminal-Bench task using a running Temporal server."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from examples.terminal_bench.modal_sandbox import (
-    CARGO_DATASET_URI,
     CREATED_SANDBOXES,
     SandboxActivities,
     open_agent_sandbox,
@@ -30,6 +29,8 @@ from temporal_agent_kit.evals import (
 from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput
 from temporal_agent_kit.plugin import AgentKitPlugin
 
+TASKS = "github://harbor-framework/terminal-bench@4070d6cef56a7d20cb5dc98d5e10ada88a6b9440/tasks"
+TASK = "cargo-flight-dispatch"
 MODEL = "claude-sonnet-5-5"
 EXPERIMENT_QUEUE = "cargo-experiment"
 AGENT_QUEUE = "cargo-agent"
@@ -42,10 +43,10 @@ Use the supplied configuration to find missing behavior. Preserve the existing o
 Run the exact command in the task, inspect the output against the inputs, and independently check the limits and summary arithmetic. Re-run the command to verify deterministic output."""
 
 
-def build_request(model: str) -> AgentExperimentInput:
+def build_request(task: str, model: str) -> AgentExperimentInput:
     return (
         DatasetExperimentBuilder(
-            DatasetRef(uri=CARGO_DATASET_URI),
+            DatasetRef(uri=f"{TASKS}/{task}"),
             agent=CodingAgent,
             handler=CodingAgent.solve,
             agent_task_queue=AGENT_QUEUE,
@@ -104,8 +105,8 @@ async def run(args: argparse.Namespace) -> None:
         ),
     ):
         handle = await client.start_workflow(
-            AgentExperiment.run, build_request(args.model),
-            id=args.workflow_id or f"cargo-prompt-comparison-{uuid4()}",
+            AgentExperiment.run, build_request(args.task, args.model),
+            id=args.workflow_id or f"{args.task}-prompt-comparison-{uuid4()}",
             task_queue=EXPERIMENT_QUEUE,
         )
         print(f"Started experiment {handle.id}", flush=True)
@@ -124,6 +125,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--address", default=os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     parser.add_argument("--namespace", default=os.getenv("TEMPORAL_NAMESPACE", "default"))
+    parser.add_argument("--task", default=TASK, help="a folder in Terminal-Bench's tasks/")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--workflow-id")
     asyncio.run(run(parser.parse_args()))

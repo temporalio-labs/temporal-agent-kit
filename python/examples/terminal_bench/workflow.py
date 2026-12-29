@@ -46,7 +46,6 @@ class ModelVariant(BaseModel):
 
 class CodingDeps(KitDeps):
     sandbox_id: str
-    workdir: str | None = None
 
 
 def _resolve_model(
@@ -73,7 +72,7 @@ async def run_command(ctx: RunContext[CodingDeps], command: str) -> str:
     """Run a shell command in the task's sandbox."""
     sandbox = await modal_sandbox.get_sandbox(ctx.deps.sandbox_id)
     status, stdout, stderr = await modal_sandbox.run_command(
-        sandbox, "/bin/sh", "-c", command, timeout=120, workdir=ctx.deps.workdir
+        sandbox, "/bin/sh", "-c", command, timeout=120
     )
     return f"Exit code: {status}\n{stdout[-20000:]}\n{stderr[-20000:]}"
 
@@ -119,8 +118,8 @@ class CodingAgent:
         sandbox = self.variant.sandbox
         if sandbox is None or sandbox.sandbox_id is None:
             raise UnsupportedSandbox("The coding agent requires a sandbox ID")
-        if sandbox.sandbox_files_uri != f"{modal_sandbox.CARGO_DATASET_URI}/environment":
-            raise UnsupportedSandbox("This agent supports only the pinned Cargo Flight Dispatch task")
+        if sandbox.sandbox_files_uri is None:
+            raise UnsupportedSandbox("The coding agent requires an environment folder")
         await workflow.execute_activity_method(
             modal_sandbox.SandboxActivities.create_trial_sandbox,
             sandbox,
@@ -145,7 +144,6 @@ class CodingAgent:
                 deps=CodingDeps(
                     runner=self.runner,
                     sandbox_id=sandbox.sandbox_id,
-                    workdir="/app",
                 ),
                 usage_limits=UsageLimits(request_limit=60),
             )

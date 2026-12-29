@@ -1,14 +1,25 @@
-# Cargo Flight Dispatch prompt comparison
+# Terminal-Bench prompt comparison
 
-The baseline uses CodingAgent's original system prompt. The candidate adds instructions for resolving conflicts between limits and planning targets, preserving the output fields, and checking the resulting plan. Both variants use the same Claude model, benchmark task, and verifier. The experiment runs one repetition per variant.
+The baseline uses CodingAgent's original system prompt. The candidate adds instructions for resolving conflicts between limits and planning targets, preserving the output fields, and checking the resulting plan. Both variants use the same Claude model, benchmark task, and verifier. The experiment runs one repetition per variant, on Cargo Flight Dispatch unless you pass another task with `--task`.
 
-`cargo-experiment` loads the dataset and coordinates the trials. `cargo-agent` provisions a fresh Modal sandbox for each trial and runs the coding agent. `cargo-verifier` runs `RunTaskTests` against the same sandbox. The runner terminates each sandbox when the experiment finishes. Modal also applies a sandbox lifetime limit.
+`cargo-experiment` loads the task and coordinates the trials. `cargo-agent` provisions a fresh Modal sandbox for each trial and runs the coding agent. `cargo-verifier` runs `RunTaskTests` in the same sandbox and reports the reward and each test. The runner terminates each sandbox when the experiment finishes. Modal also applies a sandbox lifetime limit of 40 minutes.
 
-The GitHub loader reads only the pinned [Cargo Flight Dispatch task](https://github.com/harbor-framework/terminal-bench/tree/4070d6cef56a7d20cb5dc98d5e10ada88a6b9440/tasks/cargo-flight-dispatch). The agent reports any other task as unsupported. The suite fetches Cargo's `tests/` directory and reports the reward and each pytest case.
+The GitHub loader reads one task from a pinned commit of [Terminal-Bench](https://github.com/harbor-framework/terminal-bench/tree/4070d6cef56a7d20cb5dc98d5e10ada88a6b9440/tasks).
+
+## One sandbox, two containers
+
+Terminal-Bench tasks set `environment_mode = "separate"`: the tests run in an image of their own and see only the files listed in `artifacts`. This example keeps both in the trial's sandbox, as two containers:
+
+1. The agent works in a container built from the task's `environment/Dockerfile`.
+2. To score the trial, `open_agent_sandbox` adds a container built from the task's `tests/Dockerfile`, copies the `artifacts` into it, and runs the tests there.
+
+The second container is a Modal sidecar, which Modal still marks as experimental.
+
+A task that needs Docker Compose or a GPU is reported as unsupported before the agent runs. A task with `[[verifier.collect]]` commands or `artifacts` with options fails when it is scored.
 
 ## Run locally
 
-Authenticate with Modal and set `ANTHROPIC_API_KEY` or configure an Anthropic-compatible gateway with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. Use `--model` if your provider exposes a different model ID.
+Install `git`, authenticate with Modal, and set `ANTHROPIC_API_KEY` or configure an Anthropic-compatible gateway with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. Use `--model` if your provider exposes a different model ID.
 
 Start a local Temporal server in one terminal. A database file retains the experiment after the workers exit.
 
@@ -25,7 +36,7 @@ bazel run //python/temporal_agent_kit/web:cli -- serve \
   python/examples/terminal_bench/agents.toml
 ```
 
-Run the experiment and open **Evals → Experiments** in the console.
+Run the experiment, adding `--task <folder name>` for another task, and open **Evals → Experiments** in the console.
 
 ```sh
 bazel run //python/examples/terminal_bench:run -- --address localhost:17233

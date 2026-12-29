@@ -5,10 +5,10 @@
 key = "cargo-coding-agent"
 workflow_type = "CodingAgent"
 task_queue = "cargo-agent"
-label = "Cargo Flight Dispatch agent"
+label = "Terminal-Bench agent"
 schema = "CodingAgent.schema.json"
 description = """
-Runs the Cargo Flight Dispatch coding task in a per-trial Modal sandbox."""
+Runs a Terminal-Bench task in a per-trial Modal sandbox."""
 
 [[eval_suites]]
 key = "run-task-tests"
