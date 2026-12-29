@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-from pathlib import Path
 from uuid import uuid4
 
 import modal
@@ -14,6 +13,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from examples.terminal_bench.modal_sandbox import (
+    CARGO_DATASET_URI,
     CREATED_SANDBOXES,
     SandboxActivities,
     open_agent_sandbox,
@@ -24,7 +24,7 @@ from temporal_agent_kit.evals import (
     AgentVariant,
     DatasetExperimentBuilder,
     DatasetRef,
-    FolderDatasetLoader,
+    GitHubDatasetLoader,
     RunTaskTests,
 )
 from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput
@@ -43,10 +43,9 @@ Run the exact command in the task, inspect the output against the inputs, and in
 
 
 def build_request(model: str) -> AgentExperimentInput:
-    dataset = Path(__file__).resolve().with_name("dataset")
     return (
         DatasetExperimentBuilder(
-            DatasetRef(uri=dataset.as_uri()),
+            DatasetRef(uri=CARGO_DATASET_URI),
             agent=CodingAgent,
             handler=CodingAgent.solve,
             agent_task_queue=AGENT_QUEUE,
@@ -75,7 +74,7 @@ async def run(args: argparse.Namespace) -> None:
         client.service_client,
         namespace=args.namespace,
         data_converter=client.data_converter,
-        plugins=[AgentKitPlugin(dataset_loader=FolderDatasetLoader())],
+        plugins=[AgentKitPlugin(dataset_loader=GitHubDatasetLoader())],
     )
     eval_client = Client(
         client.service_client,
@@ -84,7 +83,7 @@ async def run(args: argparse.Namespace) -> None:
         plugins=[
             AgentKitPlugin(
                 evaluators=RunTaskTests.evaluators,
-                dataset_loader=FolderDatasetLoader(),
+                dataset_loader=GitHubDatasetLoader(),
                 open_agent_sandbox=open_agent_sandbox,
             )
         ],

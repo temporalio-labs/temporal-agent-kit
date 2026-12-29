@@ -4,7 +4,7 @@ The baseline uses CodingAgent's original system prompt. The candidate adds instr
 
 `cargo-experiment` loads the dataset and coordinates the trials. `cargo-agent` provisions a fresh Modal sandbox for each trial and runs the coding agent. `cargo-verifier` runs `RunTaskTests` against the same sandbox. The runner terminates each sandbox when the experiment finishes. Modal also applies a sandbox lifetime limit.
 
-The task and verifier are pinned to [Terminal-Bench](https://github.com/harbor-framework/terminal-bench/tree/4070d6cef56a7d20cb5dc98d5e10ada88a6b9440/tasks/cargo-flight-dispatch) under the [upstream license](TERMINAL-BENCH-LICENSE). The suite loads the task's `tests/` directory and reports its reward and each pytest case as a separate check.
+The GitHub loader reads only the pinned [Cargo Flight Dispatch task](https://github.com/harbor-framework/terminal-bench/tree/4070d6cef56a7d20cb5dc98d5e10ada88a6b9440/tasks/cargo-flight-dispatch). The agent reports any other task as unsupported. The suite fetches Cargo's `tests/` directory and reports the reward and each pytest case.
 
 ## Run locally
 

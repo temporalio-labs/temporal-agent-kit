@@ -2,19 +2,9 @@ load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel:agents.bzl", "agent_kit_agent", "agent_kit_agent_registry", "agent_kit_eval_suite")
 load("//bazel:binary.bzl", "agent_kit_module_binary")
 
-# gazelle:exclude dataset
-
-filegroup(
-    name = "benchmark",
-    srcs = glob([
-        "dataset/**",
-    ]),
-)
-
 agent_kit_module_binary(
     name = "run",
     srcs = ["run.py"],
-    data = [":benchmark"],
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
@@ -63,6 +53,7 @@ agent_kit_agent_registry(
 py_library(
     name = "modal_sandbox",
     srcs = ["modal_sandbox.py"],
+    data = ["sandbox.Dockerfile"],
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [

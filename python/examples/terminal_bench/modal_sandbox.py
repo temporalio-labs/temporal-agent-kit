@@ -13,7 +13,6 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 import modal
 from modal.exception import AlreadyExistsError
@@ -22,6 +21,10 @@ from temporalio.exceptions import ApplicationError
 
 from temporal_agent_kit.sandbox import SandboxConfig
 
+_REPOSITORY = "harbor-framework/terminal-bench"
+_REVISION = "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440"
+_TASK_PATH = "tasks/cargo-flight-dispatch"
+CARGO_DATASET_URI = f"github://{_REPOSITORY}@{_REVISION}/{_TASK_PATH}"
 DEFAULT_APP = "tak-terminal-bench"
 DEFAULT_START_TIMEOUT = timedelta(minutes=20)
 CREATED_SANDBOXES: dict[str, str] = {}
@@ -140,16 +143,12 @@ class SandboxActivities:
     async def create_trial_sandbox(self, setup: SandboxConfig) -> None:
         sandbox_id = setup.sandbox_id
         assert sandbox_id is not None
-        if setup.docker_image:
-            image = modal.Image.from_registry(setup.docker_image)
-        elif setup.sandbox_files_uri:
-            uri = urlsplit(setup.sandbox_files_uri)
-            if uri.scheme != "file" or uri.netloc:
-                raise ApplicationError("Expected local sandbox build files", non_retryable=True)
-            context = Path(unquote(uri.path))
-            image = modal.Image.from_dockerfile(context / "Dockerfile", context_dir=context.parent)
-        else:
-            raise ApplicationError("Sandbox image is required", non_retryable=True)
+        image = modal.Image.from_dockerfile(
+            Path(__file__).with_name("sandbox.Dockerfile"),
+            build_args={
+                "TASK_URL": f"https://raw.githubusercontent.com/{_REPOSITORY}/{_REVISION}/{_TASK_PATH}"
+            },
+        )
         app = await modal.App.lookup.aio(_app_name(), create_if_missing=True)
         try:
             sandbox = await modal.Sandbox.create.aio(

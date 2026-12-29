@@ -119,6 +119,8 @@ class CodingAgent:
         sandbox = self.variant.sandbox
         if sandbox is None or sandbox.sandbox_id is None:
             raise UnsupportedSandbox("The coding agent requires a sandbox ID")
+        if sandbox.sandbox_files_uri != f"{modal_sandbox.CARGO_DATASET_URI}/environment":
+            raise UnsupportedSandbox("This agent supports only the pinned Cargo Flight Dispatch task")
         await workflow.execute_activity_method(
             modal_sandbox.SandboxActivities.create_trial_sandbox,
             sandbox,
