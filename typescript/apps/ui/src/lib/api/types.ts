@@ -274,6 +274,9 @@ export interface ExperimentTask {
   payload: JsonRecord;
   eval_suite?: string | null;
   eval_params?: JsonRecord | null;
+  start_data?: JsonRecord | null;
+  agent_timeout_seconds?: number | null;
+  eval_timeout_seconds?: number | null;
 }
 
 /** A dataset an experiment loads its tasks from, and how its agent receives them. */
@@ -301,7 +304,8 @@ export interface AgentExperimentInput {
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;
-  trial_timeout_seconds: number;
+  default_agent_timeout_seconds: number;
+  default_eval_timeout_seconds: number;
   /** Whether trial agents stream model text deltas; off unless an evaluator reads them. */
   stream_model_deltas?: boolean;
 }
@@ -546,11 +550,12 @@ export type ExperimentEventFrame = ExperimentEventBody & {
 export interface StartExperimentRequest {
   agent: string;
   default_eval_suite: string;
-  tasks: Omit<ExperimentTask, "eval_suite" | "eval_params">[];
+  tasks: Pick<ExperimentTask, "id" | "handler" | "payload">[];
   variants: AgentVariant[];
   repetitions: number;
   max_concurrency: number;
-  trial_timeout_seconds: number;
+  default_agent_timeout_seconds: number;
+  default_eval_timeout_seconds: number;
   experiment_id?: string | null;
 }
 

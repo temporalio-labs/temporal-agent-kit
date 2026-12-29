@@ -121,8 +121,10 @@
         </dd>
         <dt>Concurrency</dt>
         <dd>{count(input.max_concurrency, "trial")} at a time</dd>
-        <dt>Trial time limit</dt>
-        <dd>{seconds(input.trial_timeout_seconds)}</dd>
+        <dt>Default agent time limit</dt>
+        <dd>{seconds(input.default_agent_timeout_seconds)}</dd>
+        <dt>Default eval time limit</dt>
+        <dd>{seconds(input.default_eval_timeout_seconds)}</dd>
         <dt>Model text deltas</dt>
         <dd>{input.stream_model_deltas ? "Streamed by each trial's agent" : "Not streamed"}</dd>
       </dl>

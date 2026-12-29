@@ -348,6 +348,8 @@ task queue. You can also register `AgentExperiment` yourself.
 - `default_eval_suite` is the suite class used by tasks that omit `eval_suite`.
 - Add each task with its ID, handler, and payload. Supply `eval_suite` to choose a different
   suite and `eval_params` to supply typed values for the selected suite's criteria.
+- A task can add `start_data` fields to the variant's, and set its own `agent_timeout_seconds` and
+  `eval_timeout_seconds`. A task and a variant cannot set the same `start_data` field.
 - Each suite runs on the experiment's own task queue unless its worker polls another one. Set
   `default_eval_task_queue` for the default suite, and call `.eval_suite(Suite, task_queue=...)`
   for any other suite, once per suite.
@@ -358,8 +360,9 @@ task queue. You can also register `AgentExperiment` yourself.
 - `max_concurrency` limits the number of trials in flight. It defaults to four and must be
   positive. Trials start repetition first, then task, then variant, so the trials finished at any
   point cover every task evenly and the variants advance together.
-- `trial_timeout_seconds` gives each trial a shared time budget for running the agent and its
-  eval suite. It defaults to 300 seconds and must be at least one second.
+- `default_agent_timeout_seconds` and `default_eval_timeout_seconds` limit a trial's agent, including
+  building its sandbox, and its eval suite, for tasks that set no limit of their own. Each defaults
+  to 300 seconds.
 - `stream_model_deltas` decides whether trial agents stream `reply_delta`, `thought_summary` and
   `text_annotation` events. It defaults to `False`: nobody watches a trial live, and each batch of
   deltas would add a Signal to the agent's History. Evaluators still get the reply from
@@ -415,7 +418,7 @@ Params models are frozen, strict, and forbid unknown fields. Params arrive as JS
 
 ### Share a per-trial ID between the agent and its suite
 
-Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's `start_data`, in a dataset task's [`[agent]` fields](#set-an-agents-start_data-from-a-task), or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
+Some checks need an ID that is different for every trial but the same for the trial's agent and its suite, such as the sandbox the agent worked in. Put `TRIAL_UUID` where that ID goes, in a variant's or a task's `start_data`, in a dataset task's [`[agent]` fields](#set-an-agents-start_data-from-a-task), or in the suite's params, as a field default or a task's value. Before each trial the experiment generates a UUID, records it as the trial's `trial_uuid`, and the agent and the suite each receive it in place of every `TRIAL_UUID`.
 
 ```python
 from temporal_agent_kit.evals import TRIAL_UUID
@@ -556,9 +559,9 @@ Any other table, such as `[metadata]`, and any other `[verifier]` field is ignor
 
 Put files such as a `Dockerfile` or `compose.yaml` in the task's `environment/` folder.
 
-A task that sets no timeout shares `trial_timeout_seconds` between its agent and suite. One that
-sets any gives its sandbox build, agent and suite a limit each, and the agent or suite it sets none
-for gets `trial_timeout_seconds`.
+A task that sets no `timeout_sec` for its agent or suite gets the experiment's
+`default_agent_timeout_seconds` or `default_eval_timeout_seconds`. A `build_timeout_sec` is added to
+the agent's limit.
 
 #### Fix every broken task at once
 
@@ -639,9 +642,8 @@ The `SandboxConfig` holds the task's `[environment]`, and the `user`, `network_m
 `SandboxConfig` does not name is in its `model_extra`. Raise `UnsupportedSandbox` for a setting the
 agent must not run without.
 
-`timeout_sec` is not passed on: the experiment enforces it as the agent's Temporal execution timeout,
-which also covers building the sandbox and closing. An agent that paces itself can read that limit
-from `workflow.info().execution_timeout`.
+`timeout_sec` is not passed on: the experiment enforces it. An agent that paces itself can read
+`workflow.info().execution_timeout`, which also covers building the sandbox and closing.
 
 ### Set an agent's `start_data` from a task
 
@@ -713,7 +715,7 @@ The workflow returns `AgentExperimentResult` with five fields.
 | --- | --- | --- |
 | `scored` | `TrialScored` | The `agent` and `eval` executions, the suite's `result`, and `usage`, a `TrialUsage` with the agent's model usage and cost, or `usage_error` when it could not be priced or the suite reported none. A usage error does not fail the trial or its evaluation; see [Token usage and cost](#token-usage-and-cost). A turn whose handler reported an error is scored too. |
 | `unsupported` | `TrialUnsupported` | The `reason` the agent [cannot run the task](#tasks-the-agent-cannot-run), and the `agent` execution that refused its sandbox. |
-| `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a rejected message, invalid start data, or the trial's timeout. |
+| `agent_failed` | `TrialAgentFailed` | The `agent` execution, `null` if it never started, and the `error`, such as a rejected message, invalid start data, or the agent's timeout. |
 | `eval_failed` | `TrialEvalFailed` | The `agent` execution, the `eval` execution, `null` if it never started, and the `error`. |
 | `stopped` | `TrialStopped` | The `agent` execution, and the `eval` execution when the stop came while the suite ran. |
 | `not_run` | `TrialNotRun` | Nothing: the trial had not started when the experiment stopped. |

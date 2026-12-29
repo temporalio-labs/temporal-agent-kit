@@ -233,7 +233,7 @@ describe("experiment panes", () => {
     variants: [{ id: "baseline", start_data: null }, { id: "concise", start_data: null }],
     repetitions: 3,
     max_concurrency: 4,
-    trial_timeout_seconds: 300
+    default_agent_timeout_seconds: 300, default_eval_timeout_seconds: 300
   };
   function openLive(extra = []) {
     const running = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null };
@@ -333,7 +333,7 @@ describe("experiment panes", () => {
       ],
       repetitions: 3,
       max_concurrency: 4,
-      trial_timeout_seconds: 300
+      default_agent_timeout_seconds: 300, default_eval_timeout_seconds: 300
     };
     open(running, { experiment: running, input, result: null, failure: null });
     const { body } = render(ExperimentOverviewPane);
@@ -349,7 +349,7 @@ describe("experiment panes", () => {
   });
 
   it("the_experiment_pane_names_the_experiment_and_switches_the_one_report_beside_it", () => {
-    const input = { agent: "SupportAgent", agent_task_queue: "support", default_eval_suite: "ReplyQualityEvals", tasks: [], variants: [{ id: "baseline", start_data: null }], repetitions: 3, max_concurrency: 4, trial_timeout_seconds: 300 };
+    const input = { agent: "SupportAgent", agent_task_queue: "support", default_eval_suite: "ReplyQualityEvals", tasks: [], variants: [{ id: "baseline", start_data: null }], repetitions: 3, max_concurrency: 4, default_agent_timeout_seconds: 300, default_eval_timeout_seconds: 300 };
     open(RUN, { ...DETAIL, input });
     const picked = [];
     const { body } = render(ExperimentOverviewPane, { props: { report: "experimentDiagnostics", onReport: (report) => picked.push(report) } });

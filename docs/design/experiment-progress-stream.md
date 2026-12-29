@@ -272,7 +272,7 @@ unsupported trial as not run.
 By cancelling the agent's child workflow. There is no stop Update on Agent Kit agent workflows:
 an agent has the `close` signal, and it drains, waiting for the running turn to finish
 (`agent_workflow.py`, "CLOSE MUST DRAIN"). A trial's agent is mid-turn for its whole life, so
-`close` would not stop it until the turn ended or hit the trial timeout. Since #365 a cancelled
+`close` would not stop it until the turn ended or the agent hit its timeout. Since #365 a cancelled
 agent ends every tool and model call in flight with its own cancellation event
 (`tool_cancelled`, `model_interaction_ended` with `cancelled: true`), so a stopped trial's
 trajectory says what was cut off. The agent workflow ends as Cancelled.

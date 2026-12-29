@@ -203,7 +203,7 @@
             <input class="form-control" type="number" min="1" step="1" bind:value={draft.concurrency} disabled={busy} />
           </label>
           <label class="labelled">
-            <span class="kicker">Trial timeout, seconds</span>
+            <span class="kicker">Timeout, seconds</span>
             <input class="form-control" type="number" min="1" step="1" bind:value={draft.timeout} disabled={busy} />
           </label>
           <label class="labelled wide">
@@ -212,7 +212,7 @@
           </label>
         </div>
         <p class="quiet">
-          pass@k and pass^k can be read for k up to the repetitions; more repetitions narrow their intervals. The timeout covers a trial's agent and its eval together.
+          pass@k and pass^k can be read for k up to the repetitions; more repetitions narrow their intervals. The timeout applies to a trial's agent and to its eval separately.
         </p>
       </section>
     </div>

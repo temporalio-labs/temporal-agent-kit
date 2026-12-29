@@ -1,13 +1,13 @@
 # Datasets for agent experiments
 
-> Status: **built** in the SDK and the experiment workflow. The console opens a dataset experiment
-> and reads an unsupported trial as not run, but shows neither the dataset nor the reason. That, and
-> starting one from the console or `POST /api/experiments`, is a follow-up. Builds on
+> Status: **built** in the SDK and the experiment workflow. Starting a dataset experiment from the
+> console or `POST /api/experiments` is a follow-up, and so is showing the dataset and the reason a
+> task is unsupported in the console. Builds on
 > [`parameterized-eval-suites.md`](parameterized-eval-suites.md) and
 > [`experiment-progress-stream.md`](experiment-progress-stream.md).
 
 An experiment can run the tasks of a dataset kept in a folder or a GitHub repository. The
-experiment names the dataset; the experiment's worker loads it.
+experiment names the dataset, and the experiment's worker loads it.
 
 ## The problem
 
@@ -57,47 +57,80 @@ request = (
 AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
 ```
 
-`build()` returns the same `AgentExperimentInput` that inline tasks do:
+`build()` returns the same `AgentExperimentInput` that inline tasks do. Its `tasks` field holds
+either a list of tasks or a dataset to load them from:
 
 ```json
-{
-  "agent": "SupportAgent",
-  "agent_task_queue": "support",
-  "tasks": {
-    "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
-    "handler": "ask",
-    "instruction_field": "text",
-    "init_data_fields": []
-  },
-  "default_eval_suite": "ShortAnswerEvals",
-  "default_eval_task_queue": "support-evals",
-  "variants": [{"id": "baseline"}]
+"tasks": {
+  "dataset": {"uri": "github://acme/agent-evals@<full commit SHA>/support"},
+  "handler": "ask",
+  "instruction_field": "text",
+  "init_data_fields": []
 }
 ```
 
-- **`tasks` is a list of tasks, or a dataset to load them from.** One field holds either, so a
-  request can't have both or neither. With a dataset it also says how this agent takes each task,
-  which the builder reads from the agent class: the handler, the one string field of its input, and
-  the fields of its init data.
-- **A task's sandbox reaches the agent in its init data**, in a field named `sandbox`. It is a
-  `SandboxConfig` with the task's `[environment]`. The `user`, `network_mode` and `allowed_hosts` in
-  `[agent]` describe the sandbox too, so they go in it, and replace the `[environment]`'s as they do
-  in Harbor. A production agent takes its sandbox the same way.
-- **A dataset's other `[agent]` fields fill the agent's init data by name.** An agent built for
-  production needs no field that only an experiment sets. A field the agent doesn't have is ignored,
-  so the dataset still runs with any agent. One that a variant also sets is an error.
-- **The agent decides which settings matter.** It applies, ignores or refuses each one. The
-  experiment itself enforces only the time limits.
+- **The builder works out how the agent takes a task.** It reads the handler, the one string field
+  of its input, and the fields of the agent's init data from the agent class.
 - **The handler is typed.** A type checker rejects a handler from another agent class, and the
   builder rejects one that isn't an `@agent.accepts` method with a single string field.
 - **The experiment picks the suite, and a task can override it.** A dataset made elsewhere names no
-  suite of ours, so the builder takes a `default_eval_suite`, as `ExperimentBuilder` does. A task's
-  `[eval]` can name another, and holds the params that differ from task to task.
-- **A `Task` has the shape of `task.toml`.** Its `eval`, `environment`, `agent` and `verifier` are
-  the file's tables, so the file is validated as a `Task` and an error names the field as its
-  author wrote it. Harbor's other tables and `[verifier]` fields are ignored. An unknown field in
-  `[eval]`, which is ours, is an error: a misspelled one would score the task the wrong way.
+  suite of ours, so the builder takes a `default_eval_suite`, as `ExperimentBuilder` does.
 - **The loader is registered on the plugin**, like tools and evaluators. A worker has one.
+
+### Every task becomes an `ExperimentTask`
+
+A dataset's tasks are turned into `ExperimentTask`s, the type inline tasks have. From then on the
+experiment treats both alike. The type gains three optional fields, `start_data`,
+`agent_timeout_seconds` and `eval_timeout_seconds`, so an inline task can set what a dataset's task
+can:
+
+```python
+experiment.task(
+    "travel",
+    handler="ask",
+    payload={"text": "Plan a trip to Lisbon."},
+    start_data={"tone": "formal"},
+    agent_timeout_seconds=120,
+)
+```
+
+A dataset's task fills the same fields from its files:
+
+| In the task's files | In `ExperimentTask` |
+| --- | --- |
+| `instruction.md` | `payload`, in the handler's one field |
+| `[eval]` `suite` and `params` | `eval_suite` and `eval_params` |
+| `[environment]`, the `environment/` folder, and `[agent]` `user`, `network_mode` and `allowed_hosts` | `start_data["sandbox"]`, a `SandboxConfig`, if the agent's init data has that field |
+| Other `[agent]` fields | The `start_data` field of the same name, if the agent's init data has one |
+| `[agent]` `timeout_sec` and `[environment]` `build_timeout_sec` | `agent_timeout_seconds` |
+| `[verifier]` `timeout_sec` | `eval_timeout_seconds` |
+
+- **A production agent needs nothing that only an experiment sets.** It takes its sandbox and
+  settings as init data either way. A task's field that the agent doesn't have is ignored, so the
+  dataset still runs with any agent.
+- **The agent decides which settings matter.** It applies, ignores or refuses each one. The
+  experiment itself enforces only the time limits.
+- **A task and a variant can't set the same `start_data` field.** If the task's value won, the
+  variants would no longer differ. If the variant's won, the task wouldn't run as written.
+- **`[agent]` sandbox fields replace the `[environment]`'s**, as they do in Harbor.
+- **Harbor's other tables and `[verifier]` fields are ignored.** An unknown field in `[eval]`, which
+  is ours, is an error: a misspelled one would score the task the wrong way.
+
+### Time limits
+
+A trial is the agent's run and then the eval suite's. Each has its own limit: the task's, or else
+the experiment's `default_agent_timeout_seconds` or `default_eval_timeout_seconds`, 300 s each. One
+limit for the whole trial would let a slow agent use up the suite's time.
+
+| The task sets | Agent limit | Eval suite limit |
+| --- | --- | --- |
+| Nothing | 300 s | 300 s |
+| `agent_timeout_seconds=120` | 120 s | 300 s |
+| `task.toml`: `[agent]` 600 s, `[environment]` build 120 s | 720 s | 300 s |
+| `task.toml`: only `[environment]` build 120 s | 420 s | 300 s |
+
+The agent builds its sandbox inside its own run, so the build and the agent share one limit. Time
+the build doesn't use is left for the agent.
 
 ## Preparation
 
@@ -127,23 +160,22 @@ The agent isn't asked about a task until its trial runs. An instruction its hand
 
 ### What history holds
 
-The manifest, and each loaded `Task` once: its instruction, params, sandbox settings and limits.
-Files in `environment/` never enter history; `SandboxConfig.sandbox_files_uri` names their folder.
+History holds the manifest, and each loaded task once: its instruction, params, sandbox settings and
+limits. Loading a task once records what each trial was asked, even for a folder that changes later.
+The cost is each task's text in history, which inline tasks already pay in the experiment's input.
+The plugin's large-payload storage offloads the big ones.
 
-An earlier plan kept only task IDs and digests in history and loaded each task again in its trials.
-Loading once is simpler and records what each trial was asked, even for a folder that changes
-later. The cost is each task's text in history, which inline tasks already pay in the experiment's
-input. The plugin's large-payload storage offloads the big ones.
+Files in `environment/` never enter history. `SandboxConfig.sandbox_files_uri` names their folder.
 
 ## Tasks the agent cannot run
 
-A valid task can need something this agent doesn't have. That isn't a mistake in the
-dataset and says nothing about the agent's quality, so its trials end as `unsupported` with a
-`reason`, count neither as passes nor failures, and cost nothing. Only the agent
-decides it, by raising `UnsupportedSandbox` in `@agent.setup`, or in an Activity setup calls.
+A valid task can need something an agent doesn't have. That isn't a mistake in the dataset, and it
+says nothing about the agent's quality. Its trials end as `unsupported` with a `reason`, count
+neither as passes nor failures, and cost nothing. Only the agent decides it, by raising
+`UnsupportedSandbox` in `@agent.setup`, or in an Activity setup calls.
 
-Any other setup error is `agent_failed`, which counts as a failure. An agent that ignores a sandbox it
-was asked for isn't detected: it runs the task without one, and is scored on the result.
+Any other setup error is `agent_failed`, which counts as a failure. An agent that ignores a sandbox
+it was asked for isn't detected: it runs the task without one, and is scored on the result.
 
 A task's separate verifier environment is ignored. The agent can't refuse it, since it doesn't see
 `[verifier]`, and evaluators open the agent's sandbox.
@@ -152,7 +184,7 @@ A task's separate verifier environment is ignored. The agent can't refuse it, si
 
 `AgentExperimentResult.dataset` and the experiment's memo hold a `DatasetIdentity`: the `uri`,
 `name` and `version`. A GitHub `uri` holds the commit SHA, so the result alone says what ran. A
-folder's doesn't pin its contents; see [Open questions](#open-questions).
+folder's doesn't pin its contents; see [Deferred](#deferred).
 
 ## Alternatives considered
 
@@ -161,29 +193,15 @@ folder's doesn't pin its contents; see [Open questions](#open-questions).
 | `ExperimentBuilder.from_dataset(...)` | A constructor on one class that returns another. `ExperimentBuilder` is generic over the default suite's params, which type its `task()` calls. A dataset experiment has none. |
 | Loading tasks in `build()` | The caller may not have the dataset, or the loader. A reference also works unchanged from any client. |
 | Loading each task at its first trial | A broken task shows up partway through a run that has already cost money. |
-| The handler in the dataset | Ties the dataset to one agent's method names. |
-| Failing the experiment on a task the agent can't run | One GPU task would keep every agent without a GPU from running the rest. |
-| Scoring such a task as a failure | Mixes what the agent can't be given with what it got wrong. |
 | The sandbox and `[agent]` settings on `AgentConfig` | `AgentConfig` holds only what every agent supports, and many have no sandbox. The cost of init data is that an agent has to name its field `sandbox`. |
-| Telling the agent its `timeout_sec` | It can read `workflow.info().execution_timeout`, which Temporal enforces. |
 | All of `[agent]` in one init data field | A production agent would carry a field that only experiments set. |
 | A default suite in `dataset.toml` | Datasets made elsewhere don't have one, so the builder needs a default anyway. The cost is that two experiments can score one dataset differently; each one's input records its default suite. |
 
-## Compatibility and migration
+## Deferred
 
-| Change | Who is affected | Migration |
-| --- | --- | --- |
-| `AgentExperimentInput.tasks` is a list of tasks or a `DatasetTasks` | Code that reads an experiment's input | Check which one it holds |
-| `TrialOutcome` gains `unsupported` | Code that matches every outcome | Handle it, and leave it out of pass rates |
-| `experiment_preparing` can come before `experiment_started` | Readers of the event stream | Ignore it, or show that the dataset is being prepared |
-| `ExperimentSummary.tasks` is 0 until a dataset is prepared | Readers of the memo | Treat 0 as not known yet |
-| Suites are checked by `agentkit.eval.validate_suite` | Workers that run only suites | Upgrade them before running a dataset that uses their suites |
-
-## Open questions
-
-- **Scoring with a task's own tests.** Harbor keeps each task's checks in its `tests/` folder. A suite
-  isn't told which task it scores or where that folder is, so one suite can't run them for a whole
-  dataset such as Terminal-Bench.
+- **Scoring with a task's own tests.** Harbor keeps each task's checks in its `tests/` folder. A
+  suite isn't told which task it scores or where that folder is, so one suite can't run them for a
+  whole dataset such as Terminal-Bench.
 - **A digest for folders.** Two results from the same folder can't be told apart when its files
   changed in between. History holds the instructions but not the contents of `environment/`. A
   digest over the task folders would close this for every loader.
@@ -194,16 +212,3 @@ folder's doesn't pin its contents; see [Open questions](#open-questions).
   runs once a trial is scored.
 - **Very large datasets.** An experiment holds every trial in one workflow. A set of thousands of
   tasks may need to continue as new.
-
-## Files
-
-- `python/temporal_agent_kit/evals/datasets/`: `DatasetRef`, `DatasetManifest`, `TaskRef`, `Task`,
-  the `DatasetLoader` interface, and the folder and GitHub loaders.
-- `python/temporal_agent_kit/evals/dataset_activities.py`: the Activities that call the loader.
-- `python/temporal_agent_kit/evals/eval_suite_activities.py`: the Activity that checks a suite's
-  params.
-- `python/temporal_agent_kit/evals/experiment_builder.py`: `DatasetExperimentBuilder`.
-- `python/temporal_agent_kit/evals/agent_experiment.py`: the wire input, preparation, and trials.
-- `python/temporal_agent_kit/sandbox.py`: `SandboxConfig` and `UnsupportedSandbox`.
-- Tests: `python/tests/plugin/test_dataset_experiments.py`, `test_dataset_folders.py`,
-  `test_dataset_github.py`.

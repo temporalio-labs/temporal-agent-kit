@@ -33,17 +33,17 @@ class _TaskEntry(BaseModel):
         return self
 
 
-class DatasetSettings(BaseModel):
+class _DatasetToml(BaseModel):
     """The tables of ``dataset.toml`` an experiment uses. The others are ignored."""
 
     dataset: _DatasetInfo = _DatasetInfo()
     tasks: list[_TaskEntry] = Field(default=[], min_length=1)
 
 
-def parse_dataset(raw: bytes, source: str) -> DatasetSettings:
+def parse_dataset(raw: bytes, source: str) -> _DatasetToml:
     """Read a ``dataset.toml``. ``source`` names it in errors."""
     try:
-        return DatasetSettings.model_validate(tomllib.loads(raw.decode("utf-8")))
+        return _DatasetToml.model_validate(tomllib.loads(raw.decode("utf-8")))
     except ValidationError as exc:
         problems = [f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in exc.errors()]
         raise ValueError(f"{source}: {'; '.join(problems)}") from exc

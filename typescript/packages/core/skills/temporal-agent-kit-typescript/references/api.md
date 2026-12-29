@@ -158,8 +158,8 @@ experiment starts; params it refuses return 422 (`invalid_eval_params`). Two sui
 workflow type on different task queues cannot be used together, and return 422
 (`eval_suite_conflict`).
 
-`repetitions`, `max_concurrency` and `trial_timeout_seconds` default as in `AgentExperimentInput`,
-and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
+`repetitions`, `max_concurrency`, `default_agent_timeout_seconds` and `default_eval_timeout_seconds`
+default as in `AgentExperimentInput`, and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
 key returns 404 (`unknown_agent`, `unknown_eval_suite`), a retired one 409 (`agent_retired`,
 `eval_suite_retired`), an invalid matrix 422, and the ID of a running workflow 409
 (`experiment_id_taken`).

@@ -49,7 +49,8 @@ class _Builder:
         default_eval_task_queue: str | None,
         repetitions: int,
         max_concurrency: int,
-        trial_timeout_seconds: int,
+        default_agent_timeout_seconds: float,
+        default_eval_timeout_seconds: float,
         stream_model_deltas: bool,
     ) -> None:
         self._agent_task_queue = agent_task_queue
@@ -58,7 +59,8 @@ class _Builder:
         self._suite_task_queues: dict[type[EvalSuite[Any]], str] = {}
         self._repetitions = repetitions
         self._max_concurrency = max_concurrency
-        self._trial_timeout_seconds = trial_timeout_seconds
+        self._default_agent_timeout_seconds = default_agent_timeout_seconds
+        self._default_eval_timeout_seconds = default_eval_timeout_seconds
         self._stream_model_deltas = stream_model_deltas
         self._variants: list[AgentVariant] = []
 
@@ -91,7 +93,8 @@ class ExperimentBuilder(_Builder, Generic[_D]):
         default_eval_task_queue: str | None = None,
         repetitions: int = 1,
         max_concurrency: int = 4,
-        trial_timeout_seconds: int = 300,
+        default_agent_timeout_seconds: float = 300,
+        default_eval_timeout_seconds: float = 300,
         stream_model_deltas: bool = False,
     ) -> None:
         super().__init__(
@@ -100,7 +103,8 @@ class ExperimentBuilder(_Builder, Generic[_D]):
             default_eval_task_queue=default_eval_task_queue,
             repetitions=repetitions,
             max_concurrency=max_concurrency,
-            trial_timeout_seconds=trial_timeout_seconds,
+            default_agent_timeout_seconds=default_agent_timeout_seconds,
+            default_eval_timeout_seconds=default_eval_timeout_seconds,
             stream_model_deltas=stream_model_deltas,
         )
         self._agent = agent
@@ -108,7 +112,15 @@ class ExperimentBuilder(_Builder, Generic[_D]):
 
     @overload
     def task(
-        self, id: str, *, handler: str, payload: dict[str, JsonValue], eval_params: _D | None = None
+        self,
+        id: str,
+        *,
+        handler: str,
+        payload: dict[str, JsonValue],
+        eval_params: _D | None = None,
+        start_data: dict[str, JsonValue] | None = None,
+        agent_timeout_seconds: float | None = None,
+        eval_timeout_seconds: float | None = None,
     ) -> Self: ...
 
     @overload
@@ -120,6 +132,9 @@ class ExperimentBuilder(_Builder, Generic[_D]):
         payload: dict[str, JsonValue],
         eval_suite: type[EvalSuite[_P]],
         eval_params: _P | None = None,
+        start_data: dict[str, JsonValue] | None = None,
+        agent_timeout_seconds: float | None = None,
+        eval_timeout_seconds: float | None = None,
     ) -> Self: ...
 
     def task(
@@ -130,10 +145,20 @@ class ExperimentBuilder(_Builder, Generic[_D]):
         payload: dict[str, JsonValue],
         eval_suite: type[EvalSuite[Any]] | None = None,
         eval_params: EvalSuiteParams | None = None,
+        start_data: dict[str, JsonValue] | None = None,
+        agent_timeout_seconds: float | None = None,
+        eval_timeout_seconds: float | None = None,
     ) -> Self:
         self._tasks.append(
             _Task(
-                ExperimentTask(id=id, handler=handler, payload=payload),
+                ExperimentTask(
+                    id=id,
+                    handler=handler,
+                    payload=payload,
+                    start_data=start_data,
+                    agent_timeout_seconds=agent_timeout_seconds,
+                    eval_timeout_seconds=eval_timeout_seconds,
+                ),
                 eval_suite,
                 eval_params,
             )
@@ -200,7 +225,8 @@ class ExperimentBuilder(_Builder, Generic[_D]):
             variants=list(self._variants),
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
-            trial_timeout_seconds=self._trial_timeout_seconds,
+            default_agent_timeout_seconds=self._default_agent_timeout_seconds,
+            default_eval_timeout_seconds=self._default_eval_timeout_seconds,
             stream_model_deltas=self._stream_model_deltas,
         )
 
@@ -225,7 +251,8 @@ class DatasetExperimentBuilder(_Builder):
         repetitions: int = 1,
         max_concurrency: int = 4,
         load_timeout_seconds: int = 100,
-        trial_timeout_seconds: int = 300,
+        default_agent_timeout_seconds: float = 300,
+        default_eval_timeout_seconds: float = 300,
         stream_model_deltas: bool = False,
     ) -> None:
         handler_name = handler.__name__
@@ -248,7 +275,8 @@ class DatasetExperimentBuilder(_Builder):
             default_eval_task_queue=default_eval_task_queue,
             repetitions=repetitions,
             max_concurrency=max_concurrency,
-            trial_timeout_seconds=trial_timeout_seconds,
+            default_agent_timeout_seconds=default_agent_timeout_seconds,
+            default_eval_timeout_seconds=default_eval_timeout_seconds,
             stream_model_deltas=stream_model_deltas,
         )
         self._agent = definition.name
@@ -274,6 +302,7 @@ class DatasetExperimentBuilder(_Builder):
             variants=list(self._variants),
             repetitions=self._repetitions,
             max_concurrency=self._max_concurrency,
-            trial_timeout_seconds=self._trial_timeout_seconds,
+            default_agent_timeout_seconds=self._default_agent_timeout_seconds,
+            default_eval_timeout_seconds=self._default_eval_timeout_seconds,
             stream_model_deltas=self._stream_model_deltas,
         )

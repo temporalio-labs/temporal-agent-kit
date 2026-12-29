@@ -47,7 +47,6 @@ with workflow.unsafe.imports_passed_through():
         StopExperimentAck,
         StopExperimentRequest,
         TrialAgentFailed,
-        TrialEvalFailed,
         TrialScored,
         TrialUnsupported,
         WorkflowExecution,
@@ -63,7 +62,6 @@ with workflow.unsafe.imports_passed_through():
         ExperimentTestEvals,
         Reply,
         Request,
-        SlowExperimentEvals,
         count_replies,
     )
 
@@ -125,15 +123,13 @@ class ExperimentTestAgent:
         self._runner.publish(
             ModelInteractionEnded(model_interaction_id=call_id, model=MODEL, usage=CALL_USAGE)
         )
-        if request.wait:
-            await workflow.sleep(60)
         text = request.text + self._settings.suffix + self._settings.sandbox_id
         return Reply(text=text)
 
     @agent.accepts
     async def reply_to_prompt(self, request: Prompt) -> Reply:
-        """Reply to a text-only prompt, a minute late when it is "stall"."""
-        return await self.reply(Request(text=request.text, wait=request.text == "stall"))
+        """Reply to a text-only prompt."""
+        return await self.reply(Request(text=request.text))
 
 
 class ReplyLimit(EvalSuiteParams):
@@ -437,8 +433,8 @@ async def test_a_task_and_a_variant_cannot_both_set_a_start_data_field(experimen
 
     assert message == (
         "2 of 3 tasks cannot run\n"
-        "Task 'sandboxed': fills the start_data field 'sandbox', which these variants set too: 'large'\n"
-        "Task 'suffixed': fills the start_data field 'suffix', which these variants set too: 'loud'"
+        "Task 'sandboxed': sets the start_data field 'sandbox', which these variants set too: 'large'\n"
+        "Task 'suffixed': sets the start_data field 'suffix', which these variants set too: 'loud'"
     )
 
 
@@ -490,36 +486,45 @@ async def test_an_unsupported_trial_ends_without_a_trial_agent_ended_event(exper
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_dataset_task_past_its_own_timeout_names_the_limit(experiment_env, tmp_path):
+async def test_a_dataset_task_sets_its_agent_and_suite_timeouts(experiment_env, tmp_path):
     _write_dataset(
         tmp_path,
         {
-            "agent": ("stall", "[agent]\ntimeout_sec = 2.5\n"),
+            "agent": ("alpha", "[agent]\ntimeout_sec = 60.5\n"),
             "agent-and-build": (
-                "stall",
-                "[agent]\ntimeout_sec = 2\n[environment]\nbuild_timeout_sec = 3\n",
-            ),
-            "suite": (
                 "alpha",
-                '[eval]\nsuite = "SlowExperimentEvals"\n[verifier]\ntimeout_sec = 4\n',
+                "[agent]\ntimeout_sec = 120\n[environment]\nbuild_timeout_sec = 30\n",
             ),
+            "build": ("alpha", "[environment]\nbuild_timeout_sec = 30\n"),
+            "suite": ("alpha", "[verifier]\ntimeout_sec = 90\n"),
         },
     )
     queue = "dataset-timeouts"
-    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals, SlowExperimentEvals):
-        result = await _run_dataset(experiment_env, _dataset_request(tmp_path.as_uri()), queue)
+    async with _dataset_worker(experiment_env, queue, ExperimentTestEvals):
+        request = _dataset_request(tmp_path.as_uri(), default_agent_timeout_seconds=200)
+        result = await _run_dataset(experiment_env, request, queue)
+        history = await experiment_env.get_workflow_handle(queue).fetch_history()
 
+    children = [
+        event.start_child_workflow_execution_initiated_event_attributes
+        for event in history.events
+        if event.HasField("start_child_workflow_execution_initiated_event_attributes")
+    ]
+    timeouts = {
+        child.workflow_id: child.workflow_execution_timeout.ToTimedelta().total_seconds()
+        for child in children
+    }
     outcomes = {trial.trial.task_id: trial.outcome for trial in result.trials}
-    assert isinstance(outcomes["agent"], TrialAgentFailed)
-    assert outcomes["agent"].error == (
-        "Agent exceeded its 7.5s execution timeout (2.5s to run and 5s shutdown grace)"
-    )
-    assert isinstance(outcomes["agent-and-build"], TrialAgentFailed)
-    assert outcomes["agent-and-build"].error == (
-        "Agent exceeded its 10s execution timeout (3s to build its sandbox, 2s to run and 5s shutdown grace)"
-    )
-    assert isinstance(outcomes["suite"], TrialEvalFailed)
-    assert outcomes["suite"].error == "Eval suite exceeded its 4s timeout"
+    # An agent has 5 s more than its limit, to close.
+    assert {
+        task_id: (timeouts[outcome.agent.workflow_id], timeouts[outcome.eval.workflow_id])
+        for task_id, outcome in outcomes.items()
+    } == {
+        "agent": (65.5, 300),
+        "agent-and-build": (155, 300),
+        "build": (235, 300),
+        "suite": (205, 90),
+    }
 
 
 @pytest.mark.asyncio(loop_scope="module")

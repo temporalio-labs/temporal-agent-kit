@@ -900,7 +900,7 @@ async def test_rejection_and_turn_timeout_have_no_scores(experiment_env):
             ExperimentTask(id="bad-handler", handler="missing", payload={}),
             ExperimentTask(id="stalled", handler="reply", payload={"text": "test", "wait": True}),
         ],
-        trial_timeout_seconds=2,
+        default_agent_timeout_seconds=2,
     )
     rejected, stalled = (
         row.outcome
@@ -916,16 +916,16 @@ async def test_rejection_and_turn_timeout_have_no_scores(experiment_env):
     assert (await agent.describe()).status == WorkflowExecutionStatus.FAILED
     assert isinstance(stalled, TrialAgentFailed)
     assert stalled.agent is not None
-    assert "timeout" in stalled.error
+    assert stalled.error == "Agent exceeded its 2s timeout"
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_suite_past_the_trial_timeout_fails_the_eval_but_not_the_agent(experiment_env):
+async def test_a_suite_past_its_timeout_fails_the_eval_but_not_the_agent(experiment_env):
     client = experiment_env
     (trial,) = (
         await client.execute_workflow(
             AgentExperiment.run,
-            _input(default_eval_suite="SlowExperimentEvals", trial_timeout_seconds=2),
+            _input(default_eval_suite="SlowExperimentEvals", default_eval_timeout_seconds=2),
             id="eval-timeout",
             task_queue="experiments",
         )
@@ -934,9 +934,48 @@ async def test_a_suite_past_the_trial_timeout_fails_the_eval_but_not_the_agent(e
     outcome = trial.outcome
     assert isinstance(outcome, TrialEvalFailed)
     assert outcome.eval is not None
-    assert outcome.error == "Trial exceeded its 2s timeout"
+    assert outcome.error == "Eval suite exceeded its 2s timeout"
     agent = client.get_workflow_handle(outcome.agent.workflow_id, run_id=outcome.agent.run_id)
     assert (await agent.describe()).status == WorkflowExecutionStatus.COMPLETED
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_inline_task_sets_its_own_start_data_and_timeouts(experiment_env):
+    client = experiment_env
+    request = (
+        ExperimentBuilder(
+            agent="ExperimentTestAgent",
+            agent_task_queue="experiment-agents",
+            default_eval_suite=ExperimentTestEvals,
+        )
+        .task("suffixed", handler="reply", payload={"text": "alpha"}, start_data={"suffix": "?"})
+        .task(
+            "stalled",
+            handler="reply",
+            payload={"text": "alpha", "wait": True},
+            agent_timeout_seconds=2.5,
+        )
+        .task(
+            "slow-suite",
+            handler="reply",
+            payload={"text": "alpha"},
+            eval_suite=SlowExperimentEvals,
+            eval_timeout_seconds=4,
+        )
+        .variant(AgentVariant(id="default"))
+        .build()
+    )
+    result = await client.execute_workflow(
+        AgentExperiment.run, request, id="task-settings", task_queue="experiments"
+    )
+
+    suffixed, stalled, slow_suite = (trial.outcome for trial in result.trials)
+    assert isinstance(suffixed, TrialScored)
+    assert suffixed.result.observations["reply_text"].value == "alpha?"
+    assert isinstance(stalled, TrialAgentFailed)
+    assert stalled.error == "Agent exceeded its 2.5s timeout"
+    assert isinstance(slow_suite, TrialEvalFailed)
+    assert slow_suite.error == "Eval suite exceeded its 4s timeout"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1177,7 +1216,7 @@ def test_builder_summary_names_effective_shared_suite():
             },
             "default_eval_task_queue requires a default_eval_suite",
         ),
-        ({"trial_timeout_seconds": 0}, "trial_timeout_seconds"),
+        ({"default_agent_timeout_seconds": 0}, "default_agent_timeout_seconds"),
         (
             {"tasks": [{"id": "same", "handler": "reply", "payload": {}}] * 2},
             "experiment task IDs must be unique",
@@ -1190,6 +1229,20 @@ def test_builder_summary_names_effective_shared_suite():
                 ]
             },
             "experiment variant IDs must be unique",
+        ),
+        (
+            {
+                "tasks": [
+                    {
+                        "id": "alpha",
+                        "handler": "reply",
+                        "payload": {},
+                        "start_data": {"suffix": "?"},
+                    }
+                ],
+                "variants": [{"id": "plain"}, {"id": "loud", "start_data": {"suffix": "!!"}}],
+            },
+            "task 'alpha' sets the start_data field 'suffix', which these variants set too: 'loud'",
         ),
         (
             {
@@ -1214,6 +1267,7 @@ def test_builder_summary_names_effective_shared_suite():
         "zero-timeout",
         "duplicate-task-ids",
         "duplicate-variant-ids",
+        "field-set-by-task-and-variant",
         "tasks-missing-suite",
     ],
 )

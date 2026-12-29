@@ -117,7 +117,12 @@ class ExperimentStart(BaseModel):
     variants: list[AgentVariant]
     repetitions: int = AgentExperimentInput.model_fields["repetitions"].default
     max_concurrency: int = AgentExperimentInput.model_fields["max_concurrency"].default
-    trial_timeout_seconds: int = AgentExperimentInput.model_fields["trial_timeout_seconds"].default
+    default_agent_timeout_seconds: float = AgentExperimentInput.model_fields[
+        "default_agent_timeout_seconds"
+    ].default
+    default_eval_timeout_seconds: float = AgentExperimentInput.model_fields[
+        "default_eval_timeout_seconds"
+    ].default
     # The experiment's workflow ID. A minted ``agent-experiment-{uuid4}`` when ``None``.
     experiment_id: str | None = None
 
@@ -239,7 +244,8 @@ async def start_experiment(
         variants=start.variants,
         repetitions=start.repetitions,
         max_concurrency=start.max_concurrency,
-        trial_timeout_seconds=start.trial_timeout_seconds,
+        default_agent_timeout_seconds=start.default_agent_timeout_seconds,
+        default_eval_timeout_seconds=start.default_eval_timeout_seconds,
     )
     experiment_id = start.experiment_id or f"agent-experiment-{uuid.uuid4()}"
     try:

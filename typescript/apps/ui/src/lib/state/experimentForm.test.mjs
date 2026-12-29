@@ -42,7 +42,8 @@ describe("experiment form", () => {
       variants: [{ id: "baseline" }, { id: "concise", start_data: { system_prompt: "Be brief." } }],
       repetitions: 5,
       max_concurrency: 4,
-      trial_timeout_seconds: 300,
+      default_agent_timeout_seconds: 300,
+      default_eval_timeout_seconds: 300,
       experiment_id: null
     });
   });
@@ -80,6 +81,6 @@ describe("experiment form", () => {
   it("the_size_counts_trials_waves_and_the_longest_possible_run", () => {
     const draft = { ...newDraft(AGENT, "replies"), repetitions: "10", concurrency: "4", timeout: "60" };
     draft.tasks.push(newTask(AGENT, 2));
-    assert.deepEqual(draftSize(draft), { trials: 20, waves: 5, longestSeconds: 5 * 65 });
+    assert.deepEqual(draftSize(draft), { trials: 20, waves: 5, longestSeconds: 5 * 125 });
   });
 });
