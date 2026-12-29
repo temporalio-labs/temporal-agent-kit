@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Literal, NamedTuple
 from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urlsplit
 from urllib.request import urlopen
@@ -30,7 +30,6 @@ class GitEntry(BaseModel):
 
     type: Literal["blob", "tree", "commit"]
     sha: str
-    mode: str
 
 
 class GitHubTaskFiles(BaseModel):
@@ -53,8 +52,15 @@ class GitHubDatasetLoader:
         return await asyncio.to_thread(_load_task, ref)
 
 
-def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
-    """The ``owner/repo``, commit SHA, and path that ``uri`` names."""
+class _GitHubFolder(NamedTuple):
+    """A folder of an ``owner/repo`` at a commit SHA."""
+
+    repository: str
+    revision: str
+    path: PurePosixPath
+
+
+def _parse_uri(uri: str) -> _GitHubFolder:
     location = urlsplit(uri)
     repository_part, _, path_part = unquote(location.path.removeprefix("/")).partition("/")
     match = _REPOSITORY.fullmatch(repository_part)
@@ -70,7 +76,7 @@ def _parse_uri(uri: str) -> tuple[str, str, PurePosixPath]:
         or ".." in path.parts
     ):
         raise ValueError(f"Expected github://owner/repo@<full commit SHA>/path, got {uri!r}")
-    return f"{location.netloc}/{match[1]}", match[2].lower(), path
+    return _GitHubFolder(f"{location.netloc}/{match[1]}", match[2].lower(), path)
 
 
 def _read_dataset(uri: str) -> DatasetManifest[GitHubTaskFiles]:
@@ -154,8 +160,6 @@ def _load_task(ref: TaskRef[GitHubTaskFiles]) -> Task:
 
 
 def _read_file(repository: str, revision: str, path: PurePosixPath, entry: GitEntry) -> bytes:
-    if entry.mode not in {"100644", "100755"}:
-        raise ValueError(f"{path} must be a regular file")
     url = f"https://raw.githubusercontent.com/{repository}/{revision}/{quote(path.as_posix())}"
     with urlopen(url, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
         data = response.read()

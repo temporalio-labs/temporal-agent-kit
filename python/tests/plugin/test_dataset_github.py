@@ -28,7 +28,6 @@ class GitHub:
         self.truncated: set[str] = set()
         # What the raw host serves instead of a file's committed contents.
         self.served: dict[str, bytes] = {}
-        self.modes: dict[str, str] = {}
         self.listed: list[str] = []
         self.raw_reads: list[str] = []
 
@@ -55,7 +54,7 @@ class GitHub:
                 entries[parent] = {"path": parent, "type": "tree", "mode": "040000", "sha": "tree"}
             sha = hashlib.sha1(f"blob {len(body)}\0".encode() + body).hexdigest()
             entries[relative] = {
-                "path": relative, "type": "blob", "mode": self.modes.get(path, "100644"), "sha": sha
+                "path": relative, "type": "blob", "mode": "100644", "sha": sha
             }
         if not entries:
             raise HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
@@ -188,17 +187,6 @@ async def test_contents_that_differ_from_the_commit_are_rejected(repository):
     [ref] = manifest.tasks
 
     with pytest.raises(ValueError, match="differs from the pinned commit"):
-        await _load(ref)
-
-
-async def test_a_git_symlink_is_not_loaded_as_instruction_text(repository):
-    path = "evals/food/instruction.md"
-    repository.files = {path: b"../shared/instruction.md"}
-    repository.modes = {path: "120000"}
-    manifest = await GitHubDatasetLoader().read_dataset(DatasetRef(uri=f"{REPOSITORY}/evals"))
-    [ref] = manifest.tasks
-
-    with pytest.raises(ValueError, match="instruction.md must be a regular file"):
         await _load(ref)
 
 

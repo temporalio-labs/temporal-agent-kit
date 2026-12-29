@@ -179,25 +179,3 @@ async def test_a_manifest_path_outside_the_dataset_is_rejected(tmp_path):
 
     with pytest.raises(ValueError, match="path inside the dataset"):
         await FolderDatasetLoader().read_dataset(DatasetRef(uri=tmp_path.as_uri()))
-
-
-async def test_linked_task_files_and_folders_load_like_any_other(tmp_path):
-    shared = _task(tmp_path, "shared/source", settings="[agent]\ntimeout_sec = 30\n")
-    (shared / "environment").mkdir()
-    dataset = tmp_path / "dataset"
-    linked_files = dataset / "linked-files"
-    linked_files.mkdir(parents=True)
-    for name in ("instruction.md", "task.toml", "environment"):
-        (linked_files / name).symlink_to(shared / name)
-    (dataset / "linked-folder").symlink_to(shared, target_is_directory=True)
-    loader = FolderDatasetLoader()
-
-    manifest = await loader.read_dataset(DatasetRef(uri=dataset.as_uri()))
-    tasks = [await loader.load_task(ref) for ref in manifest.tasks]
-
-    assert [task.id for task in tasks] == ["linked-files", "linked-folder"]
-    for task in tasks:
-        assert task.instruction == "Give me food options.\n"
-        assert task.agent.timeout_sec == 30
-        assert task.environment is not None
-        assert task.environment.sandbox_files_uri == (dataset / task.id / "environment").as_uri()

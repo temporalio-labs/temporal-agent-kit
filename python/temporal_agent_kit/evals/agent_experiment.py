@@ -278,7 +278,6 @@ class StopExperimentAck(BaseModel):
 class _RunnableTask:
     data: ExperimentTask
     start_data: dict[str, JsonValue] = field(default_factory=dict)
-    # The tables of a dataset task. An inline task has none.
     environment: SandboxConfig = SandboxConfig()
     agent: AgentTaskSettings = AgentTaskSettings()
     verifier: VerifierTaskSettings = VerifierTaskSettings()
@@ -419,7 +418,9 @@ class AgentExperiment:
                     "\nIf this worker has no dataset loader, give its plugin one: "
                     "AgentKitPlugin(dataset_loader=...)"
                 )
-            raise _preparation_failed(message) from exc
+            raise ApplicationError(
+                message, type="DatasetPreparationFailed", non_retryable=True
+            ) from exc
         self._dataset = DatasetIdentity(
             uri=source.dataset.uri,
             name=manifest.name,
@@ -460,16 +461,20 @@ class AgentExperiment:
                 for name, value in (task.agent.model_extra or {}).items()
                 if name in source.init_data_fields
             }
-            sandbox_settings: dict[str, Any] = {}
+            sandbox = task.environment or SandboxConfig()
             if task.agent.user is not None:
-                sandbox_settings["user"] = task.agent.user
+                sandbox = sandbox.model_copy(update={"user": task.agent.user})
             if task.agent.network_mode is not None:
-                sandbox_settings["network_mode"] = task.agent.network_mode
-                sandbox_settings["allowed_hosts"] = task.agent.allowed_hosts
-            if "sandbox" in source.init_data_fields and (task.environment or sandbox_settings):
-                sandbox = (task.environment or SandboxConfig()).model_copy(
-                    update={**sandbox_settings, "sandbox_id": TRIAL_UUID}
+                sandbox = sandbox.model_copy(
+                    update={
+                        "network_mode": task.agent.network_mode,
+                        "allowed_hosts": task.agent.allowed_hosts,
+                    }
                 )
+            if "sandbox" in source.init_data_fields and (
+                task.environment or sandbox != SandboxConfig()
+            ):
+                sandbox = sandbox.model_copy(update={"sandbox_id": TRIAL_UUID})
                 start_data["sandbox"] = sandbox.model_dump(mode="json", exclude_none=True)
             for name in start_data:
                 variants = [
@@ -530,7 +535,9 @@ class AgentExperiment:
         if unused and None not in loaded:
             lines.append(f"eval_task_queues names suites no task uses: {', '.join(sorted(unused))}")
         if lines:
-            raise _preparation_failed("\n".join(lines))
+            raise ApplicationError(
+                "\n".join(lines), type="DatasetPreparationFailed", non_retryable=True
+            )
         return tasks
 
     @workflow.update(name=STOP_EXPERIMENT_UPDATE)
@@ -733,10 +740,6 @@ class AgentExperiment:
         self._publish(TrialEnded(trial=trial.ref, outcome=trial.outcome))
 
 
-def _preparation_failed(message: str) -> ApplicationError:
-    return ApplicationError(message, type="DatasetPreparationFailed", non_retryable=True)
-
-
 def _child_cause(exc: FailureError | TimeoutError) -> BaseException | None:
     """What failed the child: the error it raised, or the one an Activity it ran raised."""
     cause = exc.cause if isinstance(exc, FailureError) else None
@@ -756,22 +759,18 @@ def _failure_message(
     agent_completed: bool,
 ) -> str:
     if deadline_expired or isinstance(exc, TimeoutError):
-        return f"Trial exceeded its {_seconds(trial_timeout)} timeout"
+        return f"Trial exceeded its {trial_timeout.total_seconds():g}s timeout"
     if isinstance(exc, ChildWorkflowError) and isinstance(exc.cause, TemporalTimeoutError):
         if agent_completed:
-            return f"Eval suite exceeded its {_seconds(eval_timeout)} timeout"
+            return f"Eval suite exceeded its {eval_timeout.total_seconds():g}s timeout"
         limit = build_timeout + agent_timeout + timedelta(seconds=_CLOSE_GRACE_SECONDS)
-        build_part = f"{_seconds(build_timeout)} to build its sandbox, " if build_timeout else ""
+        build_part = f"{build_timeout.total_seconds():g}s to build its sandbox, " if build_timeout else ""
         return (
-            f"Agent exceeded its {_seconds(limit)} execution timeout "
-            f"({build_part}{_seconds(agent_timeout)} to run and "
+            f"Agent exceeded its {limit.total_seconds():g}s execution timeout "
+            f"({build_part}{agent_timeout.total_seconds():g}s to run and "
             f"{_CLOSE_GRACE_SECONDS}s shutdown grace)"
         )
     return _error_message(_child_cause(exc) or exc)
-
-
-def _seconds(duration: timedelta) -> str:
-    return f"{duration.total_seconds():.15g}s"
 
 
 async def _price_usage(evaluation: EvalSuiteResult) -> tuple[TrialUsage | None, str | None]:
