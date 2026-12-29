@@ -47,7 +47,7 @@ class DatasetActivities:
                 raise ValueError(f"{ref.uri} repeats task IDs: {', '.join(repeated)}")
             return manifest
         except _INVALID as exc:
-            raise _invalid(exc, "InvalidExperimentDataset") from exc
+            raise ApplicationError(str(exc), type="InvalidExperimentDataset", non_retryable=True) from exc
 
     @activity.defn(name=LOAD_DATASET_TASK_ACTIVITY)
     async def load_task(self, ref: TaskRef[JsonValue]) -> Task:
@@ -58,8 +58,4 @@ class DatasetActivities:
                 raise ValueError(f"the loader returned task {task.id!r}")
             return task
         except _INVALID as exc:
-            raise _invalid(exc, "InvalidExperimentTask") from exc
-
-
-def _invalid(exc: Exception, error_type: str) -> ApplicationError:
-    return ApplicationError(str(exc), type=error_type, non_retryable=True)
+            raise ApplicationError(str(exc), type="InvalidExperimentTask", non_retryable=True) from exc
