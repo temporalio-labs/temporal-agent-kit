@@ -126,7 +126,6 @@ py_library(
     deps = [
         ":agent_experiment",
         ":eval_workflow",
-        ":experiment_checks",
         ":suite_params",
         "//python/temporal_agent_kit:agent_workflow",
         "@pypi//pydantic",
@@ -140,16 +139,4 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = ["@pypi//pydantic"],
-)
-
-py_library(
-    name = "experiment_checks",
-    srcs = ["experiment_checks.py"],
-    imports = ["../.."],
-    visibility = ["//python:__subpackages__"],
-    deps = [
-        ":suite_params",
-        "//python/temporal_agent_kit:agent_workflow",
-        "@pypi//pydantic",
-    ],
 )

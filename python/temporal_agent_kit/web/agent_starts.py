@@ -11,21 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from temporal_agent_kit.agent_workflow import InitDataShape, init_data_problem
 from temporal_agent_kit.web.registry_store import AgentStart
 
 
 class InvalidStartData(ValueError):
     """A session start's ``data`` does not fit the agent's init data."""
-
-
-def init_data_shape(start: AgentStart) -> InitDataShape[dict[str, Any]] | None:
-    """The init data an agent takes to start, as its published JSON Schema: ``None`` when it takes
-    none."""
-    if start.init_data is None:
-        return None
-    schema = start.init_data["schema"]
-    return InitDataShape(schema, start.init_data["required"], schema.get("title"))
 
 
 def validated_start_data(
@@ -38,7 +28,14 @@ def validated_start_data(
     required data."""
     if start is None:
         return data
-    problem = init_data_problem(workflow_type, init_data_shape(start), data)
-    if problem is not None:
-        raise InvalidStartData(f"{problem}.")
+    init_data = start.init_data
+    if init_data is None:
+        if data is not None:
+            raise InvalidStartData(f"{workflow_type} takes no init data.")
+        return None
+    if data is None and init_data["required"]:
+        title = init_data["schema"].get("title")
+        raise InvalidStartData(
+            f"{workflow_type} requires init data" + (f" ({title})." if title else ".")
+        )
     return data

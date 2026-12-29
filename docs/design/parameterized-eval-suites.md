@@ -352,7 +352,7 @@ class ExperimentBuilder(Generic[D]):
                  default_eval_task_queue: str | None = None, ...) -> None: ...
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self: ...
-    def variant(self, variant: AgentVariant) -> Self: ...  # takes the agent's class
+    def variant(self, variant: AgentVariant) -> Self: ...
 
     @overload  # runs the default suite
     def task(self, id: str, *, handler: str, payload: dict[str, JsonValue],
@@ -374,9 +374,6 @@ class ExperimentBuilder(Generic[D]):
   given and there is no default, are named by ID. It also checks every task's handler and payload
   against every variant's agent, and each variant's `start_data` against its own. All of it is
   reported in one `ValueError`.
-- **`AgentVariant` is reusable.** It holds the agent's class, checks that it is one, and can be
-  passed to several builders. `build()` turns it into the wire's `ExperimentVariant`, which holds
-  the agent's name.
 - **The wire models stay with the workflow.** `ExperimentTask`, `ExperimentVariant` and
   `AgentExperimentInput` live in `evals/agent_experiment.py` beside the workflow that reads them,
   and none is re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no
@@ -429,16 +426,13 @@ anything starts.
 - **`POST /api/experiments`.** The request names the default suite by registry key as
   `default_eval_suite`, matching `AgentExperimentInput`. It is optional when every task names its
   own. A task's `eval_suite` is a registry key too, and its `eval_params` are checked against that
-  suite's params schema. Each variant names its `agent` by registry key, and every task's handler
-  and payload are checked against every variant's agent, and `start_data` against its own.
-  - Each suite's task queue comes from the registry, and the experiment runs on the default
-    suite's queue, or else the first task's suite's.
-  - Each agent's task queue comes from the registry too.
+  suite's params schema. Each variant names its `agent` by registry key.
+  - Each agent's and suite's task queue comes from the registry, and the experiment runs on the
+    default suite's queue, or else the first task's suite's.
   - An unknown task suite returns 404 `unknown_eval_suite`, and a retired one 409
-    `eval_suite_retired`, as for the default. An agent returns `unknown_agent` or
-    `agent_retired`.
-  - One 422 `invalid_experiment` lists everything the schemas refuse, naming each task or variant
-    and field, every agent that publishes no schema, and every problem with the matrix.
+    `eval_suite_retired`, as for the default.
+  - Everything the schemas refuse returns in one 422 `invalid_experiment`, naming each task or
+    variant and field. So does an agent that publishes no schema.
   - Two registered suites with one workflow type on different queues return 422
     `eval_suite_conflict`: one experiment's queue map can't route both.
 - **`POST /api/evals`.** Takes optional `params` for a stand-alone run, checked against the same
@@ -496,9 +490,9 @@ swe_bench_lite = (
   (SWE-bench has thousands of tasks) need the repo's large-payload offload, or chunking.
 - **The agent's input is the gap.** A task's `handler` and `payload` must fit every agent being
   tested. `build()` and the web route check that before the experiment starts, but the agents
-  still have to share a handler. Cross-agent benchmarks probably need a task set to define a
-  standard input type, such as a coding task with repo, commit, and issue text, which agents opt
-  into handling.
+  still have to share a handler. A benchmark for agents that share none needs a standard input type
+  in its task set, such as a coding task with repo, commit, and issue text, which agents opt into
+  handling.
 
 ## Alternatives considered
 

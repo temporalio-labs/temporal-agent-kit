@@ -8,17 +8,9 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import product
-from typing import Annotated, Any, cast
+from typing import Any, Self, cast
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    JsonValue,
-    ValidationError,
-    ValidationInfo,
-    field_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowTopicHandle
@@ -121,7 +113,7 @@ class AgentExperimentInput(BaseModel):
         description="The task queue of the default suite's worker. The experiment's own task "
         "queue when unset.",
     )
-    eval_task_queues: dict[str, Annotated[str, Field(min_length=1)]] = Field(
+    eval_task_queues: dict[str, str] = Field(
         default_factory=dict,
         description="Task queues of other suites' workers, by suite workflow type. A suite not "
         "listed runs on the experiment's own task queue.",
@@ -138,42 +130,25 @@ class AgentExperimentInput(BaseModel):
         "message_handler_end. Turn it on for an evaluator that reads ReplyDelta events.",
     )
 
-    # Each rule is checked with the last field it reads, so an invalid field elsewhere never hides
-    # it. ``info.data`` holds the valid fields declared before that one.
-
-    @field_validator("default_eval_task_queue")
-    @classmethod
-    def _queue_has_a_default_suite(cls, queue: str | None, info: ValidationInfo) -> str | None:
-        if queue is not None and info.data.get("default_eval_suite", "") is None:
-            raise ValueError("default_eval_task_queue requires a default_eval_suite")
-        return queue
-
-    @field_validator("tasks")
-    @classmethod
-    def _tasks_are_unique_and_scored(
-        cls, tasks: list[ExperimentTask], info: ValidationInfo
-    ) -> list[ExperimentTask]:
-        problems = []
-        if len({task.id for task in tasks}) != len(tasks):
-            problems.append("experiment task IDs must be unique")
-        missing = [task.id for task in tasks if task.eval_suite is None]
-        if missing and info.data.get("default_eval_suite", "") is None:
-            problems.append(f"tasks missing an eval suite: {', '.join(missing)}")
-        unused = sorted(
-            set(info.data.get("eval_task_queues", {})) - {task.eval_suite for task in tasks}
-        )
-        if unused:
-            problems.append(f"eval_task_queues names suites no task uses: {', '.join(unused)}")
-        if problems:
-            raise ValueError("; ".join(problems))
-        return tasks
-
-    @field_validator("variants")
-    @classmethod
-    def _variants_are_unique(cls, variants: list[ExperimentVariant]) -> list[ExperimentVariant]:
-        if len({variant.id for variant in variants}) != len(variants):
+    @model_validator(mode="after")
+    def validate_matrix(self) -> Self:
+        if len({task.id for task in self.tasks}) != len(self.tasks):
+            raise ValueError("experiment task IDs must be unique")
+        if len({variant.id for variant in self.variants}) != len(self.variants):
             raise ValueError("experiment variant IDs must be unique")
-        return variants
+        if self.default_eval_suite is None:
+            missing = [task.id for task in self.tasks if task.eval_suite is None]
+            if missing:
+                raise ValueError(f"tasks missing an eval suite: {', '.join(missing)}")
+            if self.default_eval_task_queue is not None:
+                raise ValueError("default_eval_task_queue requires a default_eval_suite")
+        used = {task.eval_suite for task in self.tasks if task.eval_suite is not None}
+        unused = sorted(set(self.eval_task_queues) - used)
+        if unused:
+            raise ValueError(f"eval_task_queues names suites no task uses: {', '.join(unused)}")
+        if any(not queue for queue in self.eval_task_queues.values()):
+            raise ValueError("eval_task_queues requires non-empty task queues")
+        return self
 
     def eval_task_queue(self, task: ExperimentTask) -> str | None:
         """The task queue of the suite that scores ``task``: ``None`` for the experiment's own."""

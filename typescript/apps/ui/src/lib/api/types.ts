@@ -278,7 +278,7 @@ export interface ExperimentTask {
 
 /** One agent to compare: its workflow type and task queue, and its complete init data; none
     starts it as a session starts. */
-export interface AgentVariant {
+export interface ExperimentVariant {
   id: string;
   agent: string;
   agent_task_queue: string;
@@ -290,7 +290,7 @@ export interface AgentVariant {
 export interface AgentExperimentInput {
   default_eval_suite: string | null;
   tasks: ExperimentTask[];
-  variants: AgentVariant[];
+  variants: ExperimentVariant[];
   repetitions: number;
   max_concurrency: number;
   trial_timeout_seconds: number;
@@ -526,7 +526,7 @@ export interface StartExperimentRequest {
   default_eval_suite: string;
   tasks: Omit<ExperimentTask, "eval_suite" | "eval_params">[];
   /** `agent` is a registry key; the server fills in its task queue. */
-  variants: Omit<AgentVariant, "agent_task_queue">[];
+  variants: Omit<ExperimentVariant, "agent_task_queue">[];
   repetitions: number;
   max_concurrency: number;
   trial_timeout_seconds: number;
