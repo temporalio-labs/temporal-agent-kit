@@ -125,9 +125,9 @@ on. A trial whose agent fails publishes `trial_agent_ended` with its error and t
 it never publishes `trial_eval_started`. A trial whose agent cannot run the task
 publishes `trial_agent_started` and then `trial_ended`.
 
-An experiment on a [dataset](experiment-datasets.md) loads its tasks first, so it publishes
-`experiment_preparing`, then `experiment_started` once it knows its number of trials. Stopped in
-between, it publishes no `experiment_started` and returns no trials.
+An experiment on a [dataset](experiment-datasets.md) loads and checks its tasks first, so it
+publishes `experiment_preparing`, then `experiment_started` once it knows its number of trials.
+Stopped in between, it publishes no `experiment_started` and returns no trials.
 
 Every event is published from the experiment workflow itself: the trials are its own child
 workflows and activity, so no activity publishes and no publish Signal is sent.

@@ -139,8 +139,8 @@ class ExperimentStop(BaseModel):
 
 
 class ExperimentPreparing(BaseModel):
-    """The experiment is loading and checking its dataset's tasks. ``experiment_started`` follows
-    once every one is ready."""
+    """The experiment is preparing its dataset: loading and checking every task.
+    ``experiment_started`` follows once they are ready."""
 
     type: Literal["experiment_preparing"] = "experiment_preparing"
     dataset: DatasetRef

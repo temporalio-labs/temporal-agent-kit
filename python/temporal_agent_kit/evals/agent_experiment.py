@@ -321,9 +321,9 @@ class AgentExperiment:
         self._stop: ExperimentStop | None = None
         self._dataset: DatasetIdentity | None = None
         self._trials: list[_Trial] = []
-        # Whether the dataset's tasks are still to be loaded, so there is no matrix yet.
-        self._loading = isinstance(request.tasks, DatasetTasks)
-        self._dataset_load: asyncio.Task[list[_RunnableTask]] | None = None
+        # Whether the dataset is still to be prepared, so there is no matrix yet.
+        self._preparing = isinstance(request.tasks, DatasetTasks)
+        self._preparation: asyncio.Task[list[_RunnableTask]] | None = None
         if not isinstance(request.tasks, DatasetTasks):
             self._build_matrix(request, [_RunnableTask(task) for task in request.tasks])
 
@@ -352,14 +352,14 @@ class AgentExperiment:
         if isinstance(source, DatasetTasks):
             tasks: list[_RunnableTask] = []
             if self._stop is None:
-                self._dataset_load = asyncio.create_task(self._load_dataset(request, source))
+                self._preparation = asyncio.create_task(self._prepare_dataset(request, source))
                 try:
-                    tasks = await self._dataset_load
+                    tasks = await self._preparation
                 except (FailureError, asyncio.CancelledError) as exc:
                     if self._stop is None or not is_cancelled_exception(exc):
                         raise
             self._build_matrix(request, tasks)
-            self._loading = False
+            self._preparing = False
             summary = ExperimentSummary.of(request, [task.data for task in tasks], self._dataset)
             workflow.upsert_memo({EXPERIMENT_MEMO: summary.model_dump(mode="json")})
         if self._trials:
@@ -392,7 +392,7 @@ class AgentExperiment:
             stop=self._stop,
         )
 
-    async def _load_dataset(
+    async def _prepare_dataset(
         self, request: AgentExperimentInput, source: DatasetTasks
     ) -> list[_RunnableTask]:
         """Load every task, and check its eval suite accepts its params and it fills no
@@ -535,15 +535,15 @@ class AgentExperiment:
 
     @workflow.update(name=STOP_EXPERIMENT_UPDATE)
     def stop_experiment(self, request: StopExperimentRequest) -> StopExperimentAck:
-        """Start no further trial, and cancel the dataset's loading or every agent and eval suite in
-        flight.
+        """Start no further trial, and cancel the dataset's preparation or every agent and eval suite
+        in flight.
 
         A trial already pricing its usage is left to finish. The experiment then returns a
         result listing every trial, with ``stop`` set. The first stop's reason is the one
         recorded; a stop once every trial has ended records nothing."""
         in_flight = [trial for trial in self._trials if trial.started and not trial.done]
         not_started = sum(not trial.started for trial in self._trials)
-        stoppable = self._loading or in_flight or not_started
+        stoppable = self._preparing or in_flight or not_started
         if self._stop is not None or not stoppable:
             return StopExperimentAck(
                 already_stopping=self._stop is not None,
@@ -555,8 +555,8 @@ class AgentExperiment:
         self._publish(
             ExperimentStopping(stop=self._stop, in_flight=len(in_flight), not_started=not_started)
         )
-        if self._dataset_load is not None:
-            self._dataset_load.cancel()
+        if self._preparation is not None:
+            self._preparation.cancel()
         for trial in in_flight:
             if not trial.scored:
                 trial.stopped = True

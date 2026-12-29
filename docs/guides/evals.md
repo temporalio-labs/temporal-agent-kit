@@ -722,7 +722,7 @@ The turn a suite scored is `result.source`: always the first turn of the trial's
 
 The experiment records its agent, dataset, eval suite, and matrix size in its memo under
 `EXPERIMENT_MEMO`, so a visibility listing shows them without reading its history. A dataset and
-its number of tasks are added once they are loaded.
+its number of tasks are added once the dataset is prepared.
 
 ### Watch an experiment's progress
 
@@ -731,7 +731,7 @@ An experiment publishes its progress on a Workflow Stream, topic `EXPERIMENT_EVE
 
 | `event.type` | When |
 | --- | --- |
-| `experiment_preparing` | The experiment starts loading its `dataset`. Not published for inline tasks. |
+| `experiment_preparing` | The experiment starts loading and checking the tasks of its `dataset`. Not published for inline tasks. |
 | `experiment_started` | The first trials start, with its number of `trials` and `max_concurrency`. |
 | `trial_agent_started` | A trial's agent starts, with its `agent_execution`. |
 | `trial_agent_ended` | The agent completes its turn, or fails with `error`. Not published for an agent that was stopped or cannot run the task. |
@@ -760,7 +760,7 @@ an optional `reason`. No further trial starts, and every trial whose agent or ev
 running has that workflow cancelled; a trial already pricing its usage finishes. The experiment
 waits for the cancelled workflows to close, then returns a result that lists every trial, with
 `stop` set. The Update returns a `StopExperimentAck` with the trials in flight and not started.
-Stopped while it is still loading a dataset, the experiment returns no trials.
+Stopped while it is still preparing a dataset, the experiment returns no trials.
 
 ```python
 from temporal_agent_kit.evals import (

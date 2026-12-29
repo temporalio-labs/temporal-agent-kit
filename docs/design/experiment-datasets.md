@@ -99,7 +99,7 @@ AgentKitPlugin(dataset_loader=GitHubDatasetLoader())
   `[eval]`, which is ours, is an error: a misspelled one would score the task the wrong way.
 - **The loader is registered on the plugin**, like tools and evaluators. A worker has one.
 
-## Loading
+## Preparation
 
 `AgentExperiment` prepares a dataset before its first trial:
 
@@ -119,8 +119,8 @@ Task 'no-text': InvalidExperimentTask: instruction.md must contain an instructio
 ```
 
 A loader raises `ValueError` or `FileNotFoundError` for something a retry can't fix. Anything else
-is tried up to three times, each limited by `load_timeout_seconds`. A stop is accepted while tasks
-load.
+is tried up to three times, each limited by `load_timeout_seconds`. A stop is accepted while the
+dataset is being prepared.
 
 The agent isn't asked about a task until its trial runs. An instruction its handler rejects, or an
 `[agent]` value of the wrong type, ends that trial as `agent_failed`.
@@ -175,8 +175,8 @@ folder's doesn't pin its contents; see [Open questions](#open-questions).
 | --- | --- | --- |
 | `AgentExperimentInput.tasks` is a list of tasks or a `DatasetTasks` | Code that reads an experiment's input | Check which one it holds |
 | `TrialOutcome` gains `unsupported` | Code that matches every outcome | Handle it, and leave it out of pass rates |
-| `experiment_preparing` can come before `experiment_started` | Readers of the event stream | Ignore it, or show that tasks are loading |
-| `ExperimentSummary.tasks` is 0 until a dataset is loaded | Readers of the memo | Treat 0 as not known yet |
+| `experiment_preparing` can come before `experiment_started` | Readers of the event stream | Ignore it, or show that the dataset is being prepared |
+| `ExperimentSummary.tasks` is 0 until a dataset is prepared | Readers of the memo | Treat 0 as not known yet |
 | Suites are checked by `agentkit.eval.validate_suite` | Workers that run only suites | Upgrade them before running a dataset that uses their suites |
 
 ## Open questions
@@ -203,7 +203,7 @@ folder's doesn't pin its contents; see [Open questions](#open-questions).
 - `python/temporal_agent_kit/evals/eval_suite_activities.py`: the Activity that checks a suite's
   params.
 - `python/temporal_agent_kit/evals/experiment_builder.py`: `DatasetExperimentBuilder`.
-- `python/temporal_agent_kit/evals/agent_experiment.py`: the wire input, loading, and trials.
+- `python/temporal_agent_kit/evals/agent_experiment.py`: the wire input, preparation, and trials.
 - `python/temporal_agent_kit/sandbox.py`: `SandboxConfig` and `UnsupportedSandbox`.
 - Tests: `python/tests/plugin/test_dataset_experiments.py`, `test_dataset_folders.py`,
   `test_dataset_github.py`.

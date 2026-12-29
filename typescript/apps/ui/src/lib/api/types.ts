@@ -472,7 +472,7 @@ export interface StopExperimentAck {
   not_started: number;
 }
 
-/** The experiment is loading its dataset's tasks; `experiment_started` follows once they are ready. */
+/** The experiment is loading and checking its dataset's tasks; `experiment_started` follows once they are ready. */
 export interface ExperimentPreparing {
   type: "experiment_preparing";
   dataset: { uri: string };
