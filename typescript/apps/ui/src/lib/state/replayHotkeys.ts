@@ -453,12 +453,29 @@ export interface RailSurface {
   exitBleed(): void;
 }
 
+/** What the transport keys drive: a run, or a board's log. */
+export type ReplayTransport = Pick<
+  AgentRunController,
+  | "total"
+  | "playing"
+  | "play"
+  | "pause"
+  | "goTo"
+  | "stepBack"
+  | "stepForward"
+  | "previousStep"
+  | "nextStep"
+  | "previousTurn"
+  | "nextTurn"
+  | "stepPlaybackSpeed"
+>;
+
 /**
  * Everything a key can touch. The run holds the transport state; the overlay flag
  * and the rail belong to the app shell, which passes them in as accessors.
  */
 export interface ReplaySurface {
-  run: AgentRunController;
+  run: ReplayTransport;
   helpOpen: boolean;
   rail: RailSurface;
   /**

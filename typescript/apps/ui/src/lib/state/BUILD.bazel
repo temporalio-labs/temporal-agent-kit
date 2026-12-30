@@ -1158,6 +1158,52 @@ vitest_test(
 )
 
 js_library(
+    name = "boards.svelte",
+    srcs = ["boards.svelte.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":agentRun.svelte",
+        ":agentRunStorage",
+        ":boardFold",
+        ":boardView",
+        "//typescript/apps/ui:node_modules/svelte",
+    ],
+)
+
+js_library(
+    name = "boardFold",
+    srcs = ["boardFold.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)
+
+vitest_test(
+    name = "boardFold_test",
+    src = "boardFold.test.mjs",
+    deps = [
+        ":boardFold",
+        "//conformance/boards:fold_files",
+    ],
+)
+
+js_library(
+    name = "boardView",
+    srcs = ["boardView.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)
+
+vitest_test(
+    name = "boardView_test",
+    src = "boardView.test.mjs",
+    deps = [":boardView"],
+)
+
+vitest_test(
+    name = "boards_test",
+    src = "boards.test.mjs",
+    deps = [":boards.svelte"],
+)
+
+js_library(
     name = "metrics.svelte",
     srcs = ["metrics.svelte.ts"],
     visibility = ["//typescript/apps/ui:__subpackages__"],

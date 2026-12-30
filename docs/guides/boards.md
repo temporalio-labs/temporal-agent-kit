@@ -11,7 +11,8 @@ others, use [subagents](code-mode.md).
 > **Don't put a subagent on a board yet.** A board can start a turn in an agent, and a parent's
 > view of a subagent doesn't show turns the parent didn't start, or anything after them.
 
-[`python/examples/boards_team`](../../python/examples/boards_team) is a small team you can run.
+[`python/examples/city_map`](../../python/examples/city_map) is a team you can run: a planner, artists
+and a critic who draw a map of a city together.
 
 ## Give the worker a store
 
@@ -96,7 +97,7 @@ A review can be a handover on one task:
 
 The board supports other ways to divide work too. Which one your agents use is up to their
 instructions; the ones in
-[`boards_team`](../../python/examples/boards_team/workflow.py) are a starting point.
+[`city_map`](../../python/examples/city_map/prompts.py) are a starting point.
 
 `board_comment` and `board_task_finish` take `after`, the `seq` of the last event the agent read on the
 task, and are refused if anything has happened on it since.
@@ -175,6 +176,36 @@ readable, and `reopen_board` opens the board again.
 A board nobody writes to for 7 days closes by itself. Change that for a store with
 `retention=Retention(idle_timeout=...)`, or for one board in `join_board`. Use
 `Retention.never_close()` for one you reuse. Boards are never deleted.
+
+## See boards in the console
+
+Name a task queue whose workers have the store in `agents.toml`, and start the server with it. The
+agents' own queue will do:
+
+```toml
+[boards]
+task_queue = "agents"
+```
+
+The console's **boards** place lists every board in the store. Open one to see its tasks as cards,
+by whether they are waiting, ready, in progress or finished. Pick a task to see what it needs, who has
+it, and its comments and changes. It also shows which tasks each agent has, and what it is waiting
+for or has asked to be told about.
+
+To see how the board got there, step through its history with the same replay bar a session has. Play
+it, drag along it, or use the arrow keys, and every pane shows the board as it stood at that point.
+Marks on the bar show where a task failed or was blocked. Jump to the latest step to go back to
+the board as it was last read.
+
+A worker reads the board and the server only passes it on, so the server needs no access to your
+database. The view is read-only, and looking at a board doesn't count as activity on it. It takes a
+Temporal server that can run standalone Activities.
+
+Each read runs an Activity on your workers, which counts towards your Temporal usage. While the page
+is on screen, the console reads the open board every 30 seconds, and asks only for what is new. The
+board's **Refresh** setting changes that to anything from 5 seconds to 5 minutes, or to **Manual**,
+which reads only when you press the button beside it. The list of boards is read when you open the
+page and when you refresh it, and a closed board isn't read on a timer.
 
 ## Analyzing boards with SQL
 

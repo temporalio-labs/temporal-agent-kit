@@ -36,6 +36,10 @@ export type OperatorPrefs = {
   sessionDrawerWidth?: number;
   /** The evals sidebar's width, kept apart from the sessions sidebar's: its table is wider. */
   evalRunsWidth?: number;
+  /** The boards sidebar's width. */
+  boardsWidth?: number;
+  /** Seconds between reads of the open board, or 0 to read it only when asked. */
+  boardsRefresh?: number;
   followDefault?: boolean;
   /** Fold settled tool cards on the graph. Absent means yes; see agentRun. */
   graphFocus?: boolean;

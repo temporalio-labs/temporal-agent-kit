@@ -1,4 +1,6 @@
 import type {
+  BoardEventsAnswer,
+  BoardListAnswer,
   CallbackResultRequest,
   CallbackResultResponse,
   AgentInterfaceFunction,
@@ -397,5 +399,13 @@ export class HttpAgentApi implements AgentApi {
 
   async metrics(window: MetricsWindow): Promise<MetricsReport> {
     return json<MetricsReport>(apiPath(`metrics?window=${encodeURIComponent(window)}`));
+  }
+
+  async boards(limit: number): Promise<BoardListAnswer> {
+    return json<BoardListAnswer>(apiPath(`boards?limit=${limit}`));
+  }
+
+  async boardEvents(boardId: string, after: number): Promise<BoardEventsAnswer> {
+    return json<BoardEventsAnswer>(apiPath(`boards/${encodeURIComponent(boardId)}/events?after=${after}`));
   }
 }

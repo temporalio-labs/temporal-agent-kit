@@ -28,6 +28,7 @@ py_library(
     visibility = ["//:__subpackages__"],
     deps = [
         ":agent_starts",
+        ":board_view",
         ":evals",
         ":experiments",
         ":file_view",
@@ -43,6 +44,7 @@ py_library(
         "//python/temporal_agent_kit:agent_client",
         "//python/temporal_agent_kit:plugin",
         "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/boards:views",
         "//python/temporal_agent_kit/evals:__init__",
         "//python/temporal_agent_kit/event_export:metrics",
         "//python/temporal_agent_kit/ui:__init__",
@@ -286,6 +288,18 @@ py_library(
         ":sessions",
         "//python/temporal_agent_kit/evals:__init__",
         "//python/temporal_agent_kit/evals:agent_experiment",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "board_view",
+    srcs = ["board_view.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "//python/temporal_agent_kit/boards:views",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

@@ -56,6 +56,8 @@ def main(spec_path: Path, out_path: Path) -> None:
         ]
     if spec["metrics_task_queue"]:
         lines += ["", "[metrics]", f"task_queue = {_string(spec['metrics_task_queue'])}"]
+    if spec["boards_task_queue"]:
+        lines += ["", "[boards]", f"task_queue = {_string(spec['boards_task_queue'])}"]
     out_path.write_text("\n".join(lines) + "\n")
 
 

@@ -19,6 +19,11 @@ bazel run //python/tests/conformance:goldens_update
 `bazel test //python/tests/conformance:test_goldens` fails while a recording differs from its
 golden.
 
+`boards/` is about [boards](../docs/guides/boards.md) rather than workers. `fold.jsonl` is a board's
+log, a line for each event with the board as it stood after it. Python writes it from its own fold,
+and the console, which works a board out from its log in the browser, is tested against it. After a
+change to the fold, rewrite it with `bazel run //conformance/boards:fold_update`.
+
 ## How a scenario runs
 
 Two test-only programs stand in for what surrounds the Agent Kit core in a real session:

@@ -1,16 +1,11 @@
 {
-  "agent": "BoardsTeamAgent",
-  "source": "examples.boards_team.workflow:BoardsTeamAgentWorkflow",
-  "init_data": {
-    "data": {
-      "$ref": "#/$defs/TeamMember"
-    },
-    "required": true
-  },
+  "agent": "CityMapPlanner",
+  "source": "examples.city_map.workflow:CityMapPlannerWorkflow",
+  "init_data": null,
   "handlers": {
     "ask": {
-      "description": "Ask the agent for something, which it may work on with the rest of its team.",
-      "mid_turn": "reject",
+      "description": "Name a city to draw, real or made up, or ask for a change to the map.",
+      "mid_turn": "accept",
       "input": {
         "$ref": "#/$defs/TextMessage"
       },
@@ -19,7 +14,7 @@
       }
     },
     "on_board": {
-      "description": "A mention, a task from another agent, or something this one asked to be told about.",
+      "description": "A mention, or something it asked to be told about.",
       "mid_turn": "accept",
       "input": {
         "$ref": "#/$defs/BoardNotification"
@@ -792,33 +787,6 @@
         "reason"
       ],
       "title": "TaskUpdated",
-      "type": "object"
-    },
-    "TeamMember": {
-      "description": "Which board the agent joins, and as whom.",
-      "properties": {
-        "board_id": {
-          "default": "team",
-          "description": "Agents with the same board work together.",
-          "title": "Board Id",
-          "type": "string"
-        },
-        "name": {
-          "description": "What the others call it: letters, digits, '-' and '_'.",
-          "title": "Name",
-          "type": "string"
-        },
-        "role": {
-          "default": "a helpful generalist",
-          "description": "What it is good at.",
-          "title": "Role",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title": "TeamMember",
       "type": "object"
     },
     "TextMessage": {

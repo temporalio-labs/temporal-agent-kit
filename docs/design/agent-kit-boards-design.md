@@ -218,7 +218,7 @@ A review can then be a handoff on one task:
 2. `writer` comments with the draft, then assigns the task to `editor`. It doesn't need to wait, because it is notified if the task comes back.
 3. `editor` comments with changes and assigns it back, or finishes it with the approved text. `writer` can use `board_notify_me` to hear that it was finished.
 
-**How agents divide work is up to their developer.** An agent can also stay the assignee while others only comment. The prompts decide, and the board supports either. The `boards_team` example uses handoffs, with instructions like these:
+**How agents divide work is up to their developer.** An agent can also stay the assignee while others only comment. The prompts decide, and the board supports either. For handoffs, instructions like these work:
 
 > Work happens in tasks, and so does talking about it. Claim a task before you work on it, and discuss it in its comments. When another agent should do something with it, such as review it, comment with what you need, then assign it to them. Assign it back when you're done, or finish it. When you only need an answer, mention the agent with @ in a comment. Don't create a new task for each round of review. To settle something that isn't about an existing task, create a task for it with claim=true, and finish it with the decision.
 

@@ -38,6 +38,7 @@ from temporal_agent_kit.web.registry_changes import registered, registered_eval_
 from temporal_agent_kit.web.registry_store import (
     AgentStart,
     RegisteredAgent,
+    RegisteredBoards,
     RegisteredEvalSuite,
     RegisteredMetrics,
     RegistrySnapshot,
@@ -104,6 +105,7 @@ class AgentRegistry:
     eval_suites: list[EvalSuiteDescriptor] = field(default_factory=list)
     # Under this process's TASK_QUEUE_PREFIX. ``None`` when the registry names no queue.
     metrics_task_queue: str | None = None
+    boards_task_queue: str | None = None
 
     def by_workflow_type(self, workflow_type: str) -> AgentDescriptor | None:
         return next(
@@ -156,6 +158,9 @@ def registry_view(snapshot: RegistrySnapshot) -> AgentRegistry:
         ],
         metrics_task_queue=(
             None if snapshot.metrics is None else task_queue_name(snapshot.metrics.task_queue)
+        ),
+        boards_task_queue=(
+            None if snapshot.boards is None else task_queue_name(snapshot.boards.task_queue)
         ),
     )
 
@@ -375,6 +380,16 @@ class MetricsRegistryEntry(BaseModel):
     )
 
 
+class BoardsRegistryEntry(BaseModel):
+    """The ``[boards]`` table of an ``agents.toml`` registry: where the console reads the
+    deployment's boards."""
+
+    task_queue: _Required = Field(
+        description="The task queue whose workers read the boards from the store their "
+        "AgentKitPlugin was given. An agent's own queue will do."
+    )
+
+
 class AgentRegistryFile(BaseModel):
     """An ``agents.toml`` registry: agents and eval suites to register with
     ``temporal-agent-kit``."""
@@ -395,6 +410,9 @@ class AgentRegistryFile(BaseModel):
     metrics: MetricsRegistryEntry | SkipJsonSchema[None] = Field(
         default=None, json_schema_extra=lambda schema: schema.pop("default")
     )
+    boards: BoardsRegistryEntry | SkipJsonSchema[None] = Field(
+        default=None, json_schema_extra=lambda schema: schema.pop("default")
+    )
 
     @model_validator(mode="after")
     def _registers_something(self) -> AgentRegistryFile:
@@ -410,6 +428,7 @@ class Registrations:
     agents: list[AgentRegistration] = field(default_factory=list)
     eval_suites: list[EvalSuiteRegistration] = field(default_factory=list)
     metrics: RegisteredMetrics | None = None
+    boards: RegisteredBoards | None = None
 
 
 def registry_schema() -> dict[str, Any]:
@@ -466,6 +485,11 @@ def load_registrations(path: Path) -> Registrations:
             None
             if registry.metrics is None
             else RegisteredMetrics(task_queue=registry.metrics.task_queue)
+        ),
+        boards=(
+            None
+            if registry.boards is None
+            else RegisteredBoards(task_queue=registry.boards.task_queue)
         ),
     )
 

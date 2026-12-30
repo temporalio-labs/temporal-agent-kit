@@ -14,31 +14,42 @@ from __future__ import annotations
 import asyncio
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from temporal_agent_kit.ui import packaged_ui_dist
 from temporal_agent_kit.web.client import verify_temporal_reachable
 from temporal_agent_kit.web.registry import Registrations, load_registrations
-from temporal_agent_kit.web.registry_store import RegisteredMetrics
+from temporal_agent_kit.web.registry_store import RegisteredBoards, RegisteredMetrics
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
 
-def _metrics_of(paths: tuple[Path, ...], loaded: list[Registrations]) -> RegisteredMetrics | None:
-    """The first file's ``[metrics]``, saying so when a later one names another queue."""
-    named = [(path, file.metrics) for path, file in zip(paths, loaded) if file.metrics is not None]
-    if not named:
+_Named = TypeVar("_Named", RegisteredMetrics, RegisteredBoards)
+
+
+def _first_named(what: str, named: list[tuple[Path, _Named | None]]) -> _Named | None:
+    """The first file's entry, saying so when a later one names another queue."""
+    found = [(path, entry) for path, entry in named if entry is not None]
+    if not found:
         return None
-    first, metrics = named[0]
-    ignored = [f"{m.task_queue!r} ({path})" for path, m in named[1:] if m != metrics]
+    first, chosen = found[0]
+    ignored = [f"{e.task_queue!r} ({path})" for path, e in found[1:] if e != chosen]
     if ignored:
         print(
-            f"Metrics are read on task queue {metrics.task_queue!r} ({first}), "
+            f"{what} are read on task queue {chosen.task_queue!r} ({first}), "
             f"not {', '.join(ignored)}: the first file that names one sets it.",
             file=sys.stderr,
         )
-    return metrics
+    return chosen
+
+
+def _metrics_of(paths: tuple[Path, ...], loaded: list[Registrations]) -> RegisteredMetrics | None:
+    return _first_named("Metrics", [(path, file.metrics) for path, file in zip(paths, loaded)])
+
+
+def _boards_of(paths: tuple[Path, ...], loaded: list[Registrations]) -> RegisteredBoards | None:
+    return _first_named("Boards", [(path, file.boards) for path, file in zip(paths, loaded)])
 
 
 def create_app(*registry_paths: Path, registry_store_endpoint: str | None = None) -> "FastAPI":
@@ -62,6 +73,7 @@ def create_app(*registry_paths: Path, registry_store_endpoint: str | None = None
         agents=[agent for file in loaded for agent in file.agents],
         eval_suites=[suite for file in loaded for suite in file.eval_suites],
         metrics=_metrics_of(registry_paths, loaded),
+        boards=_boards_of(registry_paths, loaded),
     )
     return create_agent_kit_app(
         registrations=registrations,

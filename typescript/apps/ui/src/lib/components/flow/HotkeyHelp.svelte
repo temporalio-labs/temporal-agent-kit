@@ -1,12 +1,22 @@
 <script lang="ts">
-  import { REPLAY_BINDINGS, type ReplayScope } from "$lib/state/replayHotkeys";
+  import { REPLAY_BINDINGS, type ReplayAction, type ReplayScope } from "$lib/state/replayHotkeys";
 
   interface Props {
     open: boolean;
     onClose: () => void;
+    /** The keys drive a board's log rather than a run. */
+    board?: boolean;
   }
 
-  let { open, onClose }: Props = $props();
+  let { open, onClose, board = false }: Props = $props();
+
+  /* What the keys that depend on what is replayed do on a board. */
+  const ON_BOARD: Partial<Record<ReplayAction, string>> = {
+    previousStep: "Previous time a task changed state or hands",
+    nextStep: "Next time a task changed state or hands",
+    previousTurn: "Previous time a task ended",
+    nextTurn: "Next time a task ended"
+  };
 
   /* Two sections, because the table now holds two kinds of key and twenty
      undifferentiated rows is a list nobody reads to the end of. Derived from the
@@ -16,6 +26,7 @@
     rail: "Moving around the desk"
   };
   const sections = Object.entries(SCOPE_TITLE).map(([scope, title]) => ({
+    scope,
     title,
     bindings: REPLAY_BINDINGS.filter((binding) => binding.scope === scope)
   }));
@@ -55,13 +66,13 @@
   }}
 >
   <h2 id="hotkey-help-title">Keyboard shortcuts</h2>
-  {#each sections as section (section.title)}
-    <h3>{section.title}</h3>
+  {#each sections as section (section.scope)}
+    <h3>{board && section.scope === "replay" ? "Moving through the board’s history" : section.title}</h3>
     <dl>
       {#each section.bindings as binding (binding.action)}
         <div class="row">
           <dt><kbd>{binding.chord}</kbd></dt>
-          <dd>{binding.label}</dd>
+          <dd>{(board && ON_BOARD[binding.action]) || binding.label}</dd>
         </div>
       {/each}
     </dl>

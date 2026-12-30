@@ -31,6 +31,7 @@ js_library(
     srcs = ["mockClient.ts"],
     visibility = ["//typescript/apps/ui:__subpackages__"],
     deps = [
+        "//typescript/apps/ui/src/lib/mock:boardsScenario",
         "//typescript/apps/ui/src/lib/mock:metricsScenario",
         "//typescript/apps/ui/src/lib/mock:scenarios",
     ],

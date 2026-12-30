@@ -10,8 +10,6 @@
   import {
     formatDuration,
     formatTimestamp,
-    type ReplayLogRow,
-    type ReplayMarker,
     type ReplayTone
   } from "$lib/state/replayLog";
   import {
@@ -20,6 +18,8 @@
     laneReading,
     laneScale,
     laneSegments,
+    type TransportCue,
+    type TransportEvent,
     type TurnMark
   } from "$lib/state/scrubLane";
 
@@ -29,15 +29,16 @@
     playing: boolean;
     following: boolean;
     playbackSpeed: PlaybackSpeed;
-    currentEvent: ReplayLogRow | null;
-    turnMarkers: TurnMark[];
-    anomalyMarkers: ReplayMarker[];
+    currentEvent: TransportEvent | null;
+    /** The bar's chapters. Without any it is one. */
+    turnMarkers?: TurnMark[];
+    anomalyMarkers: TransportCue[];
     /**
      * Every event of the run, for the density ribbon behind the bar. Only its
      * indices and timestamps are read; the rows are taken as they are so the
      * lane costs no second pass over the log.
      */
-    eventRows: ReplayLogRow[];
+    eventRows: TransportEvent[];
     overview?: boolean;
     /**
      * Whether the bottom drawer is showing anything. Its control lives here
@@ -46,7 +47,10 @@
      * lid rather than inside the box.
      */
     drawerOpen: boolean;
-    onToggleDrawer: () => void;
+    /** Left out when the drawer has nothing to show. */
+    onToggleDrawer?: () => void;
+    /** What opening the drawer shows. */
+    drawerHolds?: string;
     onPlay: () => void;
     onPause: () => void;
     onSpeedChange: (speed: PlaybackSpeed) => void;
@@ -62,12 +66,13 @@
     following,
     playbackSpeed,
     currentEvent,
-    turnMarkers,
+    turnMarkers = [],
     anomalyMarkers,
     eventRows,
     overview = false,
     drawerOpen,
     onToggleDrawer,
+    drawerHolds,
     onPlay,
     onPause,
     onSpeedChange,
@@ -360,7 +365,7 @@
         type="button"
         class={["cue", marker.tone, aimedIndex === marker.index && "aimed"]}
         style={`--at: ${lanePct(marker.index, scale) / 100}`}
-        aria-label={`Jump to ${marker.label}, turn ${marker.turnNumber}`}
+        aria-label={`Jump to ${marker.label}${marker.turnNumber == null ? "" : `, turn ${marker.turnNumber}`}`}
         onpointerenter={() => (aimedIndex = marker.index)}
         onpointerleave={() => (aimedIndex = null)}
         onfocus={() => (aimedIndex = marker.index)}
@@ -421,18 +426,20 @@
        against the trailing edge, the minimap puts the run first and its launcher
        last. It also puts the drawer's control in the window's corner, which is
        the one target a pointer cannot overshoot. -->
-  <div class="aside">
-    <IconButton
-      label={drawerOpen ? "Close the bottom drawer" : "Open the bottom drawer"}
-      tip={drawerOpen
-        ? "Close the bottom drawer\nD"
-        : "Open the bottom drawer — latency trace\nD"}
-      pressed={drawerOpen}
-      onclick={onToggleDrawer}
-    >
-      <PanelBottom size={14} />
-    </IconButton>
-  </div>
+  {#if onToggleDrawer}
+    <div class="aside">
+      <IconButton
+        label={drawerOpen ? "Close the bottom drawer" : "Open the bottom drawer"}
+        tip={drawerOpen
+          ? "Close the bottom drawer\nD"
+          : `Open the bottom drawer${drawerHolds ? ` — ${drawerHolds}` : ""}\nD`}
+        pressed={drawerOpen}
+        onclick={onToggleDrawer}
+      >
+        <PanelBottom size={14} />
+      </IconButton>
+    </div>
+  {/if}
 </footer>
 
 <style>

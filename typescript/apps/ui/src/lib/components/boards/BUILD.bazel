@@ -1,0 +1,88 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("//bazel:vitest.bzl", "vitest_test")
+
+# The boards place's list and panes. One target per file.
+
+js_library(
+    name = "BoardAgentsPane",
+    srcs = ["BoardAgentsPane.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/components/primitives:StateGlyph",
+        "//typescript/apps/ui/src/lib/state:boardView",
+        "//typescript/apps/ui/src/lib/state:boards.svelte",
+    ],
+)
+
+js_library(
+    name = "BoardPane",
+    srcs = ["BoardPane.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":TaskGlyph",
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/chat:MarkdownMessage",
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/components/primitives:IconButton",
+        "//typescript/apps/ui/src/lib/components/primitives:Select",
+        "//typescript/apps/ui/src/lib/state:boardView",
+        "//typescript/apps/ui/src/lib/state:boards.svelte",
+        "//typescript/apps/ui/src/lib/state:replayLog",
+    ],
+)
+
+js_library(
+    name = "BoardTaskPane",
+    srcs = ["BoardTaskPane.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":TaskGlyph",
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/chat:MarkdownMessage",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/state:boardView",
+        "//typescript/apps/ui/src/lib/state:boards.svelte",
+    ],
+)
+
+js_library(
+    name = "BoardsPane",
+    srcs = ["BoardsPane.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/components/primitives:DataTable",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/state:boards.svelte",
+        "//typescript/apps/ui/src/lib/state:keptColumns",
+        "//typescript/apps/ui/src/lib/state:sessionHistory",
+    ],
+)
+
+js_library(
+    name = "TaskGlyph",
+    srcs = ["TaskGlyph.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui/src/lib/components/primitives:StateGlyph",
+        "//typescript/apps/ui/src/lib/state:boardView",
+    ],
+)
+
+vitest_test(
+    name = "BoardPanes_test",
+    src = "BoardPanes.test.mjs",
+    deps = [
+        ":BoardAgentsPane",
+        ":BoardPane",
+        ":BoardTaskPane",
+        ":BoardsPane",
+        "//typescript/apps/ui:node_modules/svelte",
+        "//typescript/apps/ui/src/lib/mock:boardsScenario",
+        "//typescript/apps/ui/src/lib/state:boards.svelte",
+    ],
+)

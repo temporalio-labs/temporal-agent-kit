@@ -1,0 +1,18 @@
+load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("//bazel:committed_files.bzl", "committed_files")
+
+# A board's log and the board as Python's fold has it after each event (conformance/README.md),
+# which the console's fold is tested against.
+run_binary(
+    name = "fold_golden",
+    outs = ["fold.generated.jsonl"],
+    args = ["$(execpath fold.generated.jsonl)"],
+    tool = "//python/tests/boards:fold_golden",
+)
+
+committed_files(
+    name = "fold",
+    srcs = ["fold.jsonl"],
+    generated = {"fold.jsonl": ":fold_golden"},
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)

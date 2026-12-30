@@ -207,8 +207,9 @@ sessions but its sessions stay listed; a deleted one leaves the registry and its
 list. The server lists only sessions of its registry's workflow types on their task queues.
 `[[eval_suites]]` entries register eval suites the same way, with a required schema written from
 the suite class; `POST /api/eval-suites` registers them while the server runs. A `[metrics]` table's
-`task_queue` is where the console reads its metrics. `serve` sets it, from the first file that has
-one; `agents add` leaves it alone.
+`task_queue` is where the console reads its metrics, and a `[boards]` table's is where it reads
+boards. `serve` sets each, from the first file that has one; `agents add` leaves them
+alone.
 
 The built-in local payload store is for processes sharing a host/filesystem. For a multi-host
 deployment, configure a shared offload store consistently across clients, workers, and server.

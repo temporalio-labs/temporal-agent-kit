@@ -1,0 +1,38 @@
+load("//bazel:pytest.bzl", "agent_kit_pytest_test")
+
+agent_kit_pytest_test(
+    name = "test_art",
+    srcs = ["test_art.py"],
+    imports = ["../../.."],
+    deps = [
+        "//python/examples/city_map:art",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_city_map",
+    srcs = ["test_city_map.py"],
+    imports = ["../../.."],
+    deps = [
+        "//python/examples/city_map:art",
+        "//python/examples/city_map:gallery",
+        "//python/examples/city_map:page",
+        "//python/examples/city_map:tools",
+        "//python/examples/city_map:workflow",
+        "//python/temporal_agent_kit:agent_client",
+        "//python/temporal_agent_kit:plugin",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/ai_sdks/google_genai_plugin:__init__",
+        "//python/temporal_agent_kit/boards:__init__",
+        "//python/temporal_agent_kit/boards:fold",
+        "//python/temporal_agent_kit/boards:store",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/tests:conftest",
+        "@pypi//google_genai",
+        "@pypi//httpx",
+        "@pypi//pytest",
+        "@pypi//temporalio",
+    ],
+)

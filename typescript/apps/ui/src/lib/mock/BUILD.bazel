@@ -50,6 +50,12 @@ js_library(
 )
 
 js_library(
+    name = "boardsScenario",
+    srcs = ["boardsScenario.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+)
+
+js_library(
     name = "metricsScenario",
     srcs = ["metricsScenario.ts"],
     visibility = ["//typescript/apps/ui:__subpackages__"],

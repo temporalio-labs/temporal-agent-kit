@@ -1,6 +1,6 @@
 // ABOUTME: The console's places in App: Home, the overview of registered agents and eval suites;
-// agents, their sessions; evals, its eval runs or its experiments; and metrics, the deployment read
-// from the event lake. Each place has its own desk, left panel and top-bar launcher, and the URL
+// agents, their sessions; evals, its eval runs or its experiments; boards, the ones agents share; and
+// metrics, the deployment read from the event lake. Each place has its own desk, left panel and top-bar launcher, and the URL
 // names the place and what is open in it.
 
 import assert from "node:assert/strict";
@@ -40,16 +40,28 @@ describe("the console's places", () => {
   });
 
   it("draws metrics on its own desk with no sidebar, every pane on one report, and opens a session from it in agents", () => {
-    assert.match(app, /let chosenPlace = \$state<Place>\(viewParam === "agents" \|\| viewParam === "evals" \|\| viewParam === "metrics" \? viewParam : "home"\);/);
+    assert.match(app, /let chosenPlace = \$state<Place>\(viewParam === "agents" \|\| viewParam === "evals" \|\| viewParam === "boards" \|\| viewParam === "metrics" \? viewParam : "home"\);/);
     assert.match(app, /const atMetrics = \$derived\(place === "metrics"\);/);
-    assert.match(app, /atEvals \? evalsStack : atMetrics \? metricsStack : listing/);
-    assert.match(app, /atEvals \? "evals" : atMetrics \? "metrics" : "home"/, "its panes are the metrics desk's");
+    assert.match(app, /atMetrics \? metricsStack : listing/);
+    assert.match(app, /atMetrics \? "metrics" : "home"/, "its panes are the metrics desk's");
     assert.match(
       app,
       /initial: \[\[makePane\(\{ kind: "metricsActivity" \}\)\], \[makePane\(\{ kind: "metricsTools" \}\)\], \[makePane\(\{ kind: "metricsSessions" \}\)\]\]/,
       "activity, its models included, then tools, then sessions"
     );
     assert.match(app, /\{:else if pane\.kind === "metricsSessions"\}\s*<MetricsSessions\s+api=\{evalApi\}\s+onOpenSession=\{\(sessionId\) => \{\s*chosenPlace = "agents";\s*void run\.selectSession\(sessionId\);/);
+  });
+
+  it("draws boards on its own desk: the list in the sidebar, the board, then its task over its agents", () => {
+    assert.match(app, /const atBoards = \$derived\(place === "boards"\);/);
+    assert.match(app, /if \(atBoards\) return untrack\(\(\) => boards\.watch\(evalApi\)\);/, "read only while on screen");
+    assert.match(app, /\{:else if atBoards\}\s*<BoardsPane \/>/);
+    assert.match(
+      app,
+      /\[makePane\(\{ kind: "board" \}\)\],\s*\[\{ \.\.\.makePane\(\{ kind: "boardTask" \}\), split: true \}, \{ \.\.\.makePane\(\{ kind: "boardAgents" \}\), split: true, share: 280 \}\]/
+    );
+    assert.match(app, /if \(atBoards && boards\.selected\) url\.searchParams\.set\("board", boards\.selected\);/);
+    assert.match(app, /if \(atBoards && boards\.task\) url\.searchParams\.set\("task", boards\.task\);/);
   });
 
   it("starts sessions only in agents, runs in evals, and experiments in its experiments", () => {
@@ -81,7 +93,7 @@ describe("the console's places", () => {
     assert.match(app, /if \(atExperiments\) url\.searchParams\.set\("x", experiments\.selected \?\? ""\);/);
     assert.match(
       app,
-      /<Breadcrumbs\s+\{place\}\s+sections=\{evalsSections\}\s+openId=\{atExperiments \? \(experiments\.current\?\.workflow_id \?\? null\) : atEvalRuns \? \(evals\.current\?\.workflowId \?\? null\) : atEvals \? null : \(run\.session\?\.workflow_id \?\? null\)\}\s+onPlace=\{goTo\}\s+\/>/
+      /<Breadcrumbs\s+\{place\}\s+sections=\{evalsSections\}\s+openId=\{atExperiments \? \(experiments\.current\?\.workflow_id \?\? null\) : atEvalRuns \? \(evals\.current\?\.workflowId \?\? null\) : atEvals \? null : atBoards \? boards\.selected : \(run\.session\?\.workflow_id \?\? null\)\}\s+onPlace=\{goTo\}\s+\/>/
     );
   });
 
