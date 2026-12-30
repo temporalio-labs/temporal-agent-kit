@@ -202,7 +202,3 @@ class BoardStore(ABC):
     async def list_boards(self, *, limit: int, page_token: str | None = None) -> BoardListPage:
         """Boards by ``last_activity_at``, newest first. Raises ``ValueError`` for a
         ``page_token`` it didn't return."""
-
-    @abstractmethod
-    async def boards_with_pending_work(self, now: datetime) -> list[str]:
-        """Boards that owe an agent something, or have a deadline at or before ``now``."""

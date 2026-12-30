@@ -27,8 +27,8 @@ _RETRY = RetryPolicy(maximum_interval=timedelta(seconds=30))
 class BoardNotifierWorkflow:
     """One runs for each board that owes an agent something or has a deadline ahead.
 
-    It holds nothing of the board's, so ending it loses nothing: the next write that needs it, or
-    the next worker to start, starts it again."""
+    It holds nothing of the board's, so ending it loses nothing: the next write that needs it
+    starts it again."""
 
     @workflow.init
     def __init__(self, board_id: str) -> None:

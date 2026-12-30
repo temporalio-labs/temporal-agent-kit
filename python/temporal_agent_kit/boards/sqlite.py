@@ -117,10 +117,6 @@ class SqliteBoardStore(BoardStore):
         async with self._session("BEGIN") as db:
             return await _sql.list_boards(db, limit=limit, page_token=page_token)
 
-    async def boards_with_pending_work(self, now: datetime) -> list[str]:
-        async with self._session("BEGIN") as db:
-            return await _sql.boards_with_pending_work(db, now)
-
 
 class MemoryBoardStore(SqliteBoardStore):
     """Boards in this process's memory, for tests. They are gone when it exits, and agents in

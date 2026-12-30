@@ -347,7 +347,6 @@ The core owns the semantics: matching waits to events, task readiness, claims, c
 class BoardStore(Protocol):
     def transaction(self, board_id: str) -> AbstractAsyncContextManager[BoardTxn]: ...
     async def list_boards(self, *, page: Page) -> BoardPage: ...
-    async def boards_with_pending_work(self) -> list[str]: ...   # checked at worker start
 
 class BoardTxn(Protocol):
     async def board(self) -> BoardRow:                        # creates on first use
@@ -589,7 +588,7 @@ Callbacks have no timeout to fall back on, so an agent that relies only on a cal
 
 **There is deliberately no back pressure.** Agents that can work shouldn't be slowed because notifications are late.
 
-If someone terminates a notifier, the next write that signals starts it again. Workers also call `boards_with_pending_work` at startup and signal the notifier of each board it returns, which covers boards where nobody is writing.
+If someone terminates a notifier, the next write that signals starts it again. Until then, agents waiting on the board resume at their timeout, and callbacks wait. Workers don't look for missing notifiers as they start: a worker that isn't connected to the agents' namespace would find those agents gone, and drop what they are owed.
 
 ### Work that can't proceed
 

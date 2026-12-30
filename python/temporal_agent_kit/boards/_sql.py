@@ -420,19 +420,6 @@ async def list_boards(db: Connection, *, limit: int, page_token: str | None) -> 
     return BoardListPage(boards=boards, next_page_token=token)
 
 
-async def boards_with_pending_work(db: Connection, now: datetime) -> list[str]:
-    due = db.time(now)
-    rows = await db.run(
-        f"""SELECT board_id FROM notifications WHERE NOT delivered
-        UNION SELECT board_id FROM waits
-            WHERE {_UNDELIVERED} OR ({_OUTSTANDING} AND expires_at <= ?)
-        UNION SELECT board_id FROM boards WHERE idle_at <= ? AND {_NO_WAITS}
-        ORDER BY board_id""",
-        [due] * 2,
-    )
-    return [row[0] for row in rows]
-
-
 def must_create_tables(found: int | None, where: str) -> bool:
     """Whether there are no tables yet, given the schema version found in ``where``. Raises if
     they are another version's: Agent Kit doesn't convert boards between versions."""

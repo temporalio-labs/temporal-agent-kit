@@ -9,7 +9,6 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -124,4 +123,4 @@ async def test_a_file_from_another_version_is_refused_and_left_alone(tmp_path: P
     db.execute(f"PRAGMA user_version = {version}")
     db.close()
     with pytest.raises(RuntimeError, match="another version of Agent Kit"):
-        await SqliteBoardStore(path).boards_with_pending_work(datetime.now(UTC))
+        await SqliteBoardStore(path).list_boards(limit=1)

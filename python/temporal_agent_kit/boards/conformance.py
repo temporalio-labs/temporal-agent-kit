@@ -575,11 +575,13 @@ async def an_idle_board_closes(b: _Bench) -> None:
     assert due.next_due_in == timedelta(days=1), due
     wait = await agent.wait(timeout=timedelta(days=2))
     b.now += timedelta(days=1, hours=1)
-    assert b.board_id not in await b.store.boards_with_pending_work(b.now)
+    # Not while an agent waits on it.
     await b.boards.process_due(b.board_id, b.now)
+    async with b.store.reader(b.board_id) as reader:
+        board = await reader.board()
+        assert board is not None and board.open
     b.now += timedelta(days=1)
     # Its wait has run out, so nobody is on it any more.
-    assert b.board_id in await b.store.boards_with_pending_work(b.now)
     due = await b.boards.process_due(b.board_id, b.now)
     async with b.store.reader(b.board_id) as reader:
         board = await reader.board()
@@ -662,7 +664,6 @@ async def a_crash_loses_and_repeats_nothing(b: _Bench) -> None:
     assert len(await b.log(types=("comment_posted",))) == 1
     # The notifier died before it recorded the delivery: it is still owed.
     assert [d.id for d in await b.deliveries()] == [wait.wait_id]
-    assert b.board_id in await b.store.boards_with_pending_work(b.now)
 
 
 async def boards_are_listed_newest_first(b: _Bench) -> None:

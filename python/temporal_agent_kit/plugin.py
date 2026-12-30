@@ -328,7 +328,10 @@ class AgentKitPlugin(SimplePlugin):
         return config
 
     async def run_worker(self, worker: Worker, next: Callable[[Worker], Awaitable[None]]) -> None:
-        """See base class. Opens the board store while the worker runs."""
+        """See base class.
+
+        With ``boards``, also sets up the board store as the worker starts, and releases its
+        connections when the worker stops."""
         if self._boards is None:
             return await super().run_worker(worker, next)
         from temporal_agent_kit.boards.worker import serve_boards

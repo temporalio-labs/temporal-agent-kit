@@ -129,10 +129,6 @@ class PostgresBoardStore(BoardStore):
         async with self._session(_SNAPSHOT) as db:
             return await _sql.list_boards(db, limit=limit, page_token=page_token)
 
-    async def boards_with_pending_work(self, now: datetime) -> list[str]:
-        async with self._session(_SNAPSHOT) as db:
-            return await _sql.boards_with_pending_work(db, now)
-
 
 async def _create_tables(connection: AsyncConnection[Any]) -> None:
     await connection.execute(_LOCK.encode(), ("",))

@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any, cast
 
 import pytest
@@ -53,13 +53,11 @@ with workflow.unsafe.imports_passed_through():
         NotificationReason,
         Retention,
     )
-    from temporal_agent_kit.boards.core import CODE, Boards
     from temporal_agent_kit.boards.fold import WaitState
     from temporal_agent_kit.boards.models import CallbackSpec
     from temporal_agent_kit.boards.operations import RegisteredWait, notifier_workflow_id
     from temporal_agent_kit.boards.store import CallbackState, EventQuery
     from temporal_agent_kit.boards.toolset import Board
-    from temporal_agent_kit.boards.worker import serve_boards
     from temporal_agent_kit.event_export import NullEventSink
     from temporal_agent_kit.plugin import AgentKitPlugin
 
@@ -580,24 +578,6 @@ async def test_an_idle_board_closes_by_itself():
         await swarm.notifier_ended()
         (closed,) = await swarm.read(EventQuery(types=("board_closed",)))
         assert closed.author.source == "system"
-
-
-async def test_a_starting_worker_sends_what_a_missing_notifier_owed():
-    async with _swarm() as swarm:
-        waiter = await swarm.start("waiter")
-        turn = await waiter.begin("board_wait")
-        await waiter.until_waiting()
-        notifier = swarm.client.get_workflow_handle(notifier_workflow_id(swarm.board_id))
-        await notifier.terminate()
-
-        # A write whose signal reached a notifier that then died: nobody will signal again.
-        async def lost(board_id: str) -> None: ...
-
-        await Boards(swarm.store, lost).close(swarm.board_id, CODE, None, "key")
-        assert swarm.board_id in await swarm.store.boards_with_pending_work(datetime.now(UTC))
-        async with serve_boards(swarm.client, swarm.store, swarm.task_queue):
-            woke = await waiter.result(turn)
-        assert woke["event"]["body"]["type"] == "board_closed"
 
 
 async def test_an_agent_whose_worker_has_no_store_fails_with_what_to_do():
