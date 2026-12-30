@@ -19,8 +19,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
+from collections.abc import Awaitable
 from datetime import timedelta
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -89,6 +92,7 @@ _SCENARIOS = {
     "echo": ("cb-echo", echo_tool, "hi"),
     "note": ("cb-note", note_tool, "buy milk"),
     "timeout": ("cb-timeout", slow_tool, "x"),
+    "cancel": ("cb-cancel", note_tool, "x"),
 }
 
 
@@ -118,13 +122,23 @@ class CallbackProbeAgent:
         # Mirror a real agent loop: a failed callback (client error / timeout / close) surfaces
         # as a result rather than failing the turn.
         try:
-            result = await self._runner.run_tool(call_id, tool, arg)
+            call = self._runner.run_tool(call_id, tool, arg)
+            result = await (call if message.text != "cancel" else self._cancelled(call))
             self._last_reply = (
                 f"ok:{result.value}" if isinstance(result, Echo) else f"ok:{result}"
             )
         except (agent.CallbackToolError, agent.ToolApprovalDenied) as e:
             self._last_reply = f"error:{e.reason}"
         return TextReply(text=self._last_reply)
+
+    async def _cancelled(self, call: Awaitable[Any]) -> str:
+        """Cancel ``call`` once it is waiting for its result."""
+        task = asyncio.ensure_future(call)
+        await workflow.wait_condition(lambda: bool(self._runner.current_status.pending_callbacks))
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        return "cancelled"
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +235,19 @@ async def _await_callback_requested(
 # ---------------------------------------------------------------------------
 # Core lifecycle
 # ---------------------------------------------------------------------------
+
+
+async def test_a_cancelled_call_is_resolved_and_refuses_a_later_result(env_and_client):
+    client, task_queue = env_and_client
+    handle = await _start(client, task_queue)
+    await _send(handle, "cancel")
+    events = await _drain_to_turn_end(client, handle.id)
+
+    assert _reply_text(events) == "ok:cancelled"
+    [resolved] = [e.event for e in events if e.event.type == AgentEventType.CALLBACK_RESOLVED]
+    assert (resolved.tool_id, resolved.outcome) == ("cb-cancel", "error")
+    with pytest.raises(CallbackResultError):
+        await AgentClient(client, handle.id).provide_callback_result("cb-cancel", result="late")
 
 
 async def test_callback_tool_returns_client_result(env_and_client):

@@ -1,0 +1,959 @@
+{
+  "agent": "BoardsTeamAgent",
+  "source": "examples.boards_team.workflow:BoardsTeamAgentWorkflow",
+  "init_data": {
+    "data": {
+      "$ref": "#/$defs/TeamMember"
+    },
+    "required": true
+  },
+  "handlers": {
+    "ask": {
+      "description": "Ask the agent for something, which it may work on with the rest of its team.",
+      "mid_turn": "reject",
+      "input": {
+        "$ref": "#/$defs/TextMessage"
+      },
+      "output": {
+        "$ref": "#/$defs/TextReply"
+      }
+    },
+    "on_board": {
+      "description": "Another agent mentioned this one or gave it a task, or a wait of its own ended.",
+      "mid_turn": "accept",
+      "input": {
+        "$ref": "#/$defs/BoardNotification"
+      },
+      "output": {
+        "$ref": "#/$defs/TextReply"
+      }
+    }
+  },
+  "states": {},
+  "$defs": {
+    "BoardClosed": {
+      "properties": {
+        "type": {
+          "const": "board_closed",
+          "default": "board_closed",
+          "title": "Type",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "title": "BoardClosed",
+      "type": "object"
+    },
+    "BoardCreated": {
+      "properties": {
+        "type": {
+          "const": "board_created",
+          "default": "board_created",
+          "title": "Type",
+          "type": "string"
+        },
+        "retention": {
+          "$ref": "#/$defs/Retention"
+        }
+      },
+      "required": [
+        "retention"
+      ],
+      "title": "BoardCreated",
+      "type": "object"
+    },
+    "BoardEvent": {
+      "description": "A log entry as an agent sees it: without the ids that only join it to other data.",
+      "properties": {
+        "seq": {
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "identity": {
+          "title": "Identity",
+          "type": "string"
+        },
+        "body": {
+          "discriminator": {
+            "mapping": {
+              "board_closed": "#/$defs/BoardClosed",
+              "board_created": "#/$defs/BoardCreated",
+              "board_reopened": "#/$defs/BoardReopened",
+              "comment_posted": "#/$defs/CommentPosted",
+              "labels_changed": "#/$defs/LabelsChanged",
+              "member_joined": "#/$defs/MemberJoined",
+              "task_assigned": "#/$defs/TaskAssigned",
+              "task_blocked": "#/$defs/TaskBlocked",
+              "task_canceled": "#/$defs/TaskCanceled",
+              "task_created": "#/$defs/TaskCreated",
+              "task_finished": "#/$defs/TaskFinished",
+              "task_ready": "#/$defs/TaskReady",
+              "task_updated": "#/$defs/TaskUpdated",
+              "wait_continued": "#/$defs/WaitContinued",
+              "wait_expired": "#/$defs/WaitExpired",
+              "wait_resolved": "#/$defs/WaitResolved",
+              "wait_started": "#/$defs/WaitStarted"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/BoardCreated"
+            },
+            {
+              "$ref": "#/$defs/BoardClosed"
+            },
+            {
+              "$ref": "#/$defs/BoardReopened"
+            },
+            {
+              "$ref": "#/$defs/MemberJoined"
+            },
+            {
+              "$ref": "#/$defs/CommentPosted"
+            },
+            {
+              "$ref": "#/$defs/LabelsChanged"
+            },
+            {
+              "$ref": "#/$defs/TaskCreated"
+            },
+            {
+              "$ref": "#/$defs/TaskUpdated"
+            },
+            {
+              "$ref": "#/$defs/TaskReady"
+            },
+            {
+              "$ref": "#/$defs/TaskBlocked"
+            },
+            {
+              "$ref": "#/$defs/TaskAssigned"
+            },
+            {
+              "$ref": "#/$defs/TaskCanceled"
+            },
+            {
+              "$ref": "#/$defs/TaskFinished"
+            },
+            {
+              "$ref": "#/$defs/WaitStarted"
+            },
+            {
+              "$ref": "#/$defs/WaitContinued"
+            },
+            {
+              "$ref": "#/$defs/WaitResolved"
+            },
+            {
+              "$ref": "#/$defs/WaitExpired"
+            }
+          ],
+          "title": "Body"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "source",
+        "identity",
+        "body"
+      ],
+      "title": "BoardEvent",
+      "type": "object"
+    },
+    "BoardFilter": {
+      "description": "Which events a wait or a callback is about. Every field given has to match.",
+      "properties": {
+        "task_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only events on this task.",
+          "title": "Task Id"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Labels the task must have, each with this value.",
+          "title": "Labels",
+          "type": "object"
+        },
+        "kinds": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Kinds of event. 'task_finished' is any end: done, failed or canceled. None is every kind with a task_id, and 'comment' without one.",
+          "title": "Kinds"
+        },
+        "only_for_me": {
+          "default": false,
+          "description": "Only text that @mentions this agent, and tasks others assign to it. For callbacks.",
+          "title": "Only For Me",
+          "type": "boolean"
+        },
+        "include_own": {
+          "default": false,
+          "description": "Whether this agent's own comments and changes match.",
+          "title": "Include Own",
+          "type": "boolean"
+        }
+      },
+      "title": "BoardFilter",
+      "type": "object"
+    },
+    "BoardNotification": {
+      "description": "What happened on a board that this agent asked to be told about, oldest first.",
+      "properties": {
+        "board_id": {
+          "title": "Board Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NotificationItem"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "board_id",
+        "items"
+      ],
+      "title": "BoardNotification",
+      "type": "object"
+    },
+    "BoardReopened": {
+      "properties": {
+        "type": {
+          "const": "board_reopened",
+          "default": "board_reopened",
+          "title": "Type",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "title": "BoardReopened",
+      "type": "object"
+    },
+    "CallbackSpec": {
+      "description": "The handler an agent wants called about events, and which.",
+      "properties": {
+        "handler": {
+          "title": "Handler",
+          "type": "string"
+        },
+        "filter": {
+          "$ref": "#/$defs/BoardFilter"
+        }
+      },
+      "required": [
+        "handler",
+        "filter"
+      ],
+      "title": "CallbackSpec",
+      "type": "object"
+    },
+    "CommentPosted": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "comment_posted",
+          "default": "comment_posted",
+          "title": "Type",
+          "type": "string"
+        },
+        "comment_id": {
+          "title": "Comment Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "mentions": {
+          "default": [],
+          "description": "The identities @mentioned, as written, on the board or not.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Mentions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_id",
+        "comment_id",
+        "text"
+      ],
+      "title": "CommentPosted",
+      "type": "object"
+    },
+    "EventKind": {
+      "description": "The kinds of change an agent can wait for or be called about.",
+      "enum": [
+        "comment",
+        "label",
+        "task_ready",
+        "task_blocked",
+        "task_assigned",
+        "task_finished",
+        "board_closed"
+      ],
+      "title": "EventKind",
+      "type": "string"
+    },
+    "LabelChange": {
+      "properties": {
+        "old": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Old"
+        },
+        "new": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "New"
+        }
+      },
+      "required": [
+        "old",
+        "new"
+      ],
+      "title": "LabelChange",
+      "type": "object"
+    },
+    "LabelsChanged": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "labels_changed",
+          "default": "labels_changed",
+          "title": "Type",
+          "type": "string"
+        },
+        "changes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LabelChange"
+          },
+          "title": "Changes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "task_id",
+        "changes"
+      ],
+      "title": "LabelsChanged",
+      "type": "object"
+    },
+    "MemberJoined": {
+      "properties": {
+        "type": {
+          "const": "member_joined",
+          "default": "member_joined",
+          "title": "Type",
+          "type": "string"
+        },
+        "callback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallbackSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "MemberJoined",
+      "type": "object"
+    },
+    "NotificationItem": {
+      "description": "One thing an agent is told about. ``event`` is ``None`` only for a wait that timed out;\n``wait_id`` and ``waited_for`` are set for the two that end a wait.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/NotificationReason"
+        },
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardEvent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wait_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wait Id"
+        },
+        "waited_for": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardFilter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "title": "NotificationItem",
+      "type": "object"
+    },
+    "NotificationReason": {
+      "enum": [
+        "mention",
+        "assigned",
+        "event",
+        "wait_finished",
+        "wait_timed_out"
+      ],
+      "title": "NotificationReason",
+      "type": "string"
+    },
+    "Retention": {
+      "description": "When a board nobody writes to is closed. A closed board keeps all its data.",
+      "properties": {
+        "idle_timeout": {
+          "anyOf": [
+            {
+              "format": "duration",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "P7D",
+          "description": "Close the board after this long with no writes. None never closes it.",
+          "title": "Idle Timeout"
+        }
+      },
+      "title": "Retention",
+      "type": "object"
+    },
+    "Source": {
+      "description": "What kind of writer made a change. The worker sets it, so an agent can't pass itself off\nas anything else.",
+      "enum": [
+        "agent",
+        "code",
+        "system"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "TaskAssigned": {
+      "description": "The task changed hands: it was claimed, handed over, or put back for anyone to claim.",
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_assigned",
+          "default": "task_assigned",
+          "title": "Type",
+          "type": "string"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The identity of who had it, or None for nobody.",
+          "title": "Previous"
+        },
+        "assignee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The identity of who has it now, or None.",
+          "title": "Assignee"
+        }
+      },
+      "required": [
+        "task_id",
+        "previous",
+        "assignee"
+      ],
+      "title": "TaskAssigned",
+      "type": "object"
+    },
+    "TaskBlocked": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_blocked",
+          "default": "task_blocked",
+          "title": "Type",
+          "type": "string"
+        },
+        "blocked_by": {
+          "description": "The needed task that failed or was canceled.",
+          "title": "Blocked By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "blocked_by"
+      ],
+      "title": "TaskBlocked",
+      "type": "object"
+    },
+    "TaskCanceled": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_canceled",
+          "default": "task_canceled",
+          "title": "Type",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "TaskCanceled",
+      "type": "object"
+    },
+    "TaskCreated": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_created",
+          "default": "task_created",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "needs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Needs",
+          "type": "array"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "object"
+        },
+        "mentions": {
+          "default": [],
+          "description": "The identities @mentioned, as written, on the board or not.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Mentions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_id",
+        "title",
+        "description"
+      ],
+      "title": "TaskCreated",
+      "type": "object"
+    },
+    "TaskFinished": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_finished",
+          "default": "task_finished",
+          "title": "Type",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "done",
+            "failed"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "outcome",
+        "summary"
+      ],
+      "title": "TaskFinished",
+      "type": "object"
+    },
+    "TaskReady": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_ready",
+          "default": "task_ready",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "TaskReady",
+      "type": "object"
+    },
+    "TaskUpdated": {
+      "description": "The task as it reads after the change, and why it was made.",
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_updated",
+          "default": "task_updated",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "needs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Needs",
+          "type": "array"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "waiting": {
+          "default": false,
+          "description": "Whether the new needs send the task back to waiting.",
+          "title": "Waiting",
+          "type": "boolean"
+        },
+        "mentions": {
+          "default": [],
+          "description": "The identities @mentioned, as written, on the board or not.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Mentions",
+          "type": "array"
+        },
+        "new_mentions": {
+          "default": [],
+          "description": "Those of them the task didn't mention before the change.",
+          "items": {
+            "type": "string"
+          },
+          "title": "New Mentions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_id",
+        "title",
+        "description",
+        "needs",
+        "reason"
+      ],
+      "title": "TaskUpdated",
+      "type": "object"
+    },
+    "TeamMember": {
+      "description": "Which board the agent joins, and as whom.",
+      "properties": {
+        "board_id": {
+          "default": "team",
+          "description": "Agents with the same board work together.",
+          "title": "Board Id",
+          "type": "string"
+        },
+        "name": {
+          "description": "What the others call it: letters, digits, '-' and '_'.",
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "default": "a helpful generalist",
+          "description": "What it is good at.",
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "TeamMember",
+      "type": "object"
+    },
+    "TextMessage": {
+      "description": "Free-form natural-language text from the user (the input to a plain chat handler).",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextMessage",
+      "type": "object"
+    },
+    "TextReply": {
+      "description": "A free-form natural-language reply (the output of a plain chat handler).",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextReply",
+      "type": "object"
+    },
+    "WaitContinued": {
+      "description": "The wait outlasted the time its turn could hold it; the agent's handler gets the result.",
+      "properties": {
+        "type": {
+          "const": "wait_continued",
+          "default": "wait_continued",
+          "title": "Type",
+          "type": "string"
+        },
+        "wait_id": {
+          "title": "Wait Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wait_id"
+      ],
+      "title": "WaitContinued",
+      "type": "object"
+    },
+    "WaitExpired": {
+      "properties": {
+        "type": {
+          "const": "wait_expired",
+          "default": "wait_expired",
+          "title": "Type",
+          "type": "string"
+        },
+        "wait_id": {
+          "title": "Wait Id",
+          "type": "string"
+        },
+        "reason": {
+          "default": "timed_out",
+          "description": "'replaced': the agent waited again for the same thing. 'agent_gone': its result could not be delivered, because the agent had ended.",
+          "enum": [
+            "timed_out",
+            "replaced",
+            "agent_gone"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wait_id"
+      ],
+      "title": "WaitExpired",
+      "type": "object"
+    },
+    "WaitResolved": {
+      "properties": {
+        "type": {
+          "const": "wait_resolved",
+          "default": "wait_resolved",
+          "title": "Type",
+          "type": "string"
+        },
+        "wait_id": {
+          "title": "Wait Id",
+          "type": "string"
+        },
+        "event_seq": {
+          "title": "Event Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "wait_id",
+        "event_seq"
+      ],
+      "title": "WaitResolved",
+      "type": "object"
+    },
+    "WaitStarted": {
+      "properties": {
+        "type": {
+          "const": "wait_started",
+          "default": "wait_started",
+          "title": "Type",
+          "type": "string"
+        },
+        "wait_id": {
+          "title": "Wait Id",
+          "type": "string"
+        },
+        "filter": {
+          "$ref": "#/$defs/BoardFilter"
+        },
+        "after": {
+          "title": "After",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "wait_id",
+        "filter",
+        "after"
+      ],
+      "title": "WaitStarted",
+      "type": "object"
+    }
+  }
+}

@@ -122,6 +122,9 @@ manifest:
     pathable: pathable
     pluggy: pluggy
     propcache: propcache
+    psycopg: psycopg
+    psycopg_binary: psycopg_binary
+    psycopg_pool: psycopg_pool
     py: pytest
     py_partiql_parser: py_partiql_parser
     pyasn1: pyasn1
@@ -189,6 +192,7 @@ manifest:
     typesafe_sdk: typesafe_sdk
     typing_extensions: typing_extensions
     typing_inspection: typing_inspection
+    tzdata: tzdata
     urllib3: urllib3
     uvicorn: uvicorn
     uvloop: uvloop

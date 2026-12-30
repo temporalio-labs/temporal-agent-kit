@@ -1,0 +1,23 @@
+load("//bazel:pytest.bzl", "agent_kit_pytest_test")
+
+agent_kit_pytest_test(
+    name = "test_boards_team",
+    srcs = ["test_boards_team.py"],
+    imports = ["../../.."],
+    deps = [
+        "//python/examples/boards_team:starter",
+        "//python/examples/boards_team:workflow",
+        "//python/temporal_agent_kit:agent_client",
+        "//python/temporal_agent_kit:plugin",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/ai_sdks/openai_agents",
+        "//python/temporal_agent_kit/boards:__init__",
+        "//python/temporal_agent_kit/boards:fold",
+        "//python/temporal_agent_kit/boards:store",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/tests:conftest",
+        "@pypi//openai",
+        "@pypi//openai_agents",
+        "@pypi//temporalio",
+    ],
+)

@@ -650,6 +650,7 @@ worker. See [Metrics for the console](temporal_agent_kit/event_export/README.md#
 - [Harness API and session lifecycle](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/api/README.md)
 - [Messages and handler behavior](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/messages.md)
 - [Approvals and auto mode](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/approvals.md)
+- [Boards: agents working together](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/boards.md)
 - [Code Mode, files, and subagents](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/code-mode.md)
 - [Build a React or Svelte UI](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/client-ui.md)
 - [Run the repository examples](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/examples.md)

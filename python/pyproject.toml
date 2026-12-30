@@ -122,6 +122,10 @@ nexus-mcp = [
     "mcp>=2.1.1,<3",
     "temporalio[opentelemetry]>=1.38.0",
 ]
+# Boards in Postgres: temporal_agent_kit.boards.PostgresBoardStore, for the workers that keep them.
+boards-postgres = [
+    "psycopg[binary,pool]>=3.2.10",
+]
 # TypeSafe System One calls through the canonical temporalio-typesafe plugin:
 # temporal_agent_kit.ai_sdks.typesafe, and the Jev auto mode evaluator in
 # temporal_agent_kit.ai_sdks.jev.
@@ -187,6 +191,7 @@ dev = [
     # Nexus-backed MCP server tests — mirrors the `nexus-mcp` extra.
     "temporalio-nexus-mcp>=0.1.0,<0.2",
     "genai-prices>=0.3.0",  # trial usage pricing (mirrors the `experiments` extra)
+    "psycopg[binary,pool]>=3.2.10",  # PostgresBoardStore (mirrors the `boards-postgres` extra)
     { include-group = "examples" },
 ]
 

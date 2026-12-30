@@ -1,0 +1,216 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+
+py_library(
+    name = "__init__",
+    srcs = ["__init__.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":lifecycle",
+        ":models",
+        ":postgres",
+        ":sqlite",
+        ":store",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "_sql",
+    srcs = ["_sql.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":fold",
+        ":models",
+        ":store",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "activities",
+    srcs = ["activities.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":core",
+        ":models",
+        ":operations",
+        ":store",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "conformance",
+    srcs = ["conformance.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":core",
+        ":fold",
+        ":models",
+        ":operations",
+        ":store",
+    ],
+)
+
+py_library(
+    name = "core",
+    srcs = ["core.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":fold",
+        ":mentions",
+        ":models",
+        ":operations",
+        ":store",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "fold",
+    srcs = ["fold.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":models",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "lifecycle",
+    srcs = ["lifecycle.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":operations",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "links",
+    srcs = ["links.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":models",
+        "//python/temporal_agent_kit/state:__init__",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "mentions",
+    srcs = ["mentions.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+)
+
+py_library(
+    name = "models",
+    srcs = ["models.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = ["@pypi//pydantic"],
+)
+
+py_library(
+    name = "notifier",
+    srcs = ["notifier.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":operations",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "operations",
+    srcs = ["operations.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":fold",
+        ":models",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "postgres",
+    srcs = ["postgres.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":_sql",
+        ":models",
+        ":store",
+        "@pypi//psycopg",
+        "@pypi//psycopg_pool",
+    ],
+)
+
+py_library(
+    name = "sqlite",
+    srcs = ["sqlite.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":_sql",
+        ":models",
+        ":store",
+    ],
+)
+
+py_library(
+    name = "store",
+    srcs = ["store.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":fold",
+        ":models",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "toolset",
+    srcs = ["toolset.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":links",
+        ":models",
+        ":operations",
+        "//python/temporal_agent_kit:agent_workflow",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/state:__init__",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "worker",
+    srcs = ["worker.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":activities",
+        ":notifier",
+        ":store",
+        "//python/temporal_agent_kit/web:task_queue_status",
+        "@pypi//temporalio",
+    ],
+)
