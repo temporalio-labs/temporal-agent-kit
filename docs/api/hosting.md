@@ -28,6 +28,9 @@ the registry's metrics task queue (`[metrics]` in `agents.toml`) reads them from
 `AgentKitPlugin` exports to, so the app needs no access to the sink. It takes a Temporal server that can run standalone Activities.
 `GET /api/boards` lists the deployment's boards and `GET /api/boards/{board_id}/events?after=` reads what
 happened on one, a page at a time, the same way: a worker on the registry's `[boards]` task queue reads them from its `AgentKitPlugin(boards=...)` store.
+`/api/schedules` lists, creates and changes the Temporal Schedules that start a registered agent,
+whoever created them. They live in Temporal alone, so they need no configuration, and the app's
+Temporal credentials must be allowed to manage schedules in the namespace.
 
 To keep the registry in your own store instead, implement the `AgentKitRegistryStore` Nexus
 service (`contract/registry-store.nexusrpc.yaml`, described in

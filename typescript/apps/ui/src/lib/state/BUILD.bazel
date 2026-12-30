@@ -1204,6 +1204,58 @@ vitest_test(
 )
 
 js_library(
+    name = "scheduleForm",
+    srcs = ["scheduleForm.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":experimentForm",
+        ":scheduleView",
+        "//typescript/apps/ui:node_modules/@temporalio/agent-kit-client",
+    ],
+)
+
+vitest_test(
+    name = "scheduleForm_test",
+    src = "scheduleForm.test.mjs",
+    deps = [":scheduleForm"],
+)
+
+js_library(
+    name = "scheduleView",
+    srcs = ["scheduleView.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = ["//typescript/apps/ui:node_modules/@temporalio/agent-kit-client"],
+)
+
+vitest_test(
+    name = "scheduleView_test",
+    src = "scheduleView.test.mjs",
+    deps = [
+        ":scheduleView",
+        "//typescript/apps/ui:node_modules/@temporalio/agent-kit-client",
+    ],
+)
+
+js_library(
+    name = "schedules.svelte",
+    srcs = ["schedules.svelte.ts"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":scheduleView",
+        "//typescript/apps/ui:node_modules/svelte",
+    ],
+)
+
+vitest_test(
+    name = "schedules_test",
+    src = "schedules.test.mjs",
+    deps = [
+        ":schedules.svelte",
+        "//typescript/apps/ui/src/lib/mock:schedulesScenario",
+    ],
+)
+
+js_library(
     name = "metrics.svelte",
     srcs = ["metrics.svelte.ts"],
     visibility = ["//typescript/apps/ui:__subpackages__"],

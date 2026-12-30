@@ -1,13 +1,14 @@
 <script lang="ts" module>
-  /** Where the console is: the overview, the agents and their sessions, the evals and their runs,
-      the boards agents share, or the deployment's metrics. */
-  export type Place = "home" | "agents" | "evals" | "boards" | "metrics";
+  /** Where the console is: the overview, the agents and their sessions, the schedules that start
+      agents, the evals and their runs, the boards agents share, or the deployment's metrics. */
+  export type Place = "home" | "agents" | "schedules" | "evals" | "boards" | "metrics";
 
   export const PLACES: { place: Exclude<Place, "home">; label: string }[] = [
     { place: "agents", label: "agents" },
     { place: "evals", label: "evals" },
     { place: "boards", label: "boards" },
-    { place: "metrics", label: "metrics" }
+    { place: "metrics", label: "metrics" },
+    { place: "schedules", label: "schedules" }
   ];
 
   /** A place's own parts, such as evals' eval runs and experiments, each a crumb after the place. */
@@ -36,7 +37,7 @@
     place: Place;
     /** The place's sections, such as evals' eval runs and experiments; absent when it has none. */
     sections?: Sections<Id> | null;
-    /** The open session's, eval run's, experiment's or board's ID, or null when none is open. */
+    /** The open session's, eval run's, experiment's, schedule's or board's ID, or null when none is open. */
     openId?: string | null;
     onPlace: (place: Place) => void;
   }
@@ -74,7 +75,7 @@
       aria-current={openId || section ? undefined : "page"}
       aria-haspopup="menu"
       popovertarget={menuId}
-      data-tip="Switch between agents, evals, boards and metrics"
+      data-tip="Switch between agents, evals, boards, metrics and schedules"
       data-tip-below
     >
       {current.label}<ChevronDown size={11} aria-hidden="true" />

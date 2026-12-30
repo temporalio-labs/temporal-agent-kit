@@ -13,7 +13,7 @@ describe("the breadcrumbs", () => {
   it("offers every place from Home, and marks Home as where the reader is", () => {
     const body = html({ place: "home" });
     assert.match(body, /aria-current="page"[^>]*>\s*Temporal Agent Kit/);
-    assert.match(body, />agents<\/button>[\s\S]*>evals<\/button>[\s\S]*>boards<\/button>[\s\S]*>metrics<\/button>/);
+    assert.match(body, />agents<\/button>[\s\S]*>evals<\/button>[\s\S]*>boards<\/button>[\s\S]*>metrics<\/button>[\s\S]*>schedules<\/button>/);
     assert.doesNotMatch(body, /role="menu"/, "nothing to switch from on Home");
   });
 

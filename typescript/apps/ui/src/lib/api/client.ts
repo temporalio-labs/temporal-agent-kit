@@ -9,8 +9,10 @@ import type {
   AgentRegistryResponse,
   AgentSseFrame,
   ChatRequest,
+  CreateScheduleRequest,
   CreateSessionRequest,
   CreateSessionResponse,
+  EditScheduleRequest,
   EvalRunDetail,
   EvalRunSummary,
   EvalRunsPage,
@@ -26,6 +28,10 @@ import type {
   OKFGraph,
   OKFGraphRequest,
   RegisterAgentsResponse,
+  ScheduleDetail,
+  ScheduleList,
+  SchedulePreview,
+  SchedulePreviewRequest,
   Session,
   SessionsPage,
   StartEvalRunRequest,
@@ -111,4 +117,19 @@ export interface AgentApi {
   boards(limit: number): Promise<BoardListAnswer>;
   /** What happened on a board after the event numbered `after`, a page at a time. */
   boardEvents(boardId: string, after: number): Promise<BoardEventsAnswer>;
+  /** The Temporal Schedules that start a registered agent, with their runs either side of now. */
+  listSchedules(): Promise<ScheduleList>;
+  /** One schedule; null when it is gone or starts none of the registered agents. */
+  getSchedule(scheduleId: string): Promise<ScheduleDetail | null>;
+  createSchedule(request: CreateScheduleRequest): Promise<ScheduleDetail>;
+  /** Change what it starts from its next run on. An open run keeps its old settings. */
+  editSchedule(scheduleId: string, request: EditScheduleRequest): Promise<ScheduleDetail>;
+  pauseSchedule(scheduleId: string, note: string | null): Promise<ScheduleDetail>;
+  resumeSchedule(scheduleId: string): Promise<ScheduleDetail>;
+  /** Start a run now, even when the schedule is paused or has ended. */
+  runScheduleNow(scheduleId: string): Promise<ScheduleDetail>;
+  /** Delete it. An open run carries on, and its sessions stay listed. */
+  deleteSchedule(scheduleId: string): Promise<void>;
+  /** When a schedule would run, without creating it. */
+  previewSchedule(request: SchedulePreviewRequest): Promise<SchedulePreview>;
 }

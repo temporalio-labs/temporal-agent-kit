@@ -410,3 +410,38 @@ agent_kit_pytest_test(
         "@pypi//temporalio",
     ],
 )
+
+agent_kit_pytest_test(
+    name = "test_schedule_times",
+    srcs = ["test_schedule_times.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/web:schedule_times",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+        "@pypi//temporalio",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_schedules",
+    srcs = ["test_schedules.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit:__init__",
+        "//python/temporal_agent_kit:agent",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/temporal_agent_kit/event_export:activity",
+        "//python/temporal_agent_kit/web:__init__",
+        "//python/temporal_agent_kit/web:memory_registry_store",
+        "//python/temporal_agent_kit/web:registry_store",
+        "//python/temporal_agent_kit/web:schedules",
+        "//python/tests:conftest",
+        "@pypi//httpx",
+        "@pypi//pydantic",
+        "@pypi//pytest",
+        "@pypi//pytest_asyncio",
+        "@pypi//temporalio",
+    ],
+)

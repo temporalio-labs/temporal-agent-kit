@@ -1,0 +1,97 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("//bazel:vitest.bzl", "vitest_test")
+
+# The schedules place's panes and dialogs. One target per file.
+
+js_library(
+    name = "DeleteScheduleDialog",
+    srcs = ["DeleteScheduleDialog.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/state:schedules.svelte",
+    ],
+)
+
+js_library(
+    name = "ScheduleDialog",
+    srcs = ["ScheduleDialog.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui:node_modules/svelte",
+        "//typescript/apps/ui/src/lib/components/chat:MarkdownMessage",
+        "//typescript/apps/ui/src/lib/components/chat:SchemaForm",
+        "//typescript/apps/ui/src/lib/components/chat:schemaForm",
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/components/primitives:Select",
+        "//typescript/apps/ui/src/lib/state:experimentForm",
+        "//typescript/apps/ui/src/lib/state:scheduleForm",
+        "//typescript/apps/ui/src/lib/state:scheduleView",
+        "//typescript/apps/ui/src/lib/state:schedules.svelte",
+    ],
+)
+
+js_library(
+    name = "ScheduleGlyph",
+    srcs = ["ScheduleGlyph.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/primitives:StateGlyph",
+    ],
+)
+
+js_library(
+    name = "SchedulePane",
+    srcs = ["SchedulePane.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":DeleteScheduleDialog",
+        ":ScheduleGlyph",
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/state:experimentForm",
+        "//typescript/apps/ui/src/lib/state:scheduleForm",
+        "//typescript/apps/ui/src/lib/state:scheduleView",
+        "//typescript/apps/ui/src/lib/state:schedules.svelte",
+    ],
+)
+
+js_library(
+    name = "ScheduleStrip",
+    srcs = ["ScheduleStrip.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = ["//typescript/apps/ui/src/lib/state:scheduleView"],
+)
+
+js_library(
+    name = "SchedulesPane",
+    srcs = ["SchedulesPane.svelte"],
+    visibility = ["//typescript/apps/ui:__subpackages__"],
+    deps = [
+        ":ScheduleGlyph",
+        ":ScheduleStrip",
+        "//typescript/apps/ui:node_modules/@lucide/svelte",
+        "//typescript/apps/ui/src/lib/components/primitives:Chip",
+        "//typescript/apps/ui/src/lib/components/primitives:EmptyState",
+        "//typescript/apps/ui/src/lib/components/primitives:WindowedRows",
+        "//typescript/apps/ui/src/lib/state:scheduleForm",
+        "//typescript/apps/ui/src/lib/state:scheduleView",
+        "//typescript/apps/ui/src/lib/state:schedules.svelte",
+    ],
+)
+
+vitest_test(
+    name = "SchedulePanes_test",
+    src = "SchedulePanes.test.mjs",
+    deps = [
+        ":ScheduleDialog",
+        ":SchedulePane",
+        ":SchedulesPane",
+        "//typescript/apps/ui:node_modules/svelte",
+        "//typescript/apps/ui/src/lib/mock:schedulesScenario",
+        "//typescript/apps/ui/src/lib/state:schedules.svelte",
+    ],
+)
