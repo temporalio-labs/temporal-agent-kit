@@ -81,6 +81,8 @@ class BoardsTeamAgentWorkflow:
         self, message: BoardNotification, ctx: Injected[MessageContext]
     ) -> TextReply:
         """A mention, a task from another agent, or something this one asked to be told about."""
+        # The board ignores the reply: it is for whoever reads this session. A steered turn already
+        # has one coming.
         if ctx.joined_turn:
             self._runner.steer(message.render())
             return TextReply(text="")

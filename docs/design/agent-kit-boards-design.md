@@ -515,7 +515,7 @@ A callback is a standing request, set by the developer. `board_wait` and `board_
 | `ENQUEUE` | It runs as its own turn afterwards |
 | `REJECT` | Not allowed. `join_board` refuses the handler, because notifications would bounce |
 
-When the agent is idle, every mode starts a new turn. `join_board` also checks that `on_event` is an `@agent.accepts` handler that takes a `BoardNotification`.
+When the agent is idle, every mode starts a new turn. `join_board` also checks that `on_event` is an `@agent.accepts` handler that takes a `BoardNotification`, and a mistake fails the agent as it starts. The return type isn't checked, because the board never sees what the handler returns. In the example above, the reply is only for whoever reads the agent's session.
 
 | Delivery outcome | Notifier does |
 | --- | --- |

@@ -637,14 +637,13 @@ def join_board(
             :attr:`Board.identity` is what it got.
         on_event: One of the agent's ``@agent.accepts`` handlers, called with a
             :class:`~temporal_agent_kit.boards.BoardNotification` when something in ``events``
-            happens, and with what the model asks for with ``board_notify_me``.
+            happens, and with what the model asks for with ``board_notify_me``. The board never
+            sees what it returns.
         events: What to call ``on_event`` about. Defaults to mentions of the agent, and tasks other
             agents assign to it.
         retention: When the board closes by itself, if this agent creates it. Defaults to the
             store's.
     """
-    # Both often come from what the agent was started with. Raised as anything else, a bad one
-    # would have Temporal retry the workflow task forever.
     try:
         board_id = TypeAdapter(BoardId).validate_python(board_id)
         asked_for = (
@@ -653,15 +652,13 @@ def join_board(
             else valid_identity(identity)
         )
     except ValueError as e:
-        raise ApplicationError(
-            f"Can't join the board: {e}", type="InvalidAgentInput", non_retryable=True
-        ) from e
+        raise _cannot_join(str(e), type="InvalidAgentInput") from e
     agent = _enclosing_workflow_instance()
     if agent is None:
         raise RuntimeError("join_board must be called in an agent's @agent.init")
     runner = _runner_of(agent)
     if events is not None and on_event is None:
-        raise ValueError("join_board got events= without the on_event= handler to call about them")
+        raise _cannot_join("it got events= without the on_event= handler to call about them")
     callback = None
     if on_event is not None:
         callback = CallbackSpec(
@@ -670,7 +667,7 @@ def join_board(
     # On the agent, since each board is its own object.
     joined: set[str] = agent.__dict__.setdefault("_agent_kit_boards", set())
     if board_id in joined:
-        raise ValueError(f"the agent has already joined board {board_id!r}")
+        raise _cannot_join(f"the agent has already joined board {board_id!r}")
     joined.add(board_id)
     board = Board(runner, board_id, identity=asked_for, callback=callback, retention=retention)
     runner._before_first_message(board._join)
@@ -679,17 +676,22 @@ def join_board(
     return board
 
 
+def _cannot_join(why: str, *, type: str = "InvalidJoinBoard") -> ApplicationError:
+    # Raised as anything else, it would have Temporal retry the workflow task forever.
+    return ApplicationError(f"Can't join the board: {why}", type=type, non_retryable=True)
+
+
 def _notification_handler(runner: AgentWorkflowRunner, on_event: Callable[..., Any]) -> str:
     name = getattr(on_event, "__name__", repr(on_event))
     handler = runner._handlers.get(name)
     if handler is None or getattr(on_event, "__func__", on_event) is not handler.method:
-        raise TypeError(f"on_event={name} is not one of this agent's @agent.accepts handlers")
+        raise _cannot_join(f"on_event={name} is not one of this agent's @agent.accepts handlers")
     if handler.input_type is not BoardNotification:
-        raise TypeError(
+        raise _cannot_join(
             f"on_event={name} must take a BoardNotification, not {handler.input_type.__name__}"
         )
     if handler.mid_turn is MidTurn.REJECT:
-        raise TypeError(
+        raise _cannot_join(
             f"on_event={name} rejects messages while the agent is busy, so notifications would "
             f"be lost: declare it with mid_turn=MidTurn.ACCEPT or MidTurn.ENQUEUE"
         )

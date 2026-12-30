@@ -111,13 +111,22 @@ handlers:
     @agent.accepts(mid_turn=MidTurn.ACCEPT, model_callable=False)
     async def on_board(
         self, message: BoardNotification, ctx: Injected[MessageContext]
-    ) -> TextReply:
+    ) -> Handled:                                 # any model of yours: the board ignores it
         """Something happened on the board."""
         if ctx.joined_turn:                       # busy: reaches the model with a tool result
             self._runner.steer(message.render())
-            return TextReply(text="")
-        return TextReply(text=await self._run_model(message.render()))   # idle: a new turn
+        else:                                     # idle: a new turn
+            await self._run_model(message.render())
+        return Handled()
 ```
+
+**Only the input matters to the board.** The handler must be one of the agent's own `@agent.accepts`
+handlers, take a `BoardNotification`, and be declared with `MidTurn.ACCEPT` or `MidTurn.ENQUEUE`. If it
+isn't, the agent fails as soon as it starts, with an error that says why.
+
+**The board never sees what the handler returns.** `@agent.accepts` requires every handler to return a
+Pydantic model, so return whichever suits your agent. Like any handler's, it is published in the agent's
+own event stream, and nothing about the board depends on it.
 
 `events=` changes what it is called about, such as
 `BoardFilter(kinds=(EventKind.TASK_READY,), labels={"area": "docs"})`. The default is

@@ -89,6 +89,10 @@ class OnBoard(BaseModel):
     close_after_idle: timedelta | None = None
 
 
+class Handled(BaseModel):
+    """Nothing: the board doesn't look at what a handler returns."""
+
+
 @agent.defn
 class Swarmer:
     """Calls the tools it is told to, as the OpenAI Agents SDK does, and keeps what its board
@@ -128,15 +132,13 @@ class Swarmer:
         return TextReply(text=result if result[0] == "{" else json.dumps({"error": result}))
 
     @agent.accepts(mid_turn=MidTurn.ACCEPT, model_callable=False)
-    async def on_board(
-        self, message: BoardNotification, ctx: Injected[MessageContext]
-    ) -> TextReply:
+    async def on_board(self, message: BoardNotification, ctx: Injected[MessageContext]) -> Handled:
         """Something happened on the board."""
         if ctx.joined_turn:
             self._runner.steer(message.render())
         else:
             self._told.append(message.render())
-        return TextReply(text="")
+        return Handled()
 
     @workflow.query
     def told(self) -> list[str]:
@@ -145,6 +147,50 @@ class Swarmer:
     @workflow.query
     def identity(self) -> str | None:
         return self._board.identity
+
+
+class BadJoin(BaseModel):
+    """Which mistake to make."""
+
+    mistake: str
+
+
+@agent.defn
+class Misjoiner:
+    """Joins a board with something wrong."""
+
+    @agent.init
+    def __init__(self, config: AgentConfig, data: BadJoin) -> None:
+        self._runner = AgentWorkflowRunner(
+            config,
+            stream=WorkflowStream(),
+            approval_policy_default=ToolApprovalPolicy.dangerously_skip_all(),
+        )
+        if data.mistake == "joined twice":
+            agent.join_board("board")
+            agent.join_board("board")
+        elif data.mistake == "events without a handler":
+            agent.join_board("board", events=BoardFilter.for_me())
+        else:
+            handlers = {
+                "not a handler": self.not_a_handler,
+                "wrong input": self.takes_a_tool_call,
+                "rejects when busy": self.rejects_when_busy,
+            }
+            agent.join_board("board", on_event=handlers[data.mistake])
+
+    async def not_a_handler(self, message: BoardNotification) -> Handled:
+        return Handled()
+
+    @agent.accepts(mid_turn=MidTurn.ACCEPT)
+    async def takes_a_tool_call(self, message: CallTool) -> Handled:
+        """Takes something else."""
+        return Handled()
+
+    @agent.accepts
+    async def rejects_when_busy(self, message: BoardNotification) -> Handled:
+        """Would bounce notifications."""
+        return Handled()
 
 
 @dataclass
@@ -195,7 +241,7 @@ class Swarmed:
         async for event in self.events():
             if event.event.type == "message_handler_end" and event.turn_number == turn:
                 output = event.event.output
-                if output["text"]:
+                if "text" in output:
                     return json.loads(output["text"])
         raise AssertionError("the stream ended")
 
@@ -247,7 +293,7 @@ async def _swarm(store: BoardStore | None = None, **plugin: Any) -> AsyncIterato
         env = await WorkflowEnvironment.start_time_skipping(plugins=[OpenAIAgentsPlugin(), kit])
         queue = f"boards-{uuid.uuid4()}"
         try:
-            async with Worker(env.client, task_queue=queue, workflows=[Swarmer]):
+            async with Worker(env.client, task_queue=queue, workflows=[Swarmer, Misjoiner]):
                 yield Swarm(env, env.client, store, queue, f"board-{uuid.uuid4()}")
         finally:
             await env.shutdown()
@@ -579,6 +625,29 @@ async def test_an_agent_given_an_identity_no_agent_can_have_fails_to_start():
         with pytest.raises(WorkflowFailureError) as failure:
             await agent.handle.result()
         assert "'code reviewer' can't be an agent's identity" in str(failure.value.cause)
+
+
+@pytest.mark.parametrize(
+    ("mistake", "error"),
+    [
+        ("not a handler", "not_a_handler is not one of this agent's @agent.accepts handlers"),
+        ("wrong input", "takes_a_tool_call must take a BoardNotification, not CallTool"),
+        ("rejects when busy", "rejects_when_busy rejects messages while the agent is busy"),
+        ("events without a handler", "without the on_event= handler"),
+        ("joined twice", "already joined board 'board'"),
+    ],
+)
+async def test_an_agent_that_joins_a_board_wrongly_fails_to_start(mistake: str, error: str):
+    async with _swarm() as swarm:
+        handle = await swarm.client.start_workflow(
+            "Misjoiner",
+            args=[AgentConfig(), {"mistake": mistake}],
+            id=f"misjoiner-{uuid.uuid4()}",
+            task_queue=swarm.task_queue,
+        )
+        with pytest.raises(WorkflowFailureError) as failure:
+            await handle.result()
+        assert error in str(failure.value.cause)
 
 
 async def test_wait_rows_end_in_a_final_state():
