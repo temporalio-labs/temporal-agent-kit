@@ -141,7 +141,12 @@ class _Agent:
         return await self.boards.finish_task(call, _key())
 
     async def wait(
-        self, *, after: int = 0, timeout: timedelta = timedelta(hours=1), **filter: object
+        self,
+        *,
+        after: int = 0,
+        timeout: timedelta | None = timedelta(hours=1),
+        notify: bool = False,
+        **filter: object,
     ):
         call = RegisterWaitInput.model_validate(
             {
@@ -149,13 +154,14 @@ class _Agent:
                 "filter": BoardFilter.model_validate(filter),
                 "after": after,
                 "timeout": timeout,
+                "notify": notify,
             }
         )
         return await self.boards.register_wait(call, _key())
 
-    async def continue_wait(self, wait_id: str) -> None:
-        call = FinishWaitInput.model_validate({**self.call, "wait_id": wait_id, "continues": True})
-        assert (await self.boards.finish_wait(call, _key())).continued
+    async def finish_wait(self, wait_id: str):
+        call = FinishWaitInput.model_validate({**self.call, "wait_id": wait_id})
+        return await self.boards.finish_wait(call, _key())
 
 
 class _Bench:
@@ -502,18 +508,44 @@ async def a_wait_resolves_with_the_write_that_matches(b: _Bench) -> None:
     assert again.event is not None and again.event.seq == claimed.last_seq
 
 
-async def a_continued_wait_notifies_the_callback(b: _Bench) -> None:
-    waiter, author = b.agent("waiter", _FOR_ME), b.agent("author")
-    wait = await waiter.wait()
-    assert wait.wait_id is not None
-    await waiter.continue_wait(wait.wait_id)
-    comment = await author.comment(await author.create_task())
+async def a_request_to_be_notified_reaches_the_callback_once(b: _Bench) -> None:
+    asker, author = b.agent("asker", _FOR_ME), b.agent("author")
+    task = await author.create_task()
+    first = await asker.wait(notify=True, timeout=None)
+    # Asking again for the same thing replaces the first request; waiting for it doesn't.
+    second = await asker.wait(notify=True, timeout=None)
+    await asker.finish_wait((await asker.wait()).wait_id or "")
+    async with b.store.reader(b.board_id) as reader:
+        assert [row.wait_id for row, _ in await reader.open_waits()] == [second.wait_id]
+        replaced = await reader.wait(first.wait_id or "")
+        assert replaced is not None and replaced[0].state is WaitState.EXPIRED
+    comment = await author.comment(task)
+    await author.comment(task, "another")
     (batch,) = await b.deliveries()
     found = await b.boards.batch_to_deliver(b.board_id, batch.id)
     assert found is not None
     (item,) = found[1]
-    assert item.wait_id == wait.wait_id
+    assert (item.reason, item.wait_id) == (NotificationReason.WAIT_FINISHED, second.wait_id)
     assert item.event is not None and item.event.seq == comment.seq
+    await b.boards.batch_delivered(b.board_id, batch.id, agent_gone=False)
+    # What already happened needs no notification.
+    at_once = await asker.wait(notify=True, timeout=None)
+    assert at_once.event is not None and at_once.event.seq == comment.seq
+    assert await b.deliveries() == []
+
+
+async def a_wait_that_runs_out_still_finds_what_it_was_owed(b: _Bench) -> None:
+    waiter, author = b.agent("waiter"), b.agent("author")
+    task = await author.create_task()
+    owed = await waiter.wait()
+    comment = await author.comment(task)
+    found = await waiter.finish_wait(owed.wait_id or "")
+    assert found.event is not None and found.event.seq == comment.seq
+    assert await b.deliveries() == []
+    empty = await waiter.wait(after=comment.seq)
+    assert (await waiter.finish_wait(empty.wait_id or "")).event is None
+    await author.comment(task)
+    assert await b.deliveries() == []
 
 
 async def closing_wakes_waits_and_ends_writes(b: _Bench) -> None:
@@ -568,9 +600,7 @@ async def replay_gives_the_current_state(b: _Bench) -> None:
     await two.comment(first, "fine")
     label = {**two.call, "task_id": first, "set": {"area": "docs"}, "unset": ("status",)}
     await b.boards.label(LabelInput.model_validate(label), _key())
-    wait = await one.wait(after=len(await b.log()), kinds=("task_finished",))
-    assert wait.wait_id is not None
-    await one.continue_wait(wait.wait_id)
+    await one.wait(after=len(await b.log()), kinds=("task_finished",), notify=True)
     await two.claim()
     await two.assign(first, "one")
     await one.assign(first, None)
@@ -679,7 +709,8 @@ _CHECKS: tuple[Callable[[_Bench], Awaitable[None]], ...] = (
     identities_are_unique_and_kept,
     callbacks_are_owed_each_event_once,
     a_wait_resolves_with_the_write_that_matches,
-    a_continued_wait_notifies_the_callback,
+    a_request_to_be_notified_reaches_the_callback_once,
+    a_wait_that_runs_out_still_finds_what_it_was_owed,
     closing_wakes_waits_and_ends_writes,
     an_idle_board_closes,
     replay_gives_the_current_state,

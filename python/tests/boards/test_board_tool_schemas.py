@@ -26,6 +26,7 @@ TOOLS = {
     "board_task_assign": {"task_id", "to"},
     "board_task_finish": {"task_id", "action", "summary", "after"},
     "board_wait": {"kinds", "task_id", "labels", "include_own", "after", "max_wait_seconds"},
+    "board_notify_me": {"kinds", "task_id", "labels", "include_own", "after", "max_wait_seconds"},
     "board_close": {"reason"},
 }
 

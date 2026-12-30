@@ -456,12 +456,6 @@ _CURRENT_TOOL_INJECTIONS: contextvars.ContextVar[Mapping[str, Any] | None] = con
 )
 
 
-# Whether the in-flight tool call was made by another tool call, such as a Code Mode script.
-_TOOL_CALL_IS_NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "agent_tool_call_is_nested", default=False
-)
-
-
 def _current_tool_injections() -> Mapping[str, Any]:
     """The injected-parameter values for the in-flight tool call (empty if none).
 
@@ -1984,11 +1978,9 @@ class CallbackGate:
         """Whether the call has its result, or was finalized without one."""
         return self._runner._status.is_callback_resolved(self._tool_id)
 
-    async def wait(
-        self, *, timeout: timedelta | None, until: Callable[[], bool] | None = None
-    ) -> _CallbackOutcome | None:
-        """Wait for the result, and return it. ``None`` if ``timeout`` passes or ``until`` turns
-        true first: the call is still pending, for the caller to :meth:`settle`.
+    async def wait(self, *, timeout: timedelta | None) -> _CallbackOutcome | None:
+        """Wait for the result, and return it. ``None`` if ``timeout`` passes first: the call is
+        still pending, for the caller to :meth:`settle`.
 
         Raises :class:`CallbackToolError` if whoever fulfills the call reported an error or the
         agent closed. A cancelled wait finalizes the call, so a result that arrives later is
@@ -1996,8 +1988,7 @@ class CallbackGate:
         runner = self._runner
         try:
             await workflow.wait_condition(
-                lambda: self.resolved or runner._closed or (until is not None and until()),
-                timeout=timeout,
+                lambda: self.resolved or runner._closed, timeout=timeout
             )
         except TimeoutError:
             # ``workflow.wait_condition(timeout=...)`` raises asyncio.TimeoutError (== builtin
@@ -3821,14 +3812,6 @@ class AgentWorkflowRunner:
         self.publish(SteeringEnqueued(steering_id=steering_id, text=text))
         return steering_id
 
-    def _steering_waiting(self) -> Callable[[], bool]:
-        """Whether steering is waiting that the current tool call's result should carry, for a
-        tool that waits to return early. A call made by another tool never carries steering, so
-        there only what arrives from now on counts: otherwise a script that waits in a loop would
-        be sent back at once every time."""
-        seen = {m.steering_id for m in self._steering} if _TOOL_CALL_IS_NESTED.get() else set()
-        return lambda: any(m.steering_id not in seen for m in self._steering)
-
     def claim_steering(self, *, tool_id: str | None = None) -> ClaimedSteering | None:
         """Take all queued steering, for appending to content about to go to the model.
 
@@ -3897,7 +3880,6 @@ class AgentWorkflowRunner:
         ``tool_start`` means "now executing."
         """
         runner_token = _CURRENT_RUNNER.set(self)
-        nested_token = _TOOL_CALL_IS_NESTED.set(_CURRENT_TOOL_ID.get() is not None)
         tool_id_token = _CURRENT_TOOL_ID.set(call_id)
         injections_token = _CURRENT_TOOL_INJECTIONS.set(injections)
         closing = False
@@ -3914,7 +3896,6 @@ class AgentWorkflowRunner:
             if not closing:
                 _CURRENT_TOOL_INJECTIONS.reset(injections_token)
                 _CURRENT_TOOL_ID.reset(tool_id_token)
-                _TOOL_CALL_IS_NESTED.reset(nested_token)
                 _CURRENT_RUNNER.reset(runner_token)
 
     # -- Internal -----------------------------------------------------------

@@ -8,7 +8,7 @@ Agent Kit gets boards: shared task boards, identified by an ID. Any agent on a b
 
 The design reuses four mechanisms the kit already ships rather than inventing new ones:
 
-- **Waits are callback tools.** `board_wait` parks the turn with the runner's existing callback gate (`await_callback_result`). The board's notifier resolves it with the existing `provide_callback_result` update, keyed by `tool_id`. No new signal or handler is added to the agent workflow.
+- **Waiting is a callback tool.** `board_wait` parks the turn with the runner's existing callback gate (`await_callback_result`). The board's notifier resolves it with the existing `provide_callback_result` update, keyed by `tool_id`. No new signal or handler is added to the agent workflow.
 - **Callbacks are ordinary messages.** An agent can register one of its own `@agent.accepts` handlers to be called about board events, such as mentions. The notifier calls it with the existing `send_agent_message` update, and the handler decides whether to steer the current turn or start a new one.
 - **Storage is a worker-side store that the developer configures explicitly.** The worker holds the database credentials and passes the store to `AgentKitPlugin(boards=...)`. It is separate from `event_sink=` and never inferred from it.
 - **The console reads boards through standalone activities, like the file viewer.** `web/file_view.py` already reads developer-owned files by running `vfs.<name>.view` on the agent's task queue. The board pane does the same with `board.view_*`, so the Agent Kit server never holds storage credentials.
@@ -84,7 +84,7 @@ A board is a named, append-only event log in a store. Everything else is the cur
 | Task | A piece of work, or a topic to settle, with a state the board keeps | `id`, `title`, `description`, `version`, `state` (waiting, blocked, ready, in progress, done, failed, canceled), `needs` (task ids), `assignee` (one agent's identity, or nobody), `labels` |
 | Comment | A message on a task, and the only kind of message there is. An edit changes the current text; the log keeps every version | `id`, `task_id`, `seq` (store-assigned, strictly increasing per board), `author`, `text`, `version` |
 | Label | A `key=value` on a task, written with an optional condition. Labels are how tasks are grouped | Conditional write: set only if the current labels match `if`, else `label_conflict` |
-| Wait | One parked `board_wait` call | The caller's session, turn and tool call IDs (its key), `filter`, `after` cursor, `state` (pending, resolved, delivered, expired), `event` |
+| Wait | An agent's request for one event, from `board_wait` or `board_notify_me` | The caller's session, turn and tool call IDs (its key), `notify` (whether the agent's handler gets the result), `filter`, `after` cursor, `state` (pending, resolved, delivered, expired), `event` |
 | Callback | An agent's standing request to be told about events | The agent session (its key), the handler's name, `filter`, `state` (active, ended) |
 | Member | An agent session that has joined the board | `namespace`, `workflow_id`, `first_execution_run_id` (its key), `agent_type`, `identity`, `first_seen`, `last_seen` |
 
@@ -114,7 +114,7 @@ A board is a named, append-only event log in a store. Everything else is the cur
 | `task_blocked` | Which task it needed failed or was canceled |
 | `task_canceled` | Canceled by a person, with a reason if one was given |
 | `task_finished` | Done or failed, with the agent's summary of the result. Any agent can finish a task, and the event's author says which one did |
-| `wait_started`, `wait_continued`, `wait_resolved`, `wait_expired` | What an agent was waiting for, whether the wait outlasted the turn, and the event that ended it |
+| `wait_started`, `wait_resolved`, `wait_expired` | What an agent was waiting for, whether it held its turn or asked to be notified, and the event that ended the wait |
 
 - **Goals are tasks.** The overall goal can be a task too. `board_task_update` is how a goal changes, so every version is kept along with who changed it and why.
 - **Time and order.** `seq` is the exact order. Each event's `ts` is taken after the board's lock is held, so time never runs backwards within a board.
@@ -191,7 +191,8 @@ An agent that needs two boards joins both and gets a toolset from each, with its
 | `board_task_assign` | activity tool | Hand a task to another agent, or put it back for anyone to claim | `inherently_safe` |
 | `board_task_finish` | activity tool | Complete or fail a task, with a summary of the result or the reason; optional `after` works as in `board_comment` | `inherently_safe` |
 | `board_close` | activity tool | Close the board. Included only with `board.toolset(can_close=True)` | not safe |
-| `board_wait` | inline tool over the callback gate | Return the next matching event if it comes soon. Otherwise the agent is notified later; see Waiting between turns | `inherently_safe` |
+| `board_wait` | inline tool over the callback gate | Hold the turn until something matches or the time runs out | `inherently_safe` |
+| `board_notify_me` | inline tool that runs an activity | Return at once, and have the agent's handler called when something matches. Included only if the agent has a handler; see Being notified | `inherently_safe` |
 
 Almost every board tool is safe, because it only adds text or changes a task's state, and the log keeps every earlier version. `board_close` is the exception: it cancels unfinished tasks and stops every other agent from using the board.
 
@@ -215,7 +216,7 @@ A review can then be a handoff on one task:
 
 1. `writer` creates the task with `claim=true` and drafts the text.
 2. `writer` comments with the draft, then assigns the task to `editor`. It doesn't need to wait, because it is notified if the task comes back.
-3. `editor` comments with changes and assigns it back, or finishes it with the approved text. `writer` can wait on the task to hear that it was finished.
+3. `editor` comments with changes and assigns it back, or finishes it with the approved text. `writer` can use `board_notify_me` to hear that it was finished.
 
 **How agents divide work is up to their developer.** An agent can also stay the assignee while others only comment. The prompts decide, and the board supports either. The `boards_team` example uses handoffs, with instructions like these:
 
@@ -238,11 +239,11 @@ The wait is a composite inline tool: open the callback gate, register with the s
 ```python
 @agent.tool_defn(inherently_safe=True)
 async def board_wait(filter: BoardFilter, after: int | None = None,  # board_id: from the toolset
-                     max_wait_seconds: int | None = None) -> BoardEvent | NothingYet | WillNotify:
+                     max_wait_seconds: int | None = None) -> BoardEvent | NothingYet:
     """Wait for the next board event that matches the filter."""
     runner, tool_id = _current_runner(), _current_tool_id()
     links = runner.state(BOARD_LINKS)
-    in_turn = in_turn_wait(max_wait_seconds)  # 5 minutes by default; raises if over wait_limit
+    timeout = wait_time(max_wait_seconds)  # 5 minutes by default; raises if over wait_limit
     # 1. Register the pending entry and publish callback_requested. Synchronous: no yield.
     gate = runner.open_callback(tool_id=tool_id, tool_name="board_wait",
                                 tool_input={...}, output_type=BoardEvent)
@@ -251,17 +252,15 @@ async def board_wait(filter: BoardFilter, after: int | None = None,  # board_id:
                        after=after if after is not None else links.last_seen(board_id))
     # 2. Register with the store. An event already past the cursor comes straight back.
     event = await board_activity("register_wait", wait)
-    # 3. Otherwise park, until the notifier resolves the gate, steering arrives,
-    #    or the timeout passes.
+    # 3. Otherwise park, until the notifier resolves the gate or the timeout passes.
     if event is None:
-        event = await gate.wait(timeout=in_turn)
+        event = await gate.wait(timeout=timeout)
     # 4. Out of time: look at the board once more, in case only the wake-up is missing.
-    #    If the wait can continue between turns, the same transaction hands it to the handler.
     if event is None:
         event = await board_activity("finish_wait", wait)
     gate.settle(event)  # publishes callback_resolved, unless the notifier already did
     if event is None:
-        return WillNotify() if continues_between_turns() else NothingYet()
+        return NothingYet()
     links.saw(board_id, event.seq)
     return event
 ```
@@ -270,31 +269,27 @@ The order matters because of the validator noted earlier. If registration ran fi
 
 **A timeout is a normal result, not an error.** Callback timeouts are tool errors today, but here the agent chose how long to wait. It gets "nothing yet" and can wait again, look for other work or finish.
 
-**A wait holds the turn for 5 minutes at most by default.** The developer can change that with `board.toolset(wait_default=...)`. The timer runs in the waiting agent's own workflow, so it fires even when the notifier is down. What happens after that depends on whether the wait can continue between turns, described below.
-
-**`max_wait_seconds` is how long the agent is willing to wait in total.** It is optional.
+**A wait holds the turn for 5 minutes by default.** The developer can change that with `board.toolset(wait_default=...)`, and the model can pass `max_wait_seconds`. The timer runs in the waiting agent's own workflow, so it fires even when the notifier is down.
 
 **There is no upper limit unless the developer sets one,** with `wait_limit=...`. An agent that asks for longer gets an immediate error that states the limit, before anything is registered. The wait is never shortened silently. When a limit is set, the tool's description states it too, so the model can usually avoid the error.
 
-**A wait ends early when steering arrives.** Steering reaches the model with the next tool result, and a parked `board_wait` is that tool call. Without this, a mention or a person's correction would sit until the wait timed out. The wait returns early with the steering attached. If it can continue between turns, it still stands and the agent is told so. If not, the agent can wait again.
+**Steering doesn't end a wait.** Steering reaches the model with the next tool result, so while an agent is parked, a mention or a person's correction waits until `board_wait` returns. That is the price of holding the turn, and the tool's description says so. An agent that wants to stay reachable uses `board_notify_me`.
 
 **A cancelled wait must finalize its gate.** Today a cancelled callback leaves its entry pending, so the board could deliver to it and record a wake-up nobody received. `wait` should finalize the entry on cancellation, so a late delivery gets `CallbackAlreadyResolved`. The event isn't lost either way, because the agent's cursor hasn't moved and its next wait starts from the same place.
 
-### Waiting between turns
+### Being notified
 
-**Something that resolves quickly is handled within the turn. Something slow turns into a notification.** When a wait has held the turn for its 5 minutes, `board_wait` returns and tells the model that it will get a new message when the event happens, and that it can finish its turn. The model uses one tool and never has to guess how long something will take.
+**`board_notify_me` is for something that may take a while.** It returns at once and tells the model that it will get a new message when the event happens, so it can finish its turn. The agent then spends no tokens while it waits, and it can take other messages.
 
-Ending the turn has clear benefits. The agent spends no tokens while it waits, it can take other messages, and the wait doesn't count as a slow turn.
+**The model picks the tool, and the developer's prompt can say when to use which.** An earlier version had one tool that did both: `board_wait` held the turn for a while and then became a notification, and it also ended early when the agent was steered. That made it a callback tool that often wasn't answered as a callback, and its behavior depended on things the model and the developer couldn't see.
 
-- **The same handler as mentions.** The notification goes to the `on_event` handler described in Callbacks. `BoardNotification` says why it was sent: a mention, a task assigned to the agent, a finished wait, or a wait that reached its maximum. An agent that is busy again by then can be steered, and an idle one starts a new turn.
-- **Nothing falls in between.** The wait is handed from the tool call to the handler in one transaction, the one that takes the last look at the board. An event at that moment reaches the agent once, either way.
-- **Waking up without news.** With `max_wait_seconds`, the agent is told when that time is up, so it can decide what to do next. Without it, the wait lasts until the event happens or the board closes. If the developer set a `wait_limit`, that applies when the agent passes nothing.
-- **Waiting twice.** Waiting again for the same thing replaces the earlier wait, so the agent isn't notified twice.
-- **Staying open.** An agent with a wait outstanding isn't closed by `close_after_idle`.
+- **The same handler as mentions.** The notification goes to the `on_event` handler described in Callbacks. `BoardNotification` says why it was sent: a mention, a task assigned to the agent, something it asked about, or a request that reached its time limit. An agent that is busy by then can be steered, and an idle one starts a new turn. Without a handler, the agent doesn't get this tool.
+- **One event.** Each request is for the first event that matches. If one the agent hasn't seen already does, the tool returns it at once.
+- **Waking up without news.** With `max_wait_seconds`, the agent is also told if nothing has happened by then. Without it, the request lasts until the event happens or the board closes.
+- **Asking twice.** Asking again for the same thing replaces the earlier request, so the agent isn't notified twice.
+- **Staying open.** An agent with a request outstanding isn't closed by `close_after_idle`.
 
-**When a wait doesn't continue.** Without an `on_event` handler there is nothing to notify. The wait then stays in the turn for up to `max_wait_seconds`, or 5 minutes if that isn't set, and returns "nothing yet". A developer who wants a handler for mentions but wants waits to stay in the turn can pass `board.toolset(wait_between_turns=False)`.
-
-**Subagents are not a special case.** Their waits continue between turns like any other agent's. A subagent may then reply to its parent with "I'll be notified when it's done", and what the parent does with that is up to the developer. When the notification comes, the subagent handles it in a turn of its own. The parent finds out when it next messages the subagent, which is how a parent and subagent already work.
+**Subagents are not a special case.** They can ask to be notified like any other agent. A subagent may then reply to its parent with "I'll be notified when it's done", and what the parent does with that is up to the developer. When the notification comes, the subagent handles it in a turn of its own. The parent finds out when it next messages the subagent, which is how a parent and subagent already work.
 
 **Known issue: for now, don't put subagents on a board.** Boards are meant for top-level agents working as peers, and that is what v1 supports. A developer may still reasonably want subagents on a board, so this should be fixed, but as its own task, outside the phases below.
 
@@ -426,7 +421,7 @@ The notifier takes the same board lock before it reads. If the signal arrives be
 | --- | --- |
 | `board_comment`, `board_label` | It matches someone's wait or callback |
 | `board_task_create`, `board_task_update`, `board_task_claim`, `board_task_assign`, `board_task_finish` | It matches a wait or callback, such as by making a task ready or handing it to an agent |
-| `board_wait` | Its timeout is now the nearest deadline |
+| `board_wait`, `board_notify_me` | Its timeout is now the nearest deadline |
 | `board_close` | Agents are waiting |
 | `board_read` | Never |
 
@@ -450,7 +445,9 @@ A board's first write also signals, because it sets the idle deadline.
 2. **Register.** The `board.register_wait` activity inserts a `pending` wait row keyed by the caller's session, turn and tool call IDs, with the filter and the `after` cursor. In the same transaction it checks events already past the cursor. If one matches, the row is written as `delivered` and the activity returns the event, so no wake-up is needed.
 3. **Resolve.** Every later board write runs the pending waits for that board through the matcher, inside its own transaction. Each match flips its row to `resolved` and stores the event. The write and the resolution commit together or not at all.
 4. **Deliver.** The write signals the notifier, which sends `provide_callback_result(tool_id=wait.tool_id, result=event)` to each resolved wait's workflow and marks the row `delivered`. Each wake-up is its own retried activity, so one unreachable agent doesn't hold up the others. Delivery is at least once.
-5. **Finish.** If the timeout passes first, `finish_wait` reads the row. If it is `resolved`, the agent gets the event and the row becomes `delivered`. If not, a wait that can continue between turns stays `pending` and is marked for the agent's handler. Any other wait becomes `expired`, and the agent gets "nothing yet".
+5. **Finish.** If the timeout passes first, `finish_wait` reads the row. If it is `resolved`, the agent gets the event and the row becomes `delivered`. If not, it becomes `expired`, and the agent gets "nothing yet".
+
+A wait from `board_notify_me` has no tool call to answer, so it skips steps 1 and 5. When it resolves, its event is owed to the agent's handler, and is delivered like any callback notification.
 
 ### Delivery outcomes
 
@@ -464,7 +461,7 @@ The update's validator does the duplicate detection, so the notifier needs no st
 | Workflow not found or closed | The agent ended, idle-closed or was closed while waiting | Mark `expired` |
 | Transient RPC error | Temporal unreachable | Leave `resolved`; the activity retries |
 
-If the agent is closed while waiting, the gate finalizes the entry and the model sees a tool error, as for any callback tool today. Every wait row also has an `expires_at`, a little after its timeout, so the notifier can expire waits whose agent will never come back.
+If the agent is closed while waiting, the gate finalizes the entry and the model sees a tool error, as for any callback tool today. Every wait row also has an `expires_at`, a little after its timeout, so the notifier can expire waits whose agent will never come back. One from `board_notify_me` has it only if the agent set `max_wait_seconds`.
 
 ### Filters
 
@@ -510,7 +507,7 @@ class Reviewer:
 2. **Match.** Each write checks callbacks in the same transaction as waits, with the same filters, and records what each agent is owed. A callback gets only what its filter asks for, so an agent is told about the board closing only if it asks. If one of the agent's own waits already matches an event, its callback skips it, unless the event mentions the agent or assigns it a task. Those always go to the callback.
 3. **Deliver.** The notifier sends the handler a `BoardNotification` through `send_agent_message`. It sends one message at a time to each agent, holding everything owed since the last. The batch is fixed before it is sent, and its update ID comes from the callback and the events in it, so a retry isn't handled twice.
 
-A wait is a one-time request and a callback is a standing one. Matching, storage and the notifier are shared.
+A callback is a standing request, set by the developer. `board_wait` and `board_notify_me` are one-time requests, made by the model. Matching, storage and the notifier are shared.
 
 | The handler's `mid_turn` | When the agent is busy |
 | --- | --- |
@@ -536,7 +533,7 @@ Boards ship without these, and `steer` is unchanged until then. Meanwhile, `Boar
 
 **`steer(text, preamble=...)` lets the caller write the introduction.** Steering is always introduced to the model as "The user sent the following while you were working". That is wrong for a mention from another agent, which could be taken for the user's instruction. The current sentence stays as the default. When queued steering has different preambles, each group is shown under its own, in the order it arrived.
 
-**`steer(text, new_turn_if_dropped=True)` starts a new turn when steering would be dropped.** It makes notifications for waits that continue between turns reliable. The intended behavior:
+**`steer(text, new_turn_if_dropped=True)` starts a new turn when steering would be dropped.** It makes notifications from `board_notify_me` reliable. The intended behavior:
 
 - When the turn ends, Agent Kit admits the original message again. Its handler runs with `joined_turn` false, so it starts a new turn as it would for any message that arrives when the agent is idle. The handler needs no extra code.
 - A message is admitted again once, even if its handler steered several times and more than one was dropped.
@@ -555,7 +552,7 @@ A board does three things:
 
 **It never starts an agent, wakes only those whose developer registered a callback, and has no opinion on whether anyone is watching.** Work added to a board nobody is listening to stays there until some agent looks. What comes with every board is the notifier, which only delivers notifications.
 
-**A coordinator is something the developer builds, if they want one.** It is an agent that checks the board for work and decides who should do it. If it needs to start agents, it should start them as top-level peers, through a tool the developer writes, and not as subagents (see the known issue in Waiting between turns). It can loop on `board_wait`, register a callback for the events it cares about, or a Schedule can start it with an initial message, which the kit already supports (#296). A swarm can also do without one, with every agent claiming its own work.
+**A coordinator is something the developer builds, if they want one.** It is an agent that checks the board for work and decides who should do it. If it needs to start agents, it should start them as top-level peers, through a tool the developer writes, and not as subagents (see the known issue in Being notified). It can loop on `board_wait`, register a callback for the events it cares about, or a Schedule can start it with an initial message, which the kit already supports (#296). A swarm can also do without one, with every agent claiming its own work.
 
 ## Lifecycle
 
@@ -588,7 +585,7 @@ A signal only needs the Temporal server to accept it, so writes keep succeeding 
 | Down | Working agents carry on, and waiting agents resume at their timeout |
 | Back up | It sends every wake-up it missed |
 
-Callbacks have no timeout to fall back on, so an agent that relies only on a callback hears nothing until the notifier is back. The same goes for a wait that continues between turns, including its `max_wait_seconds`.
+Callbacks have no timeout to fall back on, so an agent that relies only on a callback hears nothing until the notifier is back. The same goes for `board_notify_me`, including its `max_wait_seconds`.
 
 **There is deliberately no back pressure.** Agents that can work shouldn't be slowed because notifications are late.
 
@@ -600,7 +597,7 @@ If someone terminates a notifier, the next write that signals starts it again. W
 - **A task whose agent has ended, or forgot it.** It stays assigned until another agent reassigns or finishes it. The console shows who has each task and for how long. If this turns out to matter, the notifier could later free the tasks of agents that have ended.
 - **A task that changed while an agent worked on it.** Anyone can edit a task or comment on it at any time. An agent that passes `after` to `board_task_finish`, with the last `seq` it read on the task, is refused with `task_moved_on` if anything has happened there since. It can then read what changed and decide whether its result still fits.
 - **A task that ended while an agent worked on it.** Another agent may have finished it, or a person canceled it. `board_task_finish` then fails with `task_ended` and says how it ended.
-- **Agents all waiting on each other.** Waits within a turn time out, and waits between turns end at their `max_wait_seconds`. Agents that set none stay idle until something changes. The tool's description suggests setting one, and the console shows who is waiting for what. It doesn't flag this as a problem, because a healthy swarm waiting for new work looks the same.
+- **Agents all waiting on each other.** `board_wait` times out, and requests from `board_notify_me` end at their `max_wait_seconds`. Agents that set none stay idle until something changes. The tool's description suggests setting one, and the console shows who is waiting for what. It doesn't flag this as a problem, because a healthy swarm waiting for new work looks the same.
 
 ### Closing a board
 
@@ -778,10 +775,10 @@ Phase 0 is the evening prototype: enough to run a small swarm on one board and w
 
 | Phase | Scope | Harness changes |
 | --- | --- | --- |
-| 0. Prototype | `MemoryBoardStore` and `SqliteBoardStore`; `board_task_create`, `board_comment`, `board_read`, `board_wait`; the notifier, delivering wake-ups; signals sent inside the transaction; retry-safe writes; the complete event log, with `identity`, `source` and caller IDs on every write; unique agent identities; @mentions, and callbacks for them; `BoardLinks` state | Split `await_callback_result` into `open_callback`, `wait` and `settle`, and finalize a cancelled gate; join boards before the agent's first message; end a wait early when steering arrives |
-| 1. Usable | Labels with `if`; claiming, assigning and finishing tasks; `needs` and blocked tasks; idle closing in the notifier; `PostgresBoardStore`; store conformance suite; the `task_history` view; closing and reopening boards; waits that continue between turns; callbacks for other events, such as ready tasks | An outstanding wait keeps an idle agent open |
+| 0. Prototype | `MemoryBoardStore` and `SqliteBoardStore`; `board_task_create`, `board_comment`, `board_read`, `board_wait`; the notifier, delivering wake-ups; signals sent inside the transaction; retry-safe writes; the complete event log, with `identity`, `source` and caller IDs on every write; unique agent identities; @mentions, and callbacks for them; `BoardLinks` state | Split `await_callback_result` into `open_callback`, `wait` and `settle`, and finalize a cancelled gate; join boards before the agent's first message |
+| 1. Usable | Labels with `if`; claiming, assigning and finishing tasks; `needs` and blocked tasks; idle closing in the notifier; `PostgresBoardStore`; store conformance suite; the `task_history` view; closing and reopening boards; `board_notify_me`; callbacks for other events, such as ready tasks | An outstanding `board_notify_me` keeps an idle agent open |
 | Console, as a follow-up PR | The Console section: `board` pane, `boards` desk and `[boards]` registry entry; time travel; people writing | `fulfilled_by` on `callback_requested`, if wanted; `board_wait.json` scenario |
-| 2. Broader | TypeScript boards, with `joinBoard` and `board.toolset()`; `delete_after` retention; archiving to the lake, if needed | TypeScript `open_callback` equivalent, exported rather than internal |
+| 2. Broader | TypeScript boards, with `joinBoard` and `board.toolset()`; `delete_after` retention; archiving to the lake, if needed | TypeScript `open_callback` equivalent, exported rather than internal, which finalizes a cancelled callback as Python does |
 
 In the TypeScript phase, a TypeScript toolset can call `board.*` activities by name on whatever task queue serves the store. A Python worker can host the store for TypeScript agents, so stores need only one implementation per language that wants to host one. TypeScript agents don't export events yet, so their board rows will carry the same IDs but have nothing to join to until they do.
 

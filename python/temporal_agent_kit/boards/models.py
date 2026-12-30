@@ -285,13 +285,10 @@ class WaitStarted(_Frozen):
     wait_id: str
     filter: BoardFilter
     after: int
-
-
-class WaitContinued(_Frozen):
-    """The wait outlasted the time its turn could hold it; the agent's handler gets the result."""
-
-    type: Literal["wait_continued"] = "wait_continued"
-    wait_id: str
+    notify: bool = Field(
+        default=False,
+        description="Whether the result goes to the agent's handler, not to a waiting tool call.",
+    )
 
 
 class WaitResolved(_Frozen):
@@ -305,8 +302,8 @@ class WaitExpired(_Frozen):
     wait_id: str
     reason: Literal["timed_out", "replaced", "agent_gone"] = Field(
         default="timed_out",
-        description="'replaced': the agent waited again for the same thing. 'agent_gone': its "
-        "result could not be delivered, because the agent had ended.",
+        description="'replaced': the agent asked again to be told about the same thing. "
+        "'agent_gone': its result could not be delivered, because the agent had ended.",
     )
 
 
@@ -325,13 +322,12 @@ EventBody = Annotated[
     | TaskCanceled
     | TaskFinished
     | WaitStarted
-    | WaitContinued
     | WaitResolved
     | WaitExpired,
     Field(discriminator="type"),
 ]
 
-WAIT_EVENT_TYPES = frozenset({"wait_started", "wait_continued", "wait_resolved", "wait_expired"})
+WAIT_EVENT_TYPES = frozenset({"wait_started", "wait_resolved", "wait_expired"})
 """Events about waiting. No filter matches them, and ``board_read`` leaves them out."""
 
 
@@ -402,12 +398,12 @@ class BoardNotification(BaseModel):
 
 def _render(item: NotificationItem) -> str:
     if item.event is None:
-        return "- The board_wait you made earlier reached its time limit and nothing matched."
+        return "- Nothing you asked to be told about happened before the time limit you set."
     lead = {
         NotificationReason.MENTION: "You were mentioned.",
         NotificationReason.ASSIGNED: "A task was assigned to you. Read its comments first.",
         NotificationReason.EVENT: "New event.",
-        NotificationReason.WAIT_FINISHED: "What you were waiting for happened.",
+        NotificationReason.WAIT_FINISHED: "What you asked to be told about happened.",
         NotificationReason.WAIT_TIMED_OUT: "",
     }[item.reason]
     event = item.event

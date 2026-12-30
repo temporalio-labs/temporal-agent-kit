@@ -35,7 +35,6 @@ from temporal_agent_kit.boards.models import (
     TaskFinished,
     TaskReady,
     TaskUpdated,
-    WaitContinued,
     WaitExpired,
     WaitResolved,
     WaitStarted,
@@ -111,20 +110,20 @@ class MemberRow(BaseModel):
 
 class WaitState(StrEnum):
     PENDING = "pending"
-    CONTINUED = "continued"
     RESOLVED = "resolved"
     EXPIRED = "expired"
 
 
 class WaitRow(BaseModel):
-    """One ``board_wait`` call. ``continued`` is pending with its turn over: its result goes to
-    the agent's handler."""
+    """An agent's request for one event. Its result goes to the ``board_wait`` call that holds the
+    turn for it, or with ``notify`` to the agent's handler."""
 
     wait_id: str
     caller: BoardCaller
     identity: str
     filter: BoardFilter
     after: int
+    notify: bool = False
     started_seq: int
     started_at: datetime
     state: WaitState = WaitState.PENDING
@@ -133,7 +132,7 @@ class WaitRow(BaseModel):
 
     @property
     def outstanding(self) -> bool:
-        return self.state in (WaitState.PENDING, WaitState.CONTINUED)
+        return self.state is WaitState.PENDING
 
 
 class BoardState(BaseModel):
@@ -208,11 +207,10 @@ def apply_event(state: BoardState, event: LogEvent) -> None:
             identity=author.identity,
             filter=body.filter,
             after=body.after,
+            notify=body.notify,
             started_seq=seq,
             started_at=ts,
         )
-    elif isinstance(body, WaitContinued):
-        state.waits[body.wait_id].state = WaitState.CONTINUED
     elif isinstance(body, WaitResolved):
         wait = state.waits[body.wait_id]
         wait.state, wait.event_seq, wait.ended_at = (WaitState.RESOLVED, body.event_seq, ts)

@@ -62,7 +62,6 @@ from temporal_agent_kit.boards.models import (
     TaskFinished,
     TaskReady,
     TaskUpdated,
-    WaitContinued,
     WaitExpired,
     WaitResolved,
     WaitStarted,
@@ -332,14 +331,12 @@ class _Operation:
     async def resolve_wait(
         self, row: WaitRow, delivery: Delivery, event: LogEvent, *, delivered: bool = False
     ) -> None:
-        continued = row.state is WaitState.CONTINUED
         await self.record(WaitResolved(wait_id=row.wait_id, event_seq=event.seq), SYSTEM)
-        # A wait that outlasted its turn has no tool call to answer: its result goes the way
-        # callbacks do.
+        # With no tool call to answer, the result goes the way callbacks do.
         await self.save_wait(
-            row.wait_id, delivery.model_copy(update={"delivered": delivered or continued})
+            row.wait_id, delivery.model_copy(update={"delivered": delivered or row.notify})
         )
-        if continued:
+        if row.notify and not delivered:
             await self.owe(
                 row.caller.session,
                 NotificationItem(
@@ -354,12 +351,11 @@ class _Operation:
             self.owes = True
 
     async def expire_wait(self, row: WaitRow, delivery: Delivery, reason: str) -> None:
-        continued = row.state is WaitState.CONTINUED
         event = await self.record(
             WaitExpired.model_validate({"wait_id": row.wait_id, "reason": reason}), SYSTEM
         )
         await self.save_wait(row.wait_id, delivery.model_copy(update={"delivered": True}))
-        if continued and reason == "timed_out":
+        if row.notify and reason == "timed_out":
             await self.owe(
                 row.caller.session,
                 NotificationItem(
@@ -869,7 +865,9 @@ class Boards:
             session = call.caller.session
             for row, delivery in list((await op.waits()).values()):
                 if (
-                    row.state is WaitState.CONTINUED
+                    call.notify
+                    and row.notify
+                    and row.outstanding
                     and row.caller.session == session
                     and row.filter == call.filter
                 ):
@@ -877,9 +875,15 @@ class Boards:
             wait_id = f"w{op.next_seq}"
             await op.waits()
             await op.record(
-                WaitStarted(wait_id=wait_id, filter=call.filter, after=call.after), author
+                WaitStarted(
+                    wait_id=wait_id, filter=call.filter, after=call.after, notify=call.notify
+                ),
+                author,
             )
-            delivery = Delivery(expires_at=op.now + call.timeout + WAIT_GRACE)
+            expires_at = None if call.timeout is None else op.now + call.timeout
+            if expires_at is not None and not call.notify:
+                expires_at += WAIT_GRACE
+            delivery = Delivery(expires_at=expires_at)
             await op.save_wait(wait_id, delivery)
             row = op.state.waits[wait_id]
             if (event := await self._already_happened(op, row)) is None:
@@ -922,16 +926,9 @@ class Boards:
                 await op.save_wait(row.wait_id, delivery.model_copy(update={"delivered": True}))
                 page = await op.txn.events(EventQuery(after=row.event_seq - 1, limit=1))
                 return FinishedWait(event=BoardEvent.of(page[0]))
-            if row.state is not WaitState.PENDING:
-                return FinishedWait()
-            if not call.continues:
+            if row.outstanding:
                 await op.expire_wait(row, delivery, "timed_out")
-                return FinishedWait()
-            author = Author(source=Source.AGENT, identity=row.identity, agent=call.caller)
-            await op.record(WaitContinued(wait_id=row.wait_id), author)
-            until = None if call.remaining is None else op.now + call.remaining
-            await op.save_wait(row.wait_id, Delivery(expires_at=until))
-            return FinishedWait(continued=True)
+            return FinishedWait()
 
         return await self._write(call.board_id, write_key, FinishedWait, change)
 
@@ -1065,7 +1062,7 @@ class Boards:
                     ended = status.model_copy(update={"callback": CallbackState.ENDED})
                     await op.txn.put_member(member, ended)
             for wait, delivery in list((await op.waits()).values()):
-                if wait.state is WaitState.CONTINUED and wait.caller.session == session:
+                if wait.notify and wait.outstanding and wait.caller.session == session:
                     await op.expire_wait(wait, delivery, "agent_gone")
 
 

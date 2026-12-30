@@ -85,23 +85,17 @@ class Happened(BaseModel):
 
 
 class NothingYet(BaseModel):
-    """Nothing matched yet, and you are no longer waiting."""
+    """Nothing matched in time, and you are no longer waiting."""
 
     status: Literal["nothing_yet"] = "nothing_yet"
-    note: str = "Nothing matched yet. You can wait again, look for other work, or finish."
+    note: str = "Nothing matched in time. You can wait again, look for other work, or finish."
 
 
 class WillNotify(BaseModel):
-    """Nothing matched yet, but the wait goes on without you."""
+    """You will get a new message when something matches."""
 
     status: Literal["will_notify"] = "will_notify"
-    note: str = (
-        "Nothing matched yet, and the wait goes on without you. You will get a new message when "
-        "something matches, so don't wait for it again: finish your turn, or do other work."
-    )
-
-
-WaitOutcome = Happened | NothingYet | WillNotify
+    note: str = "You will get a new message about it. Finish your turn, or do other work."
 
 
 class Board:
@@ -127,6 +121,7 @@ class Board:
             "retention": retention,
         }
         self._callback = callback
+        self._notified_waits: set[str] = set()
 
     @property
     def identity(self) -> str | None:
@@ -224,13 +219,14 @@ class Board:
                 links.boards[self.board_id].waits = waits
 
     def _notified(self, message: AgentMessage, joins_turn: bool) -> None:
-        """Note which waits a notification ends, as it is admitted."""
+        """Note which requests a notification answers, as it is admitted."""
         if self._callback is None or message.type != self._callback.handler:
             return
         notification = BoardNotification.model_validate(message.payload)
         if notification.board_id != self.board_id:
             return
-        ended = {item.wait_id for item in notification.items}
+        ended = {item.wait_id for item in notification.items if item.wait_id is not None}
+        self._notified_waits |= ended
         self._set_waits([wait for wait in self._link.waits if wait.wait_id not in ended])
         if joins_turn:
             # Its handler will probably steer, and steering can be dropped. The event stays
@@ -243,61 +239,57 @@ class Board:
     # -- waiting ----------------------------------------------------------------------
 
     async def _wait(
-        self,
-        gate: CallbackGate,
-        filter: BoardFilter,
-        *,
-        after: int | None,
-        in_turn: timedelta,
-        total: timedelta | None,
-        between_turns: bool,
-    ) -> WaitOutcome:
-        events = WatchedEvents.of(filter)
-        call = {**self._from_tool(), "filter": filter}
-        started = workflow.now()
-        steered = self._runner._steering_waiting()
-        registered = await self._call(
-            ops.REGISTER_WAIT,
-            ops.RegisterWaitInput(
-                **call,
-                after=after if after is not None else seen_up_to(self._link, events),
-                timeout=in_turn,
-            ),
-            ops.RegisteredWait,
-        )
-        # The board has replaced an earlier wait for the same thing.
-        self._set_waits([wait for wait in self._link.waits if wait.events != events])
+        self, gate: CallbackGate, filter: BoardFilter, *, after: int | None, timeout: timedelta
+    ) -> Happened | NothingYet:
+        """Hold the turn until something matches or ``timeout`` passes."""
+        registered = await self._register(filter, after=after, timeout=timeout, notify=False)
         event = registered.event
         if event is None:
             assert registered.wait_id is not None
-            outcome = await gate.wait(timeout=in_turn, until=steered)
+            outcome = await gate.wait(timeout=timeout)
             if outcome is not None:
                 event = outcome.result
             else:
-                left = None if total is None else total - (workflow.now() - started)
-                goes_on = between_turns and (left is None or left > timedelta(0))
-                finished = await self._call(
-                    ops.FINISH_WAIT,
-                    ops.FinishWaitInput(
-                        **self._from_tool(),
-                        wait_id=registered.wait_id,
-                        continues=goes_on,
-                        remaining=left if goes_on else None,
-                    ),
-                    ops.FinishedWait,
-                )
-                event = finished.event
-                if finished.continued:
-                    outstanding = OutstandingWait(wait_id=registered.wait_id, events=events)
-                    self._set_waits([*self._link.waits, outstanding])
-                    gate.settle(timed_out="the wait goes on after the turn")
-                    return WillNotify()
+                # The board may have resolved it, with only the wake-up missing.
+                call = ops.FinishWaitInput(**self._from_tool(), wait_id=registered.wait_id)
+                event = (await self._call(ops.FINISH_WAIT, call, ops.FinishedWait)).event
         if event is None:
             gate.settle(timed_out="nothing matched in time")
             return NothingYet()
         gate.settle(event)
-        self._saw(events, event.seq)
+        self._saw(WatchedEvents.of(filter), event.seq)
         return Happened(event=event)
+
+    async def _notify(
+        self, filter: BoardFilter, *, after: int | None, timeout: timedelta | None
+    ) -> Happened | WillNotify:
+        """Have the board call the agent's handler when something matches."""
+        registered = await self._register(filter, after=after, timeout=timeout, notify=True)
+        events = WatchedEvents.of(filter)
+        # The board has replaced an earlier request for the same thing.
+        waits = [wait for wait in self._link.waits if wait.events != events]
+        if registered.event is not None:
+            self._set_waits(waits)
+            self._saw(events, registered.event.seq)
+            return Happened(event=registered.event)
+        assert registered.wait_id is not None
+        # The notification can get here before the activity that asked for it reports back.
+        if registered.wait_id not in self._notified_waits:
+            waits.append(OutstandingWait(wait_id=registered.wait_id, events=events))
+        self._set_waits(waits)
+        return WillNotify()
+
+    async def _register(
+        self, filter: BoardFilter, *, after: int | None, timeout: timedelta | None, notify: bool
+    ) -> ops.RegisteredWait:
+        call = ops.RegisterWaitInput(
+            **self._from_tool(),
+            filter=filter,
+            after=after if after is not None else seen_up_to(self._link, WatchedEvents.of(filter)),
+            timeout=timeout,
+            notify=notify,
+        )
+        return await self._call(ops.REGISTER_WAIT, call, ops.RegisteredWait)
 
     # -- tools --------------------------------------------------------------------------
 
@@ -308,7 +300,6 @@ class Board:
         can_close: bool = False,
         wait_default: timedelta = timedelta(minutes=5),
         wait_limit: timedelta | None = None,
-        wait_between_turns: bool = True,
     ) -> list[Callable[..., Awaitable[Any]]]:
         """The tools an agent's model uses this board with, to fold into the agent's own.
 
@@ -316,14 +307,13 @@ class Board:
             key: Prefixes the tools' names, ``<key>_board_read`` and so on, for an agent that
                 gives its model more than one board.
             can_close: Whether to include ``board_close``, for an agent that leads the others.
-            wait_default: The longest ``board_wait`` holds a turn when the wait can go on without
-                it, and how long it waits when the model doesn't say.
-            wait_limit: The longest the model may ask to wait. ``None`` is no limit.
-            wait_between_turns: Whether a wait that outlasts its turn goes on, with its result
-                sent to the ``on_event`` handler. It can't without one.
+            wait_default: How long ``board_wait`` holds a turn when the model doesn't say.
+            wait_limit: The longest the model may have ``board_wait`` hold a turn. ``None`` is no
+                limit.
+
+        ``board_notify_me`` is included only for an agent that joined with an ``on_event`` handler.
         """
         prefix = "" if key is None else f"{key}_"
-        goes_on = wait_between_turns and self._callback is not None
 
         async def board_comment(task_id: str, text: str, after: int | None = None) -> ops.Commented:
             """Comment on a task on the board. This is how you talk to the agents on it.
@@ -489,27 +479,14 @@ class Board:
             include_own: bool = False,
             after: int | None = None,
             max_wait_seconds: int | None = None,
-        ) -> Happened | NothingYet | WillNotify:
-            asked = None if max_wait_seconds is None else timedelta(seconds=max_wait_seconds)
-            if asked is not None and asked <= timedelta(0):
-                raise BoardToolError("invalid_wait", "max_wait_seconds must be more than 0")
-            if asked is not None and wait_limit is not None and asked > wait_limit:
+        ) -> Happened | NothingYet:
+            timeout = _seconds(max_wait_seconds) or min(wait_default, wait_limit or wait_default)
+            if wait_limit is not None and timeout > wait_limit:
                 raise BoardToolError(
                     "wait_too_long",
                     f"You can wait at most {int(wait_limit.total_seconds())} seconds here",
                 )
-            if goes_on:
-                total = asked or wait_limit
-                in_turn = wait_default if total is None else min(wait_default, total)
-            else:
-                in_turn = asked or min(wait_default, wait_limit or wait_default)
-                total = in_turn
-            filter = BoardFilter(
-                task_id=task_id,
-                labels=_labels(labels),
-                kinds=tuple(EventKind(kind) for kind in kinds) if kinds else None,
-                include_own=include_own,
-            )
+            filter = _filter(kinds, task_id, labels, include_own)
             ctx = AgentToolContext.for_current_tool_id()
             # Opened before the board knows of the wait, so that whatever the board sends finds
             # a call to answer.
@@ -526,14 +503,25 @@ class Board:
                 output_schema=_EVENT_SCHEMA,
             )
             try:
-                return await self._wait(
-                    gate, filter, after=after, in_turn=in_turn, total=total, between_turns=goes_on
-                )
+                return await self._wait(gate, filter, after=after, timeout=timeout)
             finally:
                 # Only a wait that failed gets this far unsettled.
                 gate.settle(timed_out="the wait failed")
 
-        board_wait.__doc__ = _wait_doc(goes_on, wait_default, wait_limit)
+        async def board_notify_me(
+            kinds: list[WaitableKind] | None = None,
+            task_id: str | None = None,
+            labels: list[str] | None = None,
+            include_own: bool = False,
+            after: int | None = None,
+            max_wait_seconds: int | None = None,
+        ) -> Happened | WillNotify:
+            filter = _filter(kinds, task_id, labels, include_own)
+            return await self._notify(filter, after=after, timeout=_seconds(max_wait_seconds))
+
+        can_notify = self._callback is not None
+        board_wait.__doc__ = _wait_doc(can_notify, wait_default, wait_limit)
+        board_notify_me.__doc__ = _NOTIFY_DOC
         tools: list[Callable[..., Awaitable[Any]]] = [
             board_read,
             board_comment,
@@ -545,6 +533,8 @@ class Board:
             board_task_finish,
             board_wait,
         ]
+        if can_notify:
+            tools.append(board_notify_me)
         if can_close:
             tools.append(board_close)
         for tool in tools:
@@ -587,32 +577,60 @@ def _conditions(labels: list[str] | None) -> dict[str, str | None]:
     return {key: value or None for key, value in _pairs(labels).items()}
 
 
-def _wait_doc(goes_on: bool, default: timedelta, limit: timedelta | None) -> str:
-    seconds = int(default.total_seconds())
-    if goes_on:
-        lasts = (
-            f"If nothing matches within {seconds} seconds, this returns 'will_notify' and the "
-            "wait goes on: you get a new message when something matches, so you can finish your "
-            "turn. Set max_wait_seconds to also be told if nothing has happened by then."
-        )
-    else:
-        lasts = (
-            f"If nothing matches within max_wait_seconds, or {seconds} seconds if you don't set "
-            "it, this returns 'nothing_yet'."
-        )
+def _seconds(value: int | None) -> timedelta | None:
+    if value is not None and value <= 0:
+        raise BoardToolError("invalid_wait", "max_wait_seconds must be more than 0")
+    return None if value is None else timedelta(seconds=value)
+
+
+def _filter(
+    kinds: list[WaitableKind] | None,
+    task_id: str | None,
+    labels: list[str] | None,
+    include_own: bool,
+) -> BoardFilter:
+    return BoardFilter(
+        task_id=task_id,
+        labels=_labels(labels),
+        kinds=tuple(EventKind(kind) for kind in kinds) if kinds else None,
+        include_own=include_own,
+    )
+
+
+_MATCHING = (
+    "It is the first event you haven't seen that matches everything you pass: the task it is on, "
+    "that task's labels, each written 'key=value', and its kind. Without kinds, you get anything "
+    "that happens on the task_id you pass, or comments on any task if you don't pass one. "
+    "'task_finished' is any end of a task. What you do yourself doesn't count unless you set "
+    "include_own. You are also told if the board closes or a task you created becomes blocked."
+)
+_AFTER = "Pass `after`, a seq, only to look again from an earlier point."
+
+
+def _wait_doc(can_notify: bool, default: timedelta, limit: timedelta | None) -> str:
+    lasts = (
+        "If nothing matches within max_wait_seconds, or "
+        f"{int(default.total_seconds())} seconds if you don't set it, this returns 'nothing_yet'."
+    )
     if limit is not None:
         lasts += f" You can wait at most {int(limit.total_seconds())} seconds."
+    if can_notify:
+        lasts += (
+            " Messages sent to you meanwhile don't reach you until it returns, so use this for "
+            "what should happen soon, and board_notify_me for anything else."
+        )
     return (
-        "Wait for something to happen on the board. Don't read it over and over instead.\n\n"
-        "Returns the first event you haven't seen that matches everything you pass: the task it is "
-        "on, that task's labels, each written 'key=value', and its kind. Without kinds, you get "
-        "anything that happens on the task_id you pass, or comments on any task if you don't pass "
-        "one. 'task_finished' is any end of a task. What you do yourself doesn't count unless you "
-        "set include_own. It also returns if the board closes or a task you created becomes "
-        "blocked.\n\n"
-        f"{lasts}\n\n"
-        "Pass `after`, a seq, only to look again from an earlier point."
+        "Stop and wait for something to happen on the board, within this turn. Don't read the "
+        f"board over and over instead.\n\n{_MATCHING}\n\n{lasts}\n\n{_AFTER}"
     )
+
+
+_NOTIFY_DOC = (
+    "Ask to be sent a new message when something happens on the board, so that you can finish your "
+    f"turn now.\n\n{_MATCHING}\n\nIt is for one event: ask again to hear about the next. If "
+    "one has already happened, you get it at once. Set max_wait_seconds to also be told if nothing "
+    f"has happened by then.\n\n{_AFTER}"
+)
 
 
 def join_board(
@@ -641,7 +659,7 @@ def join_board(
             :attr:`Board.identity` is what it got.
         on_event: One of the agent's ``@agent.accepts`` handlers, called with a
             :class:`~temporal_agent_kit.boards.BoardNotification` when something in ``events``
-            happens, and with the results of waits that outlast their turn.
+            happens, and with what the model asks for with ``board_notify_me``.
         events: What to call ``on_event`` about. Defaults to mentions of the agent, and tasks other
             agents assign to it.
         retention: When the board closes by itself, if this agent creates it. Defaults to the

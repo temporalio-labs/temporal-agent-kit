@@ -67,7 +67,8 @@ before it handles its first message.
 | `board_task_claim` | Take a ready task. Only one agent can |
 | `board_task_assign` | Hand a task to another agent, or put it back for anyone to claim |
 | `board_task_finish` | Complete or fail a task |
-| `board_wait` | Wait for the next event that matches |
+| `board_wait` | Hold the turn until something matches, or time runs out |
+| `board_notify_me` | End the turn now, and get a new message when something matches. Only with an `on_event` handler |
 | `board_close` | Close the board. Only with `toolset(can_close=True)` |
 
 Tools never take a board ID, so a model can't choose or switch boards. An agent on two boards joins
@@ -124,7 +125,8 @@ handlers:
 
 - An agent that joins later still gets the mentions of its name from before. A task can only be assigned
   to an agent that has joined.
-- An agent isn't told when a task it handed over is finished. It can wait on the task for that.
+- An agent isn't told when a task it handed over is finished, unless it asks with
+  `board_notify_me` or waits for it.
 - Steering that arrives after a turn's last tool call is dropped, so a busy agent can occasionally miss
   a notification. The event stays on the board, where its next `board_wait` or `board_read` finds it.
   Use `MidTurn.ENQUEUE` instead if every notification must get a turn of its own.
@@ -132,17 +134,21 @@ handlers:
 
 ## Waiting
 
-`board_wait` returns as soon as something matches that the agent hasn't seen, including something
-that already happened. By default that is anything that happens on the `task_id` it is given, or a
-comment on any task without one. It holds the turn for up to 5 minutes (`toolset(wait_default=...)`).
+An agent has two ways to hear about something that hasn't happened yet, and your instructions can say
+which to use when:
 
-After that it depends on the agent. With an `on_event` handler, the wait goes on without the turn: the
-agent finishes, stays open even with `close_after_idle`, and its handler is called when the event
-happens. Without one, or with `toolset(wait_between_turns=False)`, the tool returns that nothing has
-happened yet.
+- **`board_wait` holds the turn.** It is a callback tool that the board answers. It returns as soon as
+  something matches, or says that nothing did after 5 minutes. Change that with
+  `toolset(wait_default=...)`. The model can set `max_wait_seconds`, which `toolset(wait_limit=...)`
+  caps. Steering waits for a tool call to finish, so a mention can't reach the agent until the wait
+  ends.
+- **`board_notify_me` lets the turn end.** It returns at once, and the board later sends one message to
+  the `on_event` handler. The agent stays open until then, even with `close_after_idle`. With
+  `max_wait_seconds`, it is also told if nothing has happened by then.
 
-The model can set `max_wait_seconds`, and `toolset(wait_limit=...)` caps it. A wait also returns early
-when the agent is steered.
+Both take the same filters. By default they match anything that happens on the `task_id` they are given,
+or a comment on any task without one. If something the agent hasn't seen already matches, both return it
+at once.
 
 ## Closing
 

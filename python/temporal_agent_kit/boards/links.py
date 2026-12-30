@@ -53,7 +53,7 @@ class SeenUpTo(AgentState):
 
 
 class OutstandingWait(AgentState):
-    """A wait whose turn has ended. The agent's handler gets its result."""
+    """An event the agent asked to be told about. Its handler gets it."""
 
     wait_id: str
     events: WatchedEvents

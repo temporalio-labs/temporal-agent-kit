@@ -115,7 +115,7 @@ async def test_the_suite_catches_a_store_that_does_not_serialize_a_boards_writes
     assert failed >= {"seq_never_repeats_or_skips", "one_claim_wins"}
 
 
-@pytest.mark.parametrize("version", [1, 99])
+@pytest.mark.parametrize("version", [2, 99])
 async def test_a_file_from_another_version_is_refused_and_left_alone(tmp_path: Path, version: int):
     path = tmp_path / "boards.sqlite"
     store = SqliteBoardStore(path)

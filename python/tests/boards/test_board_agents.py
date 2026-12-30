@@ -1,5 +1,5 @@
 """Agents on a board, end to end: the tools, the notifier that wakes waiting agents, callbacks,
-and waits that outlast their turn. The model is scripted: each message names a tool to call."""
+and requests to be notified. The model is scripted: each message names a tool to call."""
 
 from __future__ import annotations
 
@@ -44,14 +44,26 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit.agent_workflow import Injected
     from temporal_agent_kit.ai_sdks.openai_agents import OpenAIAgentsPlugin, as_openai_agent_tools
-    from temporal_agent_kit.boards import BoardNotification, BoardStore, MemoryBoardStore, Retention
+    from temporal_agent_kit.boards import (
+        BoardFilter,
+        BoardNotification,
+        BoardStore,
+        MemoryBoardStore,
+        NotificationItem,
+        NotificationReason,
+        Retention,
+    )
     from temporal_agent_kit.boards.core import CODE, Boards
     from temporal_agent_kit.boards.fold import WaitState
-    from temporal_agent_kit.boards.operations import notifier_workflow_id
+    from temporal_agent_kit.boards.links import BoardLink, BoardLinks
+    from temporal_agent_kit.boards.models import CallbackSpec
+    from temporal_agent_kit.boards.operations import RegisteredWait, notifier_workflow_id
     from temporal_agent_kit.boards.store import CallbackState, EventQuery
+    from temporal_agent_kit.boards.toolset import Board
     from temporal_agent_kit.boards.worker import serve_boards
     from temporal_agent_kit.event_export import NullEventSink
     from temporal_agent_kit.plugin import AgentKitPlugin
+    from temporal_agent_kit.state import StateRef
 
 LIMIT = 45
 
@@ -314,47 +326,61 @@ async def test_without_a_handler_a_wait_ends_with_its_turn():
             assert await reader.open_waits() == []
 
 
-async def test_with_a_handler_a_wait_outlasts_its_turn_and_keeps_the_agent_open():
+async def test_a_wait_ends_with_its_time_even_for_an_agent_with_a_handler():
     async with _swarm() as swarm:
-        waiter = await swarm.start("waiter", callback=True, close_after_idle=timedelta(minutes=10))
-        author = await swarm.start("author")
-        task = await author.create_task()
+        waiter = await swarm.start("waiter", callback=True)
         turn = await waiter.begin("board_wait")
         await waiter.until_waiting()
         await swarm.env.sleep(timedelta(minutes=6))
-        assert (await waiter.result(turn))["status"] == "will_notify"
+        assert (await waiter.result(turn))["status"] == "nothing_yet"
+        async with swarm.store.reader(swarm.board_id) as reader:
+            assert await reader.open_waits() == []
+
+
+async def test_an_agent_that_asks_to_be_notified_stays_open_until_it_is():
+    async with _swarm() as swarm:
+        asker = await swarm.start("asker", callback=True, close_after_idle=timedelta(minutes=10))
+        author = await swarm.start("author")
+        task = await author.create_task()
+        asked = await asker.call("board_notify_me", task_id=task, kinds=["comment"])
+        assert asked["status"] == "will_notify"
         await swarm.env.sleep(timedelta(hours=5))
         posted = await author.call("board_comment", task_id=task, text="at last")
-        (told,) = await waiter.told()
-        assert f"What you were waiting for happened. #{posted['seq']}" in told
+        (told,) = await asker.told()
+        assert f"What you asked to be told about happened. #{posted['seq']}" in told
         assert "not from the user" in told
         # It has nothing to stay open for now.
         await swarm.env.sleep(timedelta(minutes=11))
-        await waiter.handle.result()
+        await asker.handle.result()
 
 
-async def test_a_wait_that_outlasts_its_turn_says_when_its_time_is_up():
+async def test_an_agent_that_asks_to_be_notified_can_set_a_time_limit():
     async with _swarm() as swarm:
-        waiter = await swarm.start("waiter", callback=True)
-        turn = await waiter.begin("board_wait", max_wait_seconds=3600)
-        await waiter.until_waiting()
-        await swarm.env.sleep(timedelta(minutes=6))
-        assert (await waiter.result(turn))["status"] == "will_notify"
-        await swarm.env.sleep(timedelta(hours=1))
-        assert "time limit" in (await waiter.told())[0]
+        asker = await swarm.start("asker", callback=True)
+        asked = await asker.call("board_notify_me", max_wait_seconds=3600)
+        assert asked["status"] == "will_notify"
+        await swarm.env.sleep(timedelta(hours=1, minutes=1))
+        assert "time limit" in (await asker.told())[0]
 
 
-async def test_steering_ends_a_wait_early_and_the_wait_goes_on():
-    async with _swarm() as swarm:
-        waiter = await swarm.start("waiter", callback=True)
-        author = await swarm.start("author")
-        task = await author.create_task(claim=True)
-        turn = await waiter.begin("board_wait", kinds=["task_ready"])
-        await waiter.until_waiting()
-        await author.call("board_comment", task_id=task, text="@waiter a word?")
-        assert (await waiter.result(turn))["status"] == "will_notify"
-        await author.create_task("something to do")
-        assert "task_ready" in (await waiter.told())[0]
+async def test_a_notification_that_beats_its_request_leaves_nothing_outstanding(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    callback = CallbackSpec(handler="on_board", filter=BoardFilter.for_me())
+    links = StateRef("board_links", BoardLinks(boards={"b": BoardLink()}))
+    board = Board(
+        cast("Any", None), links, "b", identity="agent", callback=callback, retention=None
+    )
+
+    async def register(*args: Any, **kwargs: Any) -> RegisteredWait:
+        item = NotificationItem(reason=NotificationReason.WAIT_TIMED_OUT, wait_id="w1")
+        payload = BoardNotification(board_id="b", items=[item]).model_dump(mode="json")
+        board._notified(AgentMessage(type="on_board", payload=payload), False)
+        return RegisteredWait(wait_id="w1")
+
+    monkeypatch.setattr(board, "_register", register)
+    await board._notify(BoardFilter(), after=None, timeout=None)
+    assert list(links.current.boards["b"].waits) == []
 
 
 async def test_mentions_reach_an_idle_agent_even_from_before_it_joined():

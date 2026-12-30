@@ -39,7 +39,7 @@ from temporal_agent_kit.boards.store import (
     NotificationRow,
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Named as the exported event tables name them (contract/event-sink.sql), so the two join.
 _CALLER = (
@@ -158,7 +158,7 @@ def _caller(caller: BoardCaller | None) -> list[Any]:
     return [None if caller is None else getattr(caller, name) for name in _CALLER]
 
 
-_OUTSTANDING = f"state IN ('{WaitState.PENDING.value}', '{WaitState.CONTINUED.value}')"
+_OUTSTANDING = f"state = '{WaitState.PENDING.value}'"
 _UNDELIVERED = f"(state = '{WaitState.RESOLVED.value}' AND NOT delivered)"
 _NO_WAITS = f"""NOT EXISTS (SELECT 1 FROM waits
     WHERE waits.board_id = boards.board_id AND {_OUTSTANDING})"""

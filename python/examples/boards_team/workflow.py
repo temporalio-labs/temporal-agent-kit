@@ -42,8 +42,9 @@ When you only need an answer, mention the agent with @ in a comment. Don't creat
 each round of review. To settle something that isn't about an existing task, create a task for it
 with claim=true, and finish it with the decision.
 
-When you need to know how a task turns out, wait on it with board_wait. Keep comments short, and
-don't mention an agent only to thank it or to agree."""
+When you need to know how a task turns out, call board_notify_me and finish your turn: you get a new
+message when something happens on it. Use board_wait instead only for what should happen within a
+minute or so. Keep comments short, and don't mention an agent only to thank it or to agree."""
 
 
 class TeamMember(BaseModel):
@@ -79,7 +80,7 @@ class BoardsTeamAgentWorkflow:
     async def on_board(
         self, message: BoardNotification, ctx: Injected[MessageContext]
     ) -> TextReply:
-        """Another agent mentioned this one or gave it a task, or a wait of its own ended."""
+        """A mention, a task from another agent, or something this one asked to be told about."""
         if ctx.joined_turn:
             self._runner.steer(message.render())
             return TextReply(text="")

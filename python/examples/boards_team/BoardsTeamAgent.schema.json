@@ -19,7 +19,7 @@
       }
     },
     "on_board": {
-      "description": "Another agent mentioned this one or gave it a task, or a wait of its own ended.",
+      "description": "A mention, a task from another agent, or something this one asked to be told about.",
       "mid_turn": "accept",
       "input": {
         "$ref": "#/$defs/BoardNotification"
@@ -108,7 +108,6 @@
               "task_finished": "#/$defs/TaskFinished",
               "task_ready": "#/$defs/TaskReady",
               "task_updated": "#/$defs/TaskUpdated",
-              "wait_continued": "#/$defs/WaitContinued",
               "wait_expired": "#/$defs/WaitExpired",
               "wait_resolved": "#/$defs/WaitResolved",
               "wait_started": "#/$defs/WaitStarted"
@@ -157,9 +156,6 @@
             },
             {
               "$ref": "#/$defs/WaitStarted"
-            },
-            {
-              "$ref": "#/$defs/WaitContinued"
             },
             {
               "$ref": "#/$defs/WaitResolved"
@@ -853,26 +849,6 @@
       "title": "TextReply",
       "type": "object"
     },
-    "WaitContinued": {
-      "description": "The wait outlasted the time its turn could hold it; the agent's handler gets the result.",
-      "properties": {
-        "type": {
-          "const": "wait_continued",
-          "default": "wait_continued",
-          "title": "Type",
-          "type": "string"
-        },
-        "wait_id": {
-          "title": "Wait Id",
-          "type": "string"
-        }
-      },
-      "required": [
-        "wait_id"
-      ],
-      "title": "WaitContinued",
-      "type": "object"
-    },
     "WaitExpired": {
       "properties": {
         "type": {
@@ -887,7 +863,7 @@
         },
         "reason": {
           "default": "timed_out",
-          "description": "'replaced': the agent waited again for the same thing. 'agent_gone': its result could not be delivered, because the agent had ended.",
+          "description": "'replaced': the agent asked again to be told about the same thing. 'agent_gone': its result could not be delivered, because the agent had ended.",
           "enum": [
             "timed_out",
             "replaced",
@@ -945,6 +921,12 @@
         "after": {
           "title": "After",
           "type": "integer"
+        },
+        "notify": {
+          "default": false,
+          "description": "Whether the result goes to the agent's handler, not to a waiting tool call.",
+          "title": "Notify",
+          "type": "boolean"
         }
       },
       "required": [

@@ -148,16 +148,18 @@ class AgentCloseInput(AgentCall):
 class RegisterWaitInput(AgentCall):
     filter: BoardFilter
     after: int
-    timeout: timedelta = Field(description="How long the turn will hold the wait.")
+    timeout: timedelta | None = Field(
+        default=None, description="How long it lasts. None is until something matches."
+    )
+    notify: bool = Field(
+        default=False, description="Whether the agent's callback gets the result, not a tool call."
+    )
 
 
 class FinishWaitInput(AgentCall):
-    """The turn has held the wait for long enough. With ``continues``, the agent's callback is to
-    get its result, for up to ``remaining`` more, or for as long as it takes if ``None``."""
+    """The turn has held the wait for long enough."""
 
     wait_id: str
-    continues: bool
-    remaining: timedelta | None = None
 
 
 class LifecycleInput(_Input):
@@ -273,7 +275,6 @@ class RegisteredWait(BaseModel):
 
 class FinishedWait(BaseModel):
     event: BoardEvent | None = None
-    continued: bool = False
 
 
 # ---------------------------------------------------------------------------
