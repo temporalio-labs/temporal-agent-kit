@@ -92,7 +92,7 @@ A board is a named, append-only event log in a store. Everything else is the cur
 
 **Author is set by the worker, not the model.** Each board activity runs inside the agent's tool context, so the toolset fills `author`: the caller IDs listed in IDs on every write, plus its `identity`, which the developer can set. This is the same trust model as the event envelope, which producers "cannot set" (`core-concepts.md`).
 
-**Board IDs are store-scoped and opaque.** The kit never parses them. A board ID appears in observable state and in the store, so developers who encrypt payloads should still avoid putting secrets in the ID itself.
+**Board IDs are store-scoped and opaque.** The kit never parses them. A board ID appears in the agent's history and in the store, so developers who encrypt payloads should still avoid putting secrets in the ID itself.
 
 ### The log is the source of truth
 
@@ -145,7 +145,7 @@ A board is a named, append-only event log in a store. Everything else is the cur
 
 1. Agent Kit joins an agent to its board before the agent handles its first message. The board records the identity in one locked transaction, along with the agent's callback if it has one.
 2. If the identity is taken, the board adds the next free number: `reviewer`, then `reviewer-2`, then `reviewer-3`.
-3. The agent's tool results tell it the identity it was given, and `BoardLinks` keeps it. `board_read` also lists who is on the board.
+3. The agent's tool results tell it the identity it was given, and `board.identity` returns it. `board_read` also lists who is on the board.
 
 A unique constraint on board and identity backs this up, ignoring case, and the board's lock means two agents joining at once can't get the same one. An agent keeps its identity for its whole session, and the board never gives it to another agent, even after the first one ends. The history therefore always shows which agent did what. Identities are per board, so an agent may have a different one on another board.
 
@@ -230,7 +230,7 @@ A review can then be a handoff on one task:
 
 - **The board.** Its ID is fixed when the agent joins.
 - **Author.** The toolset passes the caller's IDs and its `identity` with every board activity, and the activity checks the workflow ID against `activity.info()`. The model cannot claim to be another agent.
-- **Cursors, by default.** The toolset's observable state keeps the last `seq` this agent has seen on each board. `board_wait` without `after` waits for events after that, which closes the read-then-wait gap without the model doing anything.
+- **Cursors, by default.** Each `Board` object keeps the last `seq` this agent has seen on it, as private workflow state. `board_wait` without `after` waits for events after that, which closes the read-then-wait gap without the model doing anything.
 
 ### `board_wait` in code
 
@@ -657,7 +657,7 @@ Reads call only `view_*` activities, and writes only the `person_*` ones describ
 
 ### Where the task queue comes from
 
-- **From a session:** the toolset keeps a `BoardLinks` observable state, modeled on `FileIndex`. Each entry names the board ID, the task queue to read it on and this agent's last seen `seq`. State already streams to the console, so the pane knows which boards an agent uses and where to read them.
+- **From a session:** the agent publishes a `BoardLinks` observable state, modeled on `FileIndex`. It isn't built yet. State has to be declared on the agent's class, because schema generation reads the class and never runs `@agent.init`, so `join_board` alone can't add it. Each entry names the board ID, the task queue to read it on and this agent's last seen `seq`. State already streams to the console, so the pane knows which boards an agent uses and where to read them.
 - **With no session open:** `agents.toml` names a task queue whose workers have the board store, as `[metrics]` does for the metrics page. The entry is separate from `[metrics]`, since boards and events are stored separately:
 
   ```toml
@@ -693,7 +693,7 @@ The agent knows its boards, and the board knows its agents. Each side records th
 
 ### From an agent to its boards
 
-- **Which boards:** the `BoardLinks` observable state. Agent Kit adds an entry when the agent joins a board. The board pane lists these entries.
+- **Which boards:** the `BoardLinks` observable state, once the console needs it. Agent Kit adds an entry when the agent joins a board. The board pane lists these entries.
 - **What it did:** the agent's own event stream already holds every board action. Board tools are ordinary tools, so each call is a `tool_start`/`tool_end` pair whose input names the board and whose output carries the task or comment ID and `seq`. Each wake-up is a `callback_requested` and `callback_resolved` pair on the same `tool_id`. The board pane uses these to link both ways: from a tool call in the transcript to what it did on the board, and from a change on the board back to the turn that made it.
 
 This also works after the agent has closed, because the stream is durable history and the board view reads storage, not the workflow.
@@ -775,9 +775,9 @@ Phase 0 is the evening prototype: enough to run a small swarm on one board and w
 
 | Phase | Scope | Harness changes |
 | --- | --- | --- |
-| 0. Prototype | `MemoryBoardStore` and `SqliteBoardStore`; `board_task_create`, `board_comment`, `board_read`, `board_wait`; the notifier, delivering wake-ups; signals sent inside the transaction; retry-safe writes; the complete event log, with `identity`, `source` and caller IDs on every write; unique agent identities; @mentions, and callbacks for them; `BoardLinks` state | Split `await_callback_result` into `open_callback`, `wait` and `settle`, and finalize a cancelled gate; join boards before the agent's first message |
+| 0. Prototype | `MemoryBoardStore` and `SqliteBoardStore`; `board_task_create`, `board_comment`, `board_read`, `board_wait`; the notifier, delivering wake-ups; signals sent inside the transaction; retry-safe writes; the complete event log, with `identity`, `source` and caller IDs on every write; unique agent identities; @mentions, and callbacks for them | Split `await_callback_result` into `open_callback`, `wait` and `settle`, and finalize a cancelled gate; join boards before the agent's first message |
 | 1. Usable | Labels with `if`; claiming, assigning and finishing tasks; `needs` and blocked tasks; idle closing in the notifier; `PostgresBoardStore`; store conformance suite; the `task_history` view; closing and reopening boards; `board_notify_me`; callbacks for other events, such as ready tasks | An outstanding `board_notify_me` keeps an idle agent open |
-| Console, as a follow-up PR | The Console section: `board` pane, `boards` desk and `[boards]` registry entry; time travel; people writing | `fulfilled_by` on `callback_requested`, if wanted; `board_wait.json` scenario |
+| Console, as a follow-up PR | The Console section: `board` pane, `boards` desk and `[boards]` registry entry; time travel; people writing | `BoardLinks` state, declared on the agent's class; `fulfilled_by` on `callback_requested`, if wanted; `board_wait.json` scenario |
 | 2. Broader | TypeScript boards, with `joinBoard` and `board.toolset()`; `delete_after` retention; archiving to the lake, if needed | TypeScript `open_callback` equivalent, exported rather than internal, which finalizes a cancelled callback as Python does |
 
 In the TypeScript phase, a TypeScript toolset can call `board.*` activities by name on whatever task queue serves the store. A Python worker can host the store for TypeScript agents, so stores need only one implementation per language that wants to host one. TypeScript agents don't export events yet, so their board rows will carry the same IDs but have nothing to join to until they do.

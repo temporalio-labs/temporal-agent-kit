@@ -24,16 +24,7 @@ from temporal_agent_kit.agent_workflow import (
     _runner_of,
     tool_defn,
 )
-from temporal_agent_kit.boards.links import (
-    BOARD_LINKS_STATE,
-    BoardLink,
-    BoardLinks,
-    OutstandingWait,
-    WatchedEvents,
-    seen_up_to,
-    with_seen,
-)
-from temporal_agent_kit.state import StateRef
+from temporal_agent_kit.boards.seen import SeenUpTo, WatchedEvents, seen_up_to, with_seen
 
 with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.boards import operations as ops
@@ -104,7 +95,6 @@ class Board:
     def __init__(
         self,
         runner: AgentWorkflowRunner,
-        links: StateRef[BoardLinks],
         board_id: str,
         *,
         identity: str,
@@ -113,7 +103,6 @@ class Board:
     ) -> None:
         self.board_id = board_id
         self._runner = runner
-        self._links = links
         self._joined_as = {
             "board_id": board_id,
             "identity": identity,
@@ -121,17 +110,17 @@ class Board:
             "retention": retention,
         }
         self._callback = callback
+        self._identity: str | None = None
+        self._seen: list[SeenUpTo] = []
+        # What the agent asked to be told about and hasn't been, by wait id.
+        self._asked: dict[str, WatchedEvents] = {}
         self._notified_waits: set[str] = set()
 
     @property
     def identity(self) -> str | None:
         """The identity the board gave this agent. ``None`` before the agent has joined, which
         it has by ``@agent.setup``, and on a closed board."""
-        return self._link.identity
-
-    @property
-    def _link(self) -> BoardLink:
-        return self._links.current.boards[self.board_id]
+        return self._identity
 
     # -- calling the board ------------------------------------------------------
 
@@ -202,21 +191,12 @@ class Board:
             raise ApplicationError(
                 f"Couldn't join board {self.board_id!r}: {e}", type=e.code, non_retryable=True
             ) from e
-        with self._links.mutate() as links:
-            links.boards[self.board_id].identity = joined.identity
+        self._identity = joined.identity
 
     # -- state --------------------------------------------------------------------
 
     def _saw(self, events: WatchedEvents, seq: int) -> None:
-        seen = with_seen(self._link, events, seq)
-        if seen != list(self._link.seen):
-            with self._links.mutate() as links:
-                links.boards[self.board_id].seen = seen
-
-    def _set_waits(self, waits: list[OutstandingWait]) -> None:
-        if waits != list(self._link.waits):
-            with self._links.mutate() as links:
-                links.boards[self.board_id].waits = waits
+        self._seen = with_seen(self._seen, events, seq)
 
     def _notified(self, message: AgentMessage, joins_turn: bool) -> None:
         """Note which requests a notification answers, as it is admitted."""
@@ -227,7 +207,7 @@ class Board:
             return
         ended = {item.wait_id for item in notification.items if item.wait_id is not None}
         self._notified_waits |= ended
-        self._set_waits([wait for wait in self._link.waits if wait.wait_id not in ended])
+        self._asked = {key: events for key, events in self._asked.items() if key not in ended}
         if joins_turn:
             # Its handler will probably steer, and steering can be dropped. The event stays
             # unseen, so that the agent's next wait finds it.
@@ -267,16 +247,14 @@ class Board:
         registered = await self._register(filter, after=after, timeout=timeout, notify=True)
         events = WatchedEvents.of(filter)
         # The board has replaced an earlier request for the same thing.
-        waits = [wait for wait in self._link.waits if wait.events != events]
+        self._asked = {key: asked for key, asked in self._asked.items() if asked != events}
         if registered.event is not None:
-            self._set_waits(waits)
             self._saw(events, registered.event.seq)
             return Happened(event=registered.event)
         assert registered.wait_id is not None
         # The notification can get here before the activity that asked for it reports back.
         if registered.wait_id not in self._notified_waits:
-            waits.append(OutstandingWait(wait_id=registered.wait_id, events=events))
-        self._set_waits(waits)
+            self._asked[registered.wait_id] = events
         return WillNotify()
 
     async def _register(
@@ -285,7 +263,7 @@ class Board:
         call = ops.RegisterWaitInput(
             **self._from_tool(),
             filter=filter,
-            after=after if after is not None else seen_up_to(self._link, WatchedEvents.of(filter)),
+            after=after if after is not None else seen_up_to(self._seen, WatchedEvents.of(filter)),
             timeout=timeout,
             notify=notify,
         )
@@ -351,7 +329,7 @@ class Board:
             events = WatchedEvents(task_id=task_id)
             # A page from the middle leaves what came before it unseen, unless the agent had
             # already seen that; the latest page is the agent's choice to skip what is older.
-            if show != "tasks" and (after is None or after <= seen_up_to(self._link, events)):
+            if show != "tasks" and (after is None or after <= seen_up_to(self._seen, events)):
                 self._saw(events, page.next_after)
             return page
 
@@ -689,30 +667,16 @@ def join_board(
         callback = CallbackSpec(
             handler=_notification_handler(runner, on_event), filter=events or BoardFilter.for_me()
         )
-    links = _board_links(runner)
-    if board_id in links.current.boards:
+    # On the agent, since each board is its own object.
+    joined: set[str] = agent.__dict__.setdefault("_agent_kit_boards", set())
+    if board_id in joined:
         raise ValueError(f"the agent has already joined board {board_id!r}")
-    with links.mutate() as draft:
-        draft.boards[board_id] = BoardLink()
-    board = Board(
-        runner, links, board_id, identity=asked_for, callback=callback, retention=retention
-    )
+    joined.add(board_id)
+    board = Board(runner, board_id, identity=asked_for, callback=callback, retention=retention)
     runner._before_first_message(board._join)
     runner._on_admission(board._notified)
+    runner._stay_open_while(lambda: bool(board._asked))
     return board
-
-
-def _board_links(runner: AgentWorkflowRunner) -> StateRef[BoardLinks]:
-    links = runner._states.get(BOARD_LINKS_STATE)
-    if links is None:
-        links = StateRef(BOARD_LINKS_STATE, BoardLinks())
-        runner._register_kit_state(links)
-        runner._stay_open_while(lambda: any(link.waits for link in links.current.boards.values()))
-    if not isinstance(links.current, BoardLinks):
-        raise ValueError(
-            f"the agent already has a state {BOARD_LINKS_STATE!r}; that name is Agent Kit's own"
-        )
-    return links
 
 
 def _notification_handler(runner: AgentWorkflowRunner, on_event: Callable[..., Any]) -> str:

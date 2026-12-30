@@ -3121,16 +3121,6 @@ class AgentWorkflowRunner:
             self._states[state_id] = ref
             self._publish_state_event(ref._attach(self._publish_state_event))
 
-    def _register_kit_state(self, ref: StateRef[Any]) -> None:
-        """Publish a state Agent Kit itself keeps for the agent, as one the agent declared."""
-        if ref.state_id in self._states:
-            raise ValueError(
-                f"the agent already has a state {ref.state_id!r}; that name is reserved for "
-                f"Agent Kit's own"
-            )
-        self._states[ref.state_id] = ref
-        self._publish_state_event(ref._attach(self._publish_state_event))
-
     def _publish_state_event(self, event: StateEvent) -> None:
         """Translate a state-layer event into a stream payload and publish it.
 

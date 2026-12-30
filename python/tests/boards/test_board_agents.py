@@ -55,7 +55,6 @@ with workflow.unsafe.imports_passed_through():
     )
     from temporal_agent_kit.boards.core import CODE, Boards
     from temporal_agent_kit.boards.fold import WaitState
-    from temporal_agent_kit.boards.links import BoardLink, BoardLinks
     from temporal_agent_kit.boards.models import CallbackSpec
     from temporal_agent_kit.boards.operations import RegisteredWait, notifier_workflow_id
     from temporal_agent_kit.boards.store import CallbackState, EventQuery
@@ -63,7 +62,6 @@ with workflow.unsafe.imports_passed_through():
     from temporal_agent_kit.boards.worker import serve_boards
     from temporal_agent_kit.event_export import NullEventSink
     from temporal_agent_kit.plugin import AgentKitPlugin
-    from temporal_agent_kit.state import StateRef
 
 LIMIT = 45
 
@@ -367,10 +365,7 @@ async def test_a_notification_that_beats_its_request_leaves_nothing_outstanding(
     monkeypatch: pytest.MonkeyPatch,
 ):
     callback = CallbackSpec(handler="on_board", filter=BoardFilter.for_me())
-    links = StateRef("board_links", BoardLinks(boards={"b": BoardLink()}))
-    board = Board(
-        cast("Any", None), links, "b", identity="agent", callback=callback, retention=None
-    )
+    board = Board(cast("Any", None), "b", identity="agent", callback=callback, retention=None)
 
     async def register(*args: Any, **kwargs: Any) -> RegisteredWait:
         item = NotificationItem(reason=NotificationReason.WAIT_TIMED_OUT, wait_id="w1")
@@ -380,7 +375,7 @@ async def test_a_notification_that_beats_its_request_leaves_nothing_outstanding(
 
     monkeypatch.setattr(board, "_register", register)
     await board._notify(BoardFilter(), after=None, timeout=None)
-    assert list(links.current.boards["b"].waits) == []
+    assert not board._asked
 
 
 async def test_mentions_reach_an_idle_agent_even_from_before_it_joined():

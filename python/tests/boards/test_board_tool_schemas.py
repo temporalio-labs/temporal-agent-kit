@@ -39,9 +39,7 @@ def key(request: pytest.FixtureRequest) -> str | None:
 @pytest.fixture
 def tools(key: str | None) -> list[Callable[..., Awaitable[Any]]]:
     callback = CallbackSpec(handler="on_board", filter=BoardFilter.for_me())
-    board = Board(
-        MagicMock(), MagicMock(), "board", identity="agent", callback=callback, retention=None
-    )
+    board = Board(MagicMock(), "board", identity="agent", callback=callback, retention=None)
     return board.toolset(key=key, can_close=True)
 
 

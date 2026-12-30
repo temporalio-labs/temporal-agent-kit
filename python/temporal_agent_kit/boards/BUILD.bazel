@@ -97,15 +97,8 @@ py_library(
 
 py_library(
     name = "links",
-    srcs = ["links.py"],
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
-    deps = [
-        ":models",
-        "//python/temporal_agent_kit/state:__init__",
-        "@pypi//pydantic",
-        "@pypi//temporalio",
-    ],
 )
 
 py_library(
@@ -190,12 +183,11 @@ py_library(
     imports = ["../.."],
     visibility = ["//python:__subpackages__"],
     deps = [
-        ":links",
         ":models",
         ":operations",
+        ":seen",
         "//python/temporal_agent_kit:agent_workflow",
         "//python/temporal_agent_kit/agent_protocol:__init__",
-        "//python/temporal_agent_kit/state:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],
@@ -211,6 +203,18 @@ py_library(
         ":notifier",
         ":store",
         "//python/temporal_agent_kit/web:task_queue_status",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "seen",
+    srcs = ["seen.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":models",
+        "@pypi//pydantic",
         "@pypi//temporalio",
     ],
 )
