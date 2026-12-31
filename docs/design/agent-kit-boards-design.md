@@ -50,7 +50,7 @@ Agents call board activities on their own worker, which alone holds the store's 
 
 ## What boards build on
 
-Every piece of this design maps onto code already in `temporal-community/temporal-agent-kit` (checked at `6d186c7`, npm 0.9.0 / PyPI 0.17.0, plus the event export and metrics page merged since). The table names the precedent each piece follows.
+Every piece of this design maps onto code already in `temporalio-labs/temporal-agent-kit` (checked at `6d186c7`, npm 0.9.0 / PyPI 0.17.0, plus the event export and metrics page merged since). The table names the precedent each piece follows.
 
 | Board piece | Existing precedent | Where it lives |
 | --- | --- | --- |

@@ -13,7 +13,7 @@
     retired?: boolean;
   }
 
-  export const REPO = "https://github.com/temporal-community/temporal-agent-kit";
+  export const REPO = "https://github.com/temporalio-labs/temporal-agent-kit";
   export const RELEASES = `${REPO}/releases`;
 
   const REGISTRY = { python: "PyPI", typescript: "npm" };

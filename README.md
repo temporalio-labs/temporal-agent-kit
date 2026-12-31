@@ -9,7 +9,7 @@
 > **Experimental.** APIs change between releases. Pin versions and upgrade deliberately.
 
 [Demo video](https://www.youtube.com/watch?v=z3L41NvF6wE) ·
-[Releases](https://github.com/temporal-community/temporal-agent-kit/releases)
+[Releases](https://github.com/temporalio-labs/temporal-agent-kit/releases)
 
 An agent is a Temporal workflow. Agent Kit gives it typed messages, tools, streaming, and
 human interaction so you can focus on the agent's behavior.
@@ -196,7 +196,7 @@ one Agent Kit version and use the underlying Temporal/model SDK versions documen
 quickstart. Commit your dependency lockfile. Examples live in release checkouts, not in the SDK
 packages; the small `init` starters are bundled separately.
 
-Use the [release notes](https://github.com/temporal-community/temporal-agent-kit/releases)
+Use the [release notes](https://github.com/temporalio-labs/temporal-agent-kit/releases)
 when upgrading.
 
 <details>
