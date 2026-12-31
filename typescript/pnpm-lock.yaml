@@ -310,10 +310,10 @@ importers:
     dependencies:
       '@openai/agents-core':
         specifier: ~0.14.3
-        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       '@openai/agents-openai':
         specifier: ~0.14.3
-        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       '@temporalio/agent-kit':
         specifier: ^0.10.0
         version: link:../../packages/core
@@ -325,7 +325,7 @@ importers:
         version: 1.24.0
       '@temporalio/openai-agents':
         specifier: ^1.24.0
-        version: 1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(postcss@8.5.31)
+        version: 1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(postcss@8.5.31)
       '@temporalio/worker':
         specifier: ^1.24.0
         version: 1.24.0(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31)
@@ -334,7 +334,7 @@ importers:
         version: 1.24.0
       openai:
         specifier: ^6.46.0
-        version: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+        version: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
       zod:
         specifier: ^4.6.5
         version: 4.6.7
@@ -362,7 +362,7 @@ importers:
         version: 1.10.0
       '@strands-agents/sdk':
         specifier: ^1.24.0
-        version: 1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(zod@4.6.7)
+        version: 1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(zod@4.6.7)
       '@temporalio/agent-kit':
         specifier: ^0.10.0
         version: link:../../packages/core
@@ -380,7 +380,7 @@ importers:
         version: 1.24.0
       openai:
         specifier: ^6.46.0
-        version: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+        version: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
       zod:
         specifier: ^4.6.5
         version: 4.6.7
@@ -461,16 +461,16 @@ importers:
         version: 2.4.0
       '@openai/agents-core':
         specifier: ~0.14.3
-        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
       '@strands-agents/sdk':
         specifier: ^1.24.0
-        version: 1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(zod@4.6.7)
+        version: 1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(zod@4.6.7)
       '@temporalio/openai-agents':
         specifier: ^1.24.0
-        version: 1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(postcss@8.5.31)
+        version: 1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(postcss@8.5.31)
       '@types/node':
         specifier: ^22.20.4
         version: 22.20.4
@@ -596,10 +596,10 @@ importers:
         version: 2.4.0
       '@openai/agents-core':
         specifier: ~0.14.3
-        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       '@openai/agents-openai':
         specifier: ~0.14.3
-        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+        version: 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -608,7 +608,7 @@ importers:
         version: 1.0.0
       '@strands-agents/sdk':
         specifier: ^1.24.0
-        version: 1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(zod@4.6.7)
+        version: 1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(zod@4.6.7)
       '@temporalio/external-storage-s3':
         specifier: ^1.24.0
         version: 1.24.0
@@ -617,7 +617,7 @@ importers:
         version: 1.24.0(@aws-sdk/client-s3@3.1156.0)
       '@temporalio/openai-agents':
         specifier: ^1.24.0
-        version: 1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(postcss@8.5.31)
+        version: 1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(postcss@8.5.31)
       '@temporalio/testing':
         specifier: ^1.24.0
         version: 1.24.0(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31)
@@ -632,7 +632,7 @@ importers:
         version: 4.10.2
       openai:
         specifier: ^6.46.0
-        version: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+        version: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -3796,8 +3796,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4160,7 +4160,7 @@ snapshots:
       '@vladfrangu/async_event_emitter': 2.4.7
       discord-api-types: 0.38.55
       tslib: 2.8.1
-      ws: 8.23.1
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -4248,7 +4248,7 @@ snapshots:
       google-auth-library: 10.9.1(supports-color@8.1.1)
       p-retry: 4.6.2
       protobufjs: 7.6.6
-      ws: 8.23.1
+      ws: 8.23.4
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.1(supports-color@8.1.1)(zod@4.6.7)
     transitivePeerDependencies:
@@ -4476,10 +4476,10 @@ snapshots:
       - supports-color
     optional: true
 
-  '@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)':
+  '@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
-      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.1(supports-color@8.1.1)(zod@4.6.7)
       zod: 4.6.7
@@ -4491,11 +4491,11 @@ snapshots:
       - supports-color
       - ws
 
-  '@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)':
+  '@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
-      '@openai/agents-core': 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+      '@openai/agents-core': 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       debug: 4.4.3(supports-color@8.1.1)
-      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -4653,7 +4653,7 @@ snapshots:
       '@types/node': 22.20.4
       '@types/ws': 8.18.1
       eventemitter3: 5.0.4
-      ws: 8.23.1
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - debug
@@ -4726,7 +4726,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@strands-agents/sdk@1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(zod@4.6.7)':
+  '@strands-agents/sdk@1.24.0(@aws-sdk/client-s3@3.1156.0)(@google/genai@2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1))(@modelcontextprotocol/client@2.4.0)(@opentelemetry/api@1.10.0)(@smithy/types@4.20.0)(express@5.3.0(supports-color@8.1.1))(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@aws-sdk/client-bedrock-runtime': 3.1164.0
       '@modelcontextprotocol/client': 2.4.0
@@ -4742,7 +4742,7 @@ snapshots:
       '@google/genai': 2.31.0(@modelcontextprotocol/sdk@1.32.1(supports-color@8.1.1)(zod@4.6.7))(supports-color@8.1.1)
       '@smithy/types': 4.20.0
       express: 5.3.0(supports-color@8.1.1)
-      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
 
   '@svelte-put/shortcut@4.1.0(svelte@5.57.2)':
     dependencies:
@@ -4954,10 +4954,10 @@ snapshots:
       long: 5.3.2
       nexus-rpc: 0.0.3
 
-  '@temporalio/openai-agents@1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7))(postcss@8.5.31)':
+  '@temporalio/openai-agents@1.24.0(@openai/agents-core@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@openai/agents-openai@0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7))(@temporalio/client@1.24.0)(esbuild@0.28.2)(lightningcss@1.33.0)(openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7))(postcss@8.5.31)':
     dependencies:
-      '@openai/agents-core': 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
-      '@openai/agents-openai': 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.7)
+      '@openai/agents-core': 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
+      '@openai/agents-openai': 0.14.3(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@8.1.1)(ws@8.23.4)(zod@4.6.7)
       '@opentelemetry/api': 1.10.0
       '@temporalio/activity': 1.24.0
       '@temporalio/common': 1.24.0
@@ -4967,7 +4967,7 @@ snapshots:
       '@temporalio/workflow-streams': 1.24.0
       '@ungap/structured-clone': 1.4.0
       headers-polyfill: 4.0.3
-      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+      openai: 6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7)
       web-streams-polyfill: 4.3.0
     transitivePeerDependencies:
       - '@minify-html/node'
@@ -6030,7 +6030,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.23.1
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -6636,11 +6636,11 @@ snapshots:
       wrappy: 1.0.2
     optional: true
 
-  openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7):
+  openai@6.49.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(ws@8.23.4)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.88
       '@smithy/signature-v4': 5.7.4
-      ws: 8.23.1
+      ws: 8.23.4
       zod: 4.6.7
 
   p-finally@1.0.0: {}
@@ -7245,7 +7245,7 @@ snapshots:
   wrappy@1.0.2:
     optional: true
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   y18n@5.0.8: {}
 
