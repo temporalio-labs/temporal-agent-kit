@@ -174,3 +174,16 @@ def test_the_first_file_that_names_a_metrics_queue_sets_it_and_says_so(
     assert capsys.readouterr().err == ""
     assert named("a", "b") == "a"
     assert "'b' (1.toml)" in capsys.readouterr().err
+
+
+def test_a_registry_names_the_one_queue_boards_are_read_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TASK_QUEUE_PREFIX", "mine")
+    text = ENTRY + '\n[boards]\ntask_queue = "boards"\n'
+    jsonschema.validate(tomllib.loads(text), REGISTRY_SCHEMA)
+    loaded = load_registrations(_registry(tmp_path, text))
+    assert loaded.boards is not None and loaded.boards.task_queue == "boards"
+    assert loaded.metrics is None
+    view = registry_view(RegistrySnapshot(boards=loaded.boards))
+    assert (view.boards_task_queue, view.metrics_task_queue) == ("mine-boards", None)

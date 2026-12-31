@@ -1100,3 +1100,96 @@ export type MetricsReport =
   | { status: "not_configured" }
   /** No worker on the registry's metrics task queue answered. */
   | { status: "no_worker"; task_queue: string };
+
+/* --- Boards ------------------------------------------------------------------------------- */
+
+/** Why there are no boards to show. */
+export type BoardsUnavailable =
+  /** The registry names no task queue to read them on. */
+  | { status: "not_configured" }
+  /** No worker on the registry's boards task queue answered. */
+  | { status: "no_worker"; task_queue: string }
+  /** The worker that answered has no board store. */
+  | { status: "no_store"; task_queue: string }
+  | { status: "unreadable"; error: string };
+
+export interface BoardListItem {
+  board_id: string;
+  open: boolean;
+  last_activity_at: string;
+  open_tasks: number;
+  members: number;
+}
+
+export interface BoardListReady {
+  status: "ready";
+  /** The most recently active first. */
+  boards: BoardListItem[];
+  more: boolean;
+}
+
+/** `GET /api/boards`. */
+export type BoardListAnswer = BoardListReady | BoardsUnavailable;
+
+export type BoardEventKind = "comment" | "label" | "task_ready" | "task_blocked" | "task_assigned" | "task_finished" | "board_closed";
+
+export interface BoardFilter {
+  task_id: string | null;
+  labels: Record<string, string>;
+  /** Null for every kind on the filter's task, or comments when it names none. */
+  kinds: BoardEventKind[] | null;
+}
+
+/** One entry of a board's log. */
+export type BoardEventBody =
+  | { type: "board_created" }
+  | { type: "board_closed"; reason: string | null }
+  | { type: "board_reopened"; reason: string | null }
+  | { type: "member_joined" }
+  | BoardTaskEventBody
+  /** The agent's turn waits for something, or with `notify` it is sent a message when it happens. */
+  | { type: "wait_started"; wait_id: string; filter: BoardFilter; notify: boolean }
+  | { type: "wait_resolved"; wait_id: string; event_seq: number }
+  | { type: "wait_expired"; wait_id: string; reason: "timed_out" | "replaced" | "agent_gone" };
+
+/** What happened to a task. */
+export type BoardTaskEventBody = { task_id: string } & (
+  | { type: "comment_posted"; comment_id: string; text: string }
+  | { type: "labels_changed"; changes: Record<string, { old: string | null; new: string | null }> }
+  | { type: "task_created"; title: string; description: string; needs: string[]; labels: Record<string, string> }
+  /** `waiting` when its new needs send it back to waiting. */
+  | { type: "task_updated"; title: string; description: string; needs: string[]; reason: string; waiting: boolean }
+  | { type: "task_ready" }
+  | { type: "task_blocked"; blocked_by: string }
+  /** Claimed, handed to another agent, or put back for anyone to claim. */
+  | { type: "task_assigned"; previous: string | null; assignee: string | null }
+  | { type: "task_canceled"; reason: string | null }
+  | { type: "task_finished"; outcome: "done" | "failed"; summary: string }
+);
+
+export interface BoardEvent<Body = BoardEventBody> {
+  /** Its place in the log, from 1. */
+  seq: number;
+  ts: string;
+  /** Who made the change: an agent, the developer's code, or the board itself. */
+  source: "agent" | "code" | "system";
+  identity: string;
+  /** Set exactly when `source` is `agent`. */
+  agent: { agent_type: string; workflow_id: string; parent_workflow_id: string | null } | null;
+  body: Body;
+}
+
+/** A stretch of a board's log, oldest first. */
+export interface BoardEventsReady {
+  status: "ready";
+  board_id: string;
+  /** Tells a board from a later one with the same ID. */
+  created_at: string;
+  /** When the log was read, on the worker's clock. */
+  as_of: string;
+  events: BoardEvent[];
+  more: boolean;
+}
+
+/** `GET /api/boards/{board_id}/events`. */
+export type BoardEventsAnswer = BoardEventsReady | { status: "not_found"; board_id: string } | BoardsUnavailable;

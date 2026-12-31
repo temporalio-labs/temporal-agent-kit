@@ -139,6 +139,20 @@
       "title": "RegisteredAgent",
       "type": "object"
     },
+    "RegisteredBoards": {
+      "description": "Where the deployment's boards are read.",
+      "properties": {
+        "task_queue": {
+          "title": "Task Queue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_queue"
+      ],
+      "title": "RegisteredBoards",
+      "type": "object"
+    },
     "RegisteredEvalSuite": {
       "description": "One eval suite in the registry, as it was registered.",
       "properties": {
@@ -224,7 +238,7 @@
       "type": "object"
     },
     "RegistrySnapshot": {
-      "description": "The whole registry: every agent type and every eval suite, each by key, and where the\ndeployment's metrics are read.",
+      "description": "The whole registry: every agent type and every eval suite, each by key, and where the\ndeployment's metrics and boards are read.",
       "properties": {
         "agents": {
           "additionalProperties": {
@@ -250,12 +264,24 @@
             }
           ],
           "default": null
+        },
+        "boards": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegisteredBoards"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "agents",
         "eval_suites",
-        "metrics"
+        "metrics",
+        "boards"
       ],
       "title": "RegistrySnapshot",
       "type": "object"

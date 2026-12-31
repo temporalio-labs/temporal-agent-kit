@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>City map</title>
+<style>
+  :root { color-scheme: dark; --paper: #16171c; --line: #2c2e37; --text: #ecebe6; --quiet: #9a9ba6; --accent: #8b8cff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--paper); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
+  header, footer { display: flex; align-items: center; gap: 16px; padding: 14px 24px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  select, button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
+  select { max-width: 240px; } option { color: #000; }
+  button { cursor: pointer; } button:hover { border-color: var(--quiet); }
+  main { min-height: 0; display: grid; place-items: center; padding: 0 24px; container-type: size; }
+  #map { --ratio: calc(var(--cols) / var(--rows)); width: min(100cqw, calc(100cqh * var(--ratio))); aspect-ratio: var(--ratio); display: grid; grid-template: repeat(var(--rows), 1fr) / repeat(var(--cols), 1fr); background: #202128; border-radius: 6px; overflow: hidden; box-shadow: 0 20px 60px #0008; }
+  .tile { position: relative; min-width: 0; min-height: 0; }
+  .tile.blank { box-shadow: inset 0 0 0 1px var(--line); }
+  .tile img { position: absolute; inset: 0; width: 100%; height: 100%; animation: in 0.7s ease-out; }
+  .tile b { position: absolute; left: 10px; top: 10px; padding: 3px 9px; border-radius: 99px; background: #16171ce0; font-size: 13px; font-weight: 500; opacity: 0; transition: opacity 0.4s; }
+  .tile.fresh b { opacity: 1; } .tile.fresh::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--accent); }
+  @keyframes in { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .tile img { animation: none; } }
+  #said { width: 270px; color: var(--quiet); text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  input[type="range"] { flex: 1; accent-color: var(--accent); }
+  p { color: var(--quiet); }
+</style>
+<header><h1 id="title">City map</h1><select id="cities" aria-label="City" hidden></select></header>
+<main><p id="empty">No map yet. Ask the City Map Planner for a city.</p><div id="map" hidden></div></main>
+<footer>
+  <button id="play">Play</button>
+  <input id="at" type="range" min="0" max="0" value="0" aria-label="Drawing" />
+  <span id="said" role="status"></span>
+</footer>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const [title, cities, empty, map, play, at, said] = ["title", "cities", "empty", "map", "play", "at", "said"].map($);
+  const STEP_MS = 900;
+  let picked = new URLSearchParams(location.search).get("city");
+  let city = null;
+  let open = null;
+  let shown = 0;
+  let following = true;
+  let timer = null;
+
+  const get = async (path) => {
+    const answer = await fetch(path);
+    if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
+    return answer.json();
+  };
+
+  function layOut() {
+    document.title = title.textContent = city.title;
+    map.style.setProperty("--rows", city.rows);
+    map.style.setProperty("--cols", city.cols);
+    map.replaceChildren(...Array.from({ length: city.rows * city.cols }, () => {
+      const tile = document.createElement("div");
+      tile.className = "tile blank";
+      tile.append(document.createElement("b"));
+      return tile;
+    }));
+    empty.hidden = true;
+    map.hidden = false;
+  }
+
+  function draw() {
+    const { drawings, cols } = city;
+    at.max = drawings.length;
+    at.value = shown;
+    const last = drawings[shown - 1];
+    const latest = new Map(drawings.slice(0, shown).map((drawing) => [drawing.row * cols + drawing.col, drawing]));
+    [...map.children].forEach((tile, i) => {
+      const drawing = latest.get(i);
+      if (tile.dataset.key !== (drawing?.key ?? "")) {
+        tile.dataset.key = drawing?.key ?? "";
+        const before = [...tile.querySelectorAll("img")];
+        if (drawing) {
+          const image = new Image();
+          image.alt = `Row ${drawing.row + 1}, column ${drawing.col + 1}, drawn by ${drawing.artist}`;
+          image.src = `api/cities/${encodeURIComponent(open)}/${drawing.key}.svg`;
+          /* The drawing before it stays underneath while it fades in. */
+          image.onanimationend = () => before.forEach((old) => old.remove());
+          image.onerror = () => image.remove();
+          tile.insertBefore(image, tile.lastElementChild);
+        } else before.forEach((old) => old.remove());
+      }
+      tile.classList.toggle("blank", !drawing);
+      tile.classList.toggle("fresh", drawing !== undefined && drawing === last);
+      if (drawing) tile.lastElementChild.textContent = drawing.artist;
+    });
+    const again = last && drawings.slice(0, shown - 1).some((d) => d.row === last.row && d.col === last.col);
+    said.textContent = last ? `${last.artist} ${again ? "redrew" : "drew"} r${last.row}c${last.col} · ${shown}/${drawings.length}` : "Nothing drawn yet";
+    play.textContent = timer ? "Pause" : "Play";
+  }
+
+  function goTo(index) {
+    shown = Math.max(0, Math.min(index, city.drawings.length));
+    following = shown === city.drawings.length;
+    if (following) stop();
+    draw();
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+  }
+
+  async function refresh() {
+    const list = await get("api/cities");
+    const id = picked ?? list[0]?.id;
+    cities.hidden = list.length < 2;
+    if (cities.childElementCount !== list.length) cities.replaceChildren(...list.map((each) => new Option(each.title, each.id)));
+    if (!id) return;
+    const read = await get(`api/cities/${encodeURIComponent(id)}`);
+    if (picked !== null && picked !== id) return;
+    const changed = id !== open || read.rows !== city.rows || read.cols !== city.cols || read.title !== city.title;
+    city = read;
+    if (changed) {
+      stop();
+      following = true;
+      open = id;
+      cities.value = id;
+      layOut();
+    }
+    if (following) shown = city.drawings.length;
+    draw();
+  }
+
+  at.oninput = () => { stop(); if (city) goTo(Number(at.value)); };
+  play.onclick = () => {
+    if (!city?.drawings.length) return;
+    if (timer) stop();
+    else {
+      timer = setInterval(() => goTo(shown + 1), STEP_MS);
+      if (shown === city.drawings.length) { shown = 0; following = false; }
+    }
+    draw();
+  };
+  cities.onchange = () => { picked = cities.value; void poll(); };
+
+  let next = null;
+  async function poll() {
+    clearTimeout(next);
+    try { await refresh(); } catch (error) { said.textContent = error.message; }
+    next = setTimeout(poll, 1000);
+  }
+  void poll();
+</script>
+</html>

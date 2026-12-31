@@ -1,4 +1,6 @@
 import type {
+  BoardEventsAnswer,
+  BoardListAnswer,
   CallbackResultRequest,
   CallbackResultResponse,
   AgentInterfaceFunction,
@@ -105,4 +107,8 @@ export interface AgentApi {
   stopExperiment(workflowId: WorkflowId, reason: string | null): Promise<StopExperimentAck>;
   /** Deployment metrics over `window`, read from its event sink by a worker on the registry's metrics task queue. */
   metrics(window: MetricsWindow): Promise<MetricsReport>;
+  /** The `limit` most recently active boards, read from their store by a worker on the registry's boards task queue. */
+  boards(limit: number): Promise<BoardListAnswer>;
+  /** What happened on a board after the event numbered `after`, a page at a time. */
+  boardEvents(boardId: string, after: number): Promise<BoardEventsAnswer>;
 }

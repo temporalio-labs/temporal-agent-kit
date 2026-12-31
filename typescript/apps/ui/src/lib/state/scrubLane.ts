@@ -12,7 +12,14 @@
  * against the same scale for the same reason.
  */
 
-import type { ReplayMarker } from "./replayLog";
+import type { ReplayLogRow, ReplayMarker } from "./replayLog";
+
+/** One event the lane can stand on: a run's log row, or a change to a board. */
+export type TransportEvent = Pick<ReplayLogRow, "index" | "timestamp" | "label" | "tone"> &
+  Partial<Omit<ReplayLogRow, "event">> & { event: string };
+
+/** A mark on the lane. Only a run's has a turn. */
+export type TransportCue = Omit<ReplayMarker, "turnNumber"> & { turnNumber?: number };
 
 /** A turn's first event, which is where its chapter begins. */
 export interface TurnMark {
@@ -59,7 +66,7 @@ export function laneReading(viewIndex: number, scale: number): number {
  * The cues with somewhere to sit. The lane does not clip, so a mark past a held
  * scale would ride out over the readout; it comes back when the scale does.
  */
-export function laneCues(markers: ReplayMarker[], scale: number): ReplayMarker[] {
+export function laneCues(markers: TransportCue[], scale: number): TransportCue[] {
   return markers.filter((marker) => marker.index <= scale);
 }
 

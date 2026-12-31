@@ -27,16 +27,18 @@ describe("the console with no session open", () => {
      no session open, so every behavior and every fix reaches both. A fixed stack only hides
      close and pin. */
   it("draws the home panes on the session desk's own rail, drawer and transport row", () => {
-    assert.match(app, /const deskStack = \$derived\(home \? homeStack : atEvalsHome \? evalsHomeStack : atExperiments \? experimentsStack : atEvals \? evalsStack : atMetrics \? metricsStack : listing \? vacantStack : stack\);/);
-    assert.match(app, /const deskDrawer = \$derived\(home \? homeDrawer : atEvalsHome \? evalsHomeDrawer : atExperiments \? experimentsDrawer : atEvals \? evalsDrawer : atMetrics \? metricsDrawer : listing \? vacantDrawer : drawer\);/);
+    assert.match(app, /const deskStack = \$derived\(home \? homeStack : atEvalsHome \? evalsHomeStack : atExperiments \? experimentsStack : atEvals \? evalsStack : atBoards \? boardsStack : atMetrics \? metricsStack : listing \? vacantStack : stack\);/);
+    assert.match(app, /const deskDrawer = \$derived\(home \? homeDrawer : atEvalsHome \? evalsHomeDrawer : atExperiments \? experimentsDrawer : atEvals \? evalsDrawer : atBoards \? boardsDrawer : atMetrics \? metricsDrawer : listing \? vacantDrawer : drawer\);/);
     assert.match(app, /<PaneRail\s+bind:this=\{rail\}\s+stack=\{deskStack\}/);
     assert.match(app, /\{#if deskDrawer\.groups\.length > 0\}\s*<section class="drawer"[\s\S]*?stack=\{deskDrawer\}/);
     assert.equal(app.match(/^\s*<PaneRail$/gm)?.length, 2, "one rail and one drawer, whichever desk is up");
     assert.match(
       app,
-      /\{#if listing\}[\s\S]*?<HomeView part="status" \{\.\.\.homeProps\} \{drawerOpen\} onToggleDrawer=\{deskDrawer\.groups\.length > 0 \? toggleDrawer : undefined\} \/>\s*\{:else\}\s*<StepController/,
+      /\{:else if listing\}[\s\S]*?<HomeView part="status" \{\.\.\.homeProps\} \{drawerOpen\} onToggleDrawer=\{deskDrawer\.groups\.length > 0 \? toggleDrawer : undefined\} \/>\s*\{:else\}\s*<StepController/,
       "the status line stands in the transport's row and carries its drawer switch"
     );
+    assert.match(app, /\{#if boardReplay\}\s*<StepController\s[^>]*total=\{boards\.total\}/, "a board's log is stepped through on the same transport");
+    assert.match(app, /get run\(\) \{\s*return atBoards \? boards : run;/, "and with the same keys");
     for (const use of ["drawerOpen = $derived(deskDrawer", "const holding = deskDrawer.groups", "deskDrawer.foldAll(", "deskStack.exitBleed()", "class:has-drawer={deskDrawer"]) {
       assert.ok(app.includes(use), `the drawer logic reads the desk on screen: ${use}`);
     }
@@ -204,7 +206,7 @@ describe("the console with no session open", () => {
      shortcuts, and a Temporal link to "unknown-session". */
   it("strips the header to what applies before a session starts", () => {
     assert.match(app, /<PaneMinimap[\s\S]*?canLaunch=\{!listing\}/);
-    assert.match(app, /\{#snippet trail\(\)\}[\s\S]*?\{#if !listing\}\s*<button[\s\S]*?Replay keyboard shortcuts/);
+    assert.match(app, /\{#snippet trail\(\)\}[\s\S]*?\{#if !listing \|\| boardReplay\}\s*<button[\s\S]*?Replay keyboard shortcuts/);
     assert.doesNotMatch(app, /sessionId=\{run\.runInfo\.sessionId\}\s*connecting/, "the header and list must not be handed the placeholder id");
     const minimap = readFileSync(new URL("../src/lib/panes/PaneMinimap.svelte", import.meta.url), "utf8");
     assert.match(minimap, /<div class="minimap-trail">\s*<div\s+class="ticks"/, "the pane map is drawn for every desk");

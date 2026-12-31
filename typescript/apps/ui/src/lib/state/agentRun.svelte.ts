@@ -152,7 +152,7 @@ export interface MessageTarget {
   closed: boolean;
 }
 
-const basePlaybackDelayMs = 700;
+export const basePlaybackDelayMs = 700;
 /**
  * How long a finished tool stays on the focus canvas before it goes.
  *

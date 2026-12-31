@@ -1,3 +1,4 @@
+load("//bazel:binary.bzl", "agent_kit_module_binary")
 load("//bazel:pytest.bzl", "agent_kit_pytest_test")
 
 agent_kit_pytest_test(
@@ -66,5 +67,20 @@ agent_kit_pytest_test(
         "//python/temporal_agent_kit/code_mode:stubs",
         "//python/tests:conftest",
         "@pypi//pytest",
+    ],
+)
+
+agent_kit_module_binary(
+    name = "fold_golden",
+    srcs = ["fold_golden.py"],
+    imports = ["../.."],
+    visibility = [
+        "//conformance/boards:__pkg__",
+        "//python:__subpackages__",
+    ],
+    deps = [
+        "//python/temporal_agent_kit/boards:fold",
+        "//python/temporal_agent_kit/boards:models",
+        "//python/temporal_agent_kit/boards:views",
     ],
 )

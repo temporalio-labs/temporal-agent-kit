@@ -1,0 +1,150 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel:agents.bzl", "agent_kit_agent", "agent_kit_agent_registry")
+load("//bazel:binary.bzl", "agent_kit_module_binary")
+
+agent_kit_agent(
+    name = "CityMapPlanner",
+    agent = "examples.city_map.workflow:CityMapPlannerWorkflow",
+    description = """
+Leads a crew of agents that draws an illustrated map of a city together, each a tile of it. Name a
+city, real or made up, and watch the board and the map fill in.""",
+    key = "12-city-map",
+    label = "City Map Planner",
+    task_queue = "city-map",
+    deps = [":workflow"],
+)
+
+agent_kit_agent(
+    name = "CityMapArtist",
+    agent = "examples.city_map.workflow:CityMapArtistWorkflow",
+    description = """
+An artist or the critic of a city map's crew. The City Map Planner starts them.""",
+    key = "12-city-map-artist",
+    label = "City Map Artist",
+    task_queue = "city-map",
+    deps = [":workflow"],
+)
+
+# agents.toml and its agents' schema documents. `bazel test` fails when one is out of date;
+# `bazel run //python/examples/city_map:agents_update` rewrites them.
+agent_kit_agent_registry(
+    name = "agents",
+    srcs = [
+        "CityMapArtist.schema.json",
+        "CityMapPlanner.schema.json",
+        "agents.toml",
+    ],
+    agents = [
+        ":CityMapArtist",
+        ":CityMapPlanner",
+    ],
+    boards_task_queue = "city-map",
+    metrics_task_queue = "city-map",
+)
+
+py_library(
+    name = "art",
+    srcs = ["art.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "@pypi//pydantic",
+        "@pypi//resvg_py",
+    ],
+)
+
+py_library(
+    name = "gallery",
+    srcs = ["gallery.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":art",
+        "@pypi//pydantic",
+    ],
+)
+
+py_library(
+    name = "page",
+    srcs = ["page.py"],
+    data = ["page.html"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":art",
+        ":gallery",
+        "@pypi//fastapi",
+    ],
+)
+
+py_library(
+    name = "prompts",
+    srcs = ["prompts.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [":art"],
+)
+
+py_library(
+    name = "tools",
+    srcs = ["tools.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":art",
+        ":gallery",
+        "//python/temporal_agent_kit:agent",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/boards:models",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+agent_kit_module_binary(
+    name = "worker",
+    srcs = ["worker.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":tools",
+        ":workflow",
+        "//python/temporal_agent_kit:plugin",
+        "//python/temporal_agent_kit/ai_sdks/google_genai_plugin:__init__",
+        "//python/temporal_agent_kit/boards:__init__",
+        "//python/temporal_agent_kit/utils:task_queue",
+        "@pypi//google_genai",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "workflow",
+    srcs = ["workflow.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":prompts",
+        ":tools",
+        "//python/temporal_agent_kit:agent",
+        "//python/temporal_agent_kit:agent_workflow",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/ai_sdks/google_genai_plugin:__init__",
+        "//python/temporal_agent_kit/boards:__init__",
+        "@pypi//google_genai",
+        "@pypi//pydantic_core",
+        "@pypi//temporalio",
+    ],
+)
+
+agent_kit_module_binary(
+    name = "serve_page",
+    srcs = ["serve_page.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":gallery",
+        ":page",
+        "@pypi//uvicorn",
+    ],
+)

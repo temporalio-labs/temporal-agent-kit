@@ -16,7 +16,11 @@ from temporal_agent_kit.web.memory_registry_store import (
     in_memory_registry_store,
 )
 from temporal_agent_kit.web.registry_changes import RegistryConflict
-from temporal_agent_kit.web.registry_store import RegisteredMetrics, RegistrySnapshot
+from temporal_agent_kit.web.registry_store import (
+    RegisteredBoards,
+    RegisteredMetrics,
+    RegistrySnapshot,
+)
 from temporal_agent_kit.web.sessions import Session
 from temporal_agent_kit.web.task_queue_status import RegistryWorkers
 
@@ -255,6 +259,7 @@ async def test_startup_registrations_are_in_the_registry_once_the_app_starts(
         registrations=Registrations(
             agents=[AgentRegistration.model_validate(_registration(schema=SCHEMA))],
             metrics=RegisteredMetrics(task_queue="metrics"),
+            boards=RegisteredBoards(task_queue="boards"),
         ),
     )
 
@@ -264,6 +269,7 @@ async def test_startup_registrations_are_in_the_registry_once_the_app_starts(
     assert list(stored.snapshot.agents) == ["briefed"]
     assert stored.snapshot.agents["briefed"].start is not None
     assert stored.snapshot.metrics == RegisteredMetrics(task_queue="metrics")
+    assert stored.snapshot.boards == RegisteredBoards(task_queue="boards")
 
 
 def test_startup_registrations_the_rules_refuse_fail_before_the_app_is_built() -> None:

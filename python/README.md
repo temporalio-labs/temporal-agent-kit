@@ -252,6 +252,9 @@ schema = "MyAgent.schema.json"   # optional; see below
 
 [metrics]                        # optional: the task queue the console reads its metrics on
 task_queue = "my-agent-task-queue"
+
+[boards]                         # optional: the task queue the console reads boards on
+task_queue = "my-agent-task-queue"
 ```
 
 `schema` is the agent's schema document, relative to the registry, which the

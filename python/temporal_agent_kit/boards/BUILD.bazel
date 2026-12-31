@@ -196,6 +196,7 @@ py_library(
         ":activities",
         ":notifier",
         ":store",
+        ":views",
         "//python/temporal_agent_kit/web:task_queue_status",
         "@pypi//temporalio",
     ],
@@ -208,6 +209,19 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         ":models",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "views",
+    srcs = ["views.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":models",
+        ":store",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

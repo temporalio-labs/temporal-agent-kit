@@ -49,6 +49,22 @@
       "title": "AgentRegistryEntry",
       "type": "object"
     },
+    "BoardsRegistryEntry": {
+      "description": "The ``[boards]`` table of an ``agents.toml`` registry: where the console reads the\ndeployment's boards.",
+      "properties": {
+        "task_queue": {
+          "description": "The task queue whose workers read the boards from the store their AgentKitPlugin was given. An agent's own queue will do.",
+          "minLength": 1,
+          "title": "Task Queue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_queue"
+      ],
+      "title": "BoardsRegistryEntry",
+      "type": "object"
+    },
     "EvalSuiteRegistryEntry": {
       "description": "One ``[[eval_suites]]`` entry of an ``agents.toml`` registry: an eval suite to run.",
       "properties": {
@@ -158,6 +174,10 @@
     "metrics": {
       "$ref": "#/$defs/MetricsRegistryEntry",
       "title": "Metrics"
+    },
+    "boards": {
+      "$ref": "#/$defs/BoardsRegistryEntry",
+      "title": "Boards"
     }
   },
   "title": "AgentRegistryFile",

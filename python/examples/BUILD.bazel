@@ -13,7 +13,7 @@ EXAMPLES = [
     "auto_mode",
     "code_mode_memory",
     "tictactoe",
-    "boards_team",
+    "city_map",
     "agent_dag",
 ]
 
@@ -27,7 +27,10 @@ agent_kit_dev(
     cli = "//python/temporal_agent_kit/web:cli",
     examples = EXAMPLES,
     server = True,
-    uis = {"agent_dag": "//python/examples/agent_dag/ui:studio"},
+    uis = {
+        "agent_dag": "//python/examples/agent_dag/ui:studio",
+        "city_map": "//python/examples/city_map:serve_page",
+    },
     workers = True,
 )
 

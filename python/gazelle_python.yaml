@@ -147,6 +147,7 @@ manifest:
     regex: regex
     requests: requests
     responses: responses
+    resvg_py: resvg_py
     rfc3339_validator: rfc3339_validator
     rich: rich
     rich_toolkit: rich_toolkit

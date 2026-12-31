@@ -7,9 +7,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -31,6 +32,7 @@ from temporal_agent_kit.agent_client import (
     ToolApprovalError,
 )
 from temporal_agent_kit.agent_protocol import AgentEvent, AgentStatus
+from temporal_agent_kit.boards.views import MAX_BOARDS
 from temporal_agent_kit.evals import ExperimentEvent, StopExperimentRequest
 from temporal_agent_kit.event_export.metrics import MetricsWindow
 from temporal_agent_kit.plugin import AgentKitPlugin
@@ -39,6 +41,12 @@ from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
 from temporal_agent_kit.web.agent_starts import (
     InvalidStartData,
     validated_start_data,
+)
+from temporal_agent_kit.web.board_view import (
+    BoardEventsAnswer,
+    BoardListAnswer,
+    list_boards,
+    view_events,
 )
 from temporal_agent_kit.web.evals import (
     EvalSuiteRetired,
@@ -248,7 +256,7 @@ def create_agent_kit_app(
 
         async with registry_store(app.state.temporal) as store:
             app.state.registry_store = store
-            if startup_agents or startup_suites or startup.metrics:
+            if startup_agents or startup_suites or startup.metrics or startup.boards:
                 await change_registry(store, register_at_startup)
             yield
 
@@ -259,9 +267,10 @@ def create_agent_kit_app(
 
     def register_at_startup(snapshot: RegistrySnapshot) -> RegistrySnapshot:
         snapshot = registered_eval_suites(registered(snapshot, startup_agents), startup_suites)
-        if startup.metrics is None:
-            return snapshot
-        return snapshot.model_copy(update={"metrics": startup.metrics})
+        read_on = {"metrics": startup.metrics, "boards": startup.boards}
+        return snapshot.model_copy(
+            update={what: queue for what, queue in read_on.items() if queue is not None}
+        )
 
     register_at_startup(RegistrySnapshot())
 
@@ -571,6 +580,33 @@ def create_agent_kit_app(
         answer = await read_metrics(app.state.temporal, task_queue, window)
         return JSONResponse(
             content=_METRICS_ANSWER.dump_python(answer, mode="json"),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/boards")
+    async def boards_route(limit: int = Query(100, ge=1, le=MAX_BOARDS)):
+        """The deployment's boards, the most recently active first. A worker on the registry's
+        boards task queue reads them from its store; otherwise the answer's ``status`` says why
+        there are none."""
+        task_queue = (await current_registry()).boards_task_queue
+        answer = await list_boards(app.state.temporal, task_queue, limit=limit)
+        return JSONResponse(
+            content=_BOARD_LIST_ANSWER.dump_python(answer, mode="json"),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    # A board's id is any text its developer chose, slashes included.
+    @app.get("/api/boards/{board_id:path}/events")
+    async def board_events_route(
+        board_id: Annotated[str, PathParam(min_length=1, max_length=128)],
+        after: int = Query(0, ge=0),
+    ):
+        """What happened on one board, oldest first, a page at a time. Pass the last ``seq`` you
+        have as ``after`` for what follows it, now if ``more`` is true or later to keep up."""
+        task_queue = (await current_registry()).boards_task_queue
+        answer = await view_events(app.state.temporal, task_queue, board_id, after=after)
+        return JSONResponse(
+            content=_BOARD_EVENTS_ANSWER.dump_python(answer, mode="json"),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -905,6 +941,8 @@ def create_agent_kit_app(
 
 
 _METRICS_ANSWER: TypeAdapter[MetricsAnswer] = TypeAdapter(MetricsAnswer)
+_BOARD_LIST_ANSWER: TypeAdapter[BoardListAnswer] = TypeAdapter(BoardListAnswer)
+_BOARD_EVENTS_ANSWER: TypeAdapter[BoardEventsAnswer] = TypeAdapter(BoardEventsAnswer)
 
 
 def _agent_content(agent: AgentDescriptor) -> dict[str, object]:

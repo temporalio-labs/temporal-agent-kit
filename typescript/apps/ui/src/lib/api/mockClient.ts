@@ -1,4 +1,6 @@
 import type {
+  BoardEventsAnswer,
+  BoardListAnswer,
   CallbackResultRequest,
   CallbackResultResponse,
   AgentInterfaceFunction,
@@ -38,6 +40,7 @@ import type {
   WorkflowId
 } from "./types";
 import type { AgentApi } from "./client";
+import { boardEventsFixture, boardListFixture } from "$lib/mock/boardsScenario";
 import { metricsFixture } from "$lib/mock/metricsScenario";
 import { frame, meta, realisticQaScenario, type MockScenario } from "$lib/mock/scenarios";
 
@@ -141,6 +144,7 @@ const MOCK_SESSIONS_PAGE_SIZE = 100;
 
 export class MockAgentApi implements AgentApi {
   #scenario: MockScenario;
+  readonly #openedAt = Date.now();
   #sessions: Session[];
   #agents: AgentDescriptor[];
   #registrations = new Map<string, AgentRegistration>();
@@ -468,5 +472,16 @@ export class MockAgentApi implements AgentApi {
   async metrics(window: MetricsWindow): Promise<MetricsReport> {
     await sleep(120);
     return this.#scenario.metrics ?? metricsFixture(window, Date.now() / 1000);
+  }
+
+  /* A made-up board with a task in every state. */
+  async boards(_limit: number): Promise<BoardListAnswer> {
+    await sleep(120);
+    return boardListFixture(Date.now());
+  }
+
+  async boardEvents(boardId: string, after: number): Promise<BoardEventsAnswer> {
+    await sleep(120);
+    return boardEventsFixture(boardId, after, this.#openedAt, Date.now());
   }
 }
