@@ -2,10 +2,11 @@
 # examples locally (see the README); built from the repo root:
 #   docker build -f python/examples/demo-catalog.DOCKERFILE .
 #
-# One image for every harness process: `cli serve`, each example's worker, and the agent_dag
-# studio page. The repo builds with Bazel, so this builds the targets once and
-# records each `bazel run` as a script under /app/bin (`--script_path`), which runs it later
-# without Bazel. The scripts point into Bazel's output base, so this stays a single stage. Pick a
+# One image for every harness process: `cli serve`, each example's worker, the agent_dag studio
+# page and the city_map page (which reads its worker's files, so run those two in one container).
+# The repo builds with Bazel, so this builds the targets once and records each `bazel run` as a
+# script under /app/bin (`--script_path`), which runs it later without Bazel. The scripts point
+# into Bazel's output base, so this stays a single stage. Pick a
 # program with the component's command, e.g.
 #   /app/bin/cli serve <agents.toml ...> --host 0.0.0.0 --port 8000
 #   /app/bin/py-openai_hello-worker
@@ -16,8 +17,8 @@
 #                       them, under one prefix. A crashable workspace sets it with
 #                       `crashable.taskQueueEnv: TASK_QUEUE_PREFIX`.
 # and per component:
-#   BASE_PATH        agent-dag-studio: serve the page under this path prefix (the catalog's
-#                    ingress does not strip it)
+#   BASE_PATH        agent-dag-studio, city-map-page: serve the page under this path prefix (the
+#                    catalog's ingress does not strip it)
 #   TEMPORAL_UI_URL  cli serve: the Temporal Web UI to link to, when it is neither Temporal
 #                    Cloud's nor a local dev server's
 FROM debian:bookworm-slim
@@ -39,14 +40,21 @@ COPY --chown=app . .
 RUN set -eu; \
     run() { bazel run --script_path="/app/bin/$1" "$2"; }; \
     run cli //python/temporal_agent_kit/web:cli; \
-    for ex in agent_dag code_mode_memory monty openai_hello pydantic_ai_hello; do \
+    for ex in agent_dag city_map code_mode_memory monty openai_hello pydantic_ai_hello; do \
       run "py-$ex-worker" "//python/examples/$ex:worker"; \
     done; \
     run ts-monty-worker //typescript/examples/monty:worker; \
     run ts-openai-hello-worker //typescript/examples/openai_hello:worker; \
     run agent-dag-studio //python/examples/agent_dag/ui:studio; \
+    run city-map-page //python/examples/city_map:serve_page; \
     bazel shutdown
 
-# The studio's page server binds loopback by default; in a container it has to listen on eth0.
+# Put a link to each page at the end of its agent's description, whatever that says: before the
+# closing quotes. The console shows it. The paths are the catalog's, so they are added here only.
+RUN cd python/examples \
+ && sed -i '/"DagBuilderAgent"/,$ s|\([^ ]\)"""$|\1 [Open the studio](/studio/)"""|' agent_dag/agents.toml \
+ && sed -i '/"CityMapPlanner"/,$ s|\([^ ]\)"""$|\1 [Open the map](/city-map/)"""|' city_map/agents.toml
+
+# The page servers bind loopback by default; in a container they have to listen on eth0.
 ENV HOST=0.0.0.0
 CMD ["/app/bin/cli", "--help"]
