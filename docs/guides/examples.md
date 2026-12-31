@@ -39,7 +39,7 @@ cp .env.example .env.local
 ```
 
 Set the creds for whichever agents you'll run: `OPENAI_API_KEY` (react_agent, openai_hello,
-pydantic_ai_hello, strands_hello, agent_dag), `GEMINI_API_KEY` (gemini_hello, monty, auto_mode,
+pydantic_ai_hello, strands_hello, boards_team, agent_dag), `GEMINI_API_KEY` (gemini_hello, monty, auto_mode,
 code_mode_memory), and/or `ANTHROPIC_API_KEY` (claude_agent_sdk_hello). The default committed
 `temporal.local.toml` profile points at a local Temporal dev server.
 
@@ -96,6 +96,7 @@ A few agents need extra setup or a client:
 | Travel agent (Jev Auto mode) | `GEMINI_API_KEY` **and** `TYPESAFE_API_KEY`; Monty with [auto mode](approvals.md#auto-mode--letting-code-or-a-model-decide) judging its gated calls ([readme](../../python/examples/auto_mode/README.md)); chat directly in the UI |
 | Code Mode Memory | `GEMINI_API_KEY`; long-term memory on the worker's disk, shared by sessions given the same `memory_dir` ([readme](../../python/examples/code_mode_memory/README.md)); chat directly in the UI |
 | Tic-Tac-Toe (TypeSafe) | `TYPESAFE_API_KEY`; no LLM — every move is a [TypeSafe](https://docs.typesafe.ai) System One judgment ([readme](../../python/examples/tictactoe/README.md)); send `new_game` then `play` in the UI, or `just tictactoe-play` for its board |
+| Boards Team | `OPENAI_API_KEY`; several sessions of one agent work together through a [board](boards.md) ([readme](../../python/examples/boards_team/README.md)); tell **Boards Team Starter** which agents to start |
 | Agent DAG Studio | `OPENAI_API_KEY`; an agent writes a Python flow of agents that Code Mode runs as subagents ([readme](../../python/examples/agent_dag/README.md)); use its studio at <http://127.0.0.1:5173>, which `just dev` starts (`just agent-dag-studio` beside a stack started another way) |
 
 An agent whose worker isn't running will accept a created session but never progress (it parks) —

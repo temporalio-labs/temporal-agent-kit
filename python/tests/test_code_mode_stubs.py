@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import enum
 import inspect
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
@@ -54,6 +54,7 @@ class Color(str, enum.Enum):
 
 class ScalarBag(BaseModel):
     created: datetime
+    elapsed: timedelta
     ref: UUID
     amount: Decimal
     blob: bytes
@@ -217,8 +218,9 @@ def test_json_scalar_types_render_as_str():
     async def f(bag: ScalarBag) -> str: ...
 
     src = render_type_check_stubs([f]).source
-    # datetime / UUID / Decimal / bytes all serialize to strings under model_dump(mode="json").
+    # All of these serialize to strings under model_dump(mode="json").
     assert "created: str" in src
+    assert "elapsed: str" in src
     assert "ref: str" in src
     assert "amount: str" in src
     assert "blob: str" in src

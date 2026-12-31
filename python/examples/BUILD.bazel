@@ -13,6 +13,7 @@ EXAMPLES = [
     "auto_mode",
     "code_mode_memory",
     "tictactoe",
+    "boards_team",
     "agent_dag",
 ]
 

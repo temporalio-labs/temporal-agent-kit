@@ -104,6 +104,7 @@ from temporal_agent_kit.agent_workflow import (
     tool_activity,
     tool_defn,
 )
+from temporal_agent_kit.boards.toolset import join_board
 from temporal_agent_kit.code_mode import (
     ActivityFileSystem,
     FileEntry,
@@ -160,6 +161,7 @@ __all__ = [
     "evaluator_defn",
     "eval_suite_defn",
     "init",
+    "join_board",
     "StateDecl",
     "SubagentToolPolicy",
     "state",

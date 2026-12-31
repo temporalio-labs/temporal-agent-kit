@@ -183,6 +183,7 @@ produce a conflict instead of being overwritten. See [coding-agent development](
 | Evaluate agent sessions | [Evals](docs/guides/evals.md) |
 | Human approval and auto mode | [Approvals](docs/guides/approvals.md) |
 | Code Mode, virtual files, and subagents | [Code Mode](docs/guides/code-mode.md) |
+| Agents that work together on a shared board | [Boards](docs/guides/boards.md) |
 | Typed application clients | [React / Svelte](docs/guides/client-ui.md) |
 | Embed the API/UI in your service | [Self-hosting](docs/api/hosting.md) |
 | Work on this repository | [Contributing](AGENTS.md) and [development](docs/internal/development.md) |

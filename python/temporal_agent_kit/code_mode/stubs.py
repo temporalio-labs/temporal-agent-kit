@@ -18,7 +18,7 @@ Type checking is only as good as the stubs, so fidelity is enforced, not approxi
 that cannot be rendered faithfully raises :class:`CodeModeStubError` (naming the tool and the
 offending parameter/field) rather than degrading to ``Any``. Result shapes reflect what a script
 actually observes — a tool's return value rendered with ``model_dump(mode="json")`` — so
-``datetime`` / ``UUID`` / ``Decimal`` / ``bytes`` become ``str``, enums become a ``Literal`` of
+``datetime`` / ``timedelta`` / ``UUID`` / ``Decimal`` / ``bytes`` become ``str``, enums become a ``Literal`` of
 their values, sets/tuples become lists, pydantic's ``JsonValue`` (arbitrary JSON, which has no
 stub form) becomes ``Any``, and a model field with a default becomes
 ``NotRequired`` (it is optional at the boundary, so a stub calling it required would reject
@@ -37,7 +37,7 @@ import inspect
 import sys
 import typing
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin
@@ -54,7 +54,7 @@ _PRIMITIVES: dict[type, str] = {str: "str", int: "int", float: "float", bool: "b
 
 # Types whose ``model_dump(mode="json")`` form is a plain string, so a script sees a ``str``.
 _JSON_STRING_TYPES: frozenset[type] = frozenset(
-    {datetime, date, time, UUID, Decimal, Path, bytes}
+    {datetime, date, time, timedelta, UUID, Decimal, Path, bytes}
 )
 
 
@@ -269,7 +269,7 @@ class _StubBuilder:
         raise CodeModeStubError(
             f"{ctx}: cannot represent type {tp!r} in Code Mode type-check stubs. Supported: "
             f"primitives, pydantic models, list/set/dict/tuple, unions/optionals, Literal, "
-            f"enums, and datetime/UUID/Decimal/bytes (rendered as str). Use one of these, or "
+            f"enums, and datetime/timedelta/UUID/Decimal/bytes (rendered as str). Use one of these, or "
             f"an explicit `Any`, in the tool's signature."
         )
 
@@ -313,8 +313,10 @@ class _StubBuilder:
         self._used_names.add(name)
         self._model_order.append(model)
 
+        # Pydantic has resolved the fields' types. Resolving them again would look their names up
+        # in the model's module, which the workflow sandbox may not have.
         try:
-            hints = typing.get_type_hints(model)
+            model.model_rebuild()
         except Exception as exc:  # unresolvable forward ref in the model's own annotations
             raise CodeModeStubError(
                 f"cannot resolve type hints for model {model.__name__!r}: {exc}"
@@ -322,8 +324,7 @@ class _StubBuilder:
 
         field_lines: list[str] = []
         for field_name, field_info in model.model_fields.items():
-            annotation = hints.get(field_name, field_info.annotation)
-            rendered = self._render_type(annotation, f"{model.__name__}.{field_name}")
+            rendered = self._render_type(field_info.annotation, f"{model.__name__}.{field_name}")
             # A field with a default is optional at the boundary — pydantic fills it in — so
             # the stub has to say so. Rendered as required, the type checker rejects a script
             # that leaves it out, which is a script the tool would have accepted: the stub

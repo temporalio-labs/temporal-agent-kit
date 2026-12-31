@@ -1140,6 +1140,7 @@ def _generated_run(
 
     async def run(self: Any, *args: Any) -> None:
         runner = _runner_of(self)
+        await runner._start()
         if setup_name is not None:
             await getattr(self, setup_name)()
         await runner.run(
@@ -1870,24 +1871,6 @@ class _WorkflowStatus:
         entry.result = result
         entry.error = error
 
-    def finalize_callback(
-        self, tool_id: str, *, closed: bool, timed_out: bool = False
-    ) -> _CallbackOutcome:
-        """Resolve the gate's wait into an outcome. If the entry is still PENDING the wait must
-        have woken on timeout or agent close — record it as a failure so the tool can raise."""
-        entry = self._callbacks[tool_id]
-        if entry.status is _CallbackStatus.PENDING:
-            if timed_out:
-                reason = "callback timed out before a result arrived"
-            elif closed:
-                reason = "agent closed before the callback result arrived"
-            else:
-                reason = "callback unresolved"
-            entry.status = _CallbackStatus.RESOLVED
-            entry.outcome = "timeout"
-            entry.error = reason
-        return _CallbackOutcome(outcome=entry.outcome, result=entry.result, error=entry.error)
-
     def pending_callbacks(self) -> list[PendingCallback]:
         """All callback tool calls still awaiting a client result (for the status query)."""
         return [
@@ -1970,6 +1953,80 @@ class _WorkflowStatus:
             has_auto_approval_evaluator=self._has_auto_approval_evaluator,
             close_reason=self.close_reason,
         )
+
+
+# ---------------------------------------------------------------------------
+# CallbackGate
+# ---------------------------------------------------------------------------
+
+
+class CallbackGate:
+    """One callback tool call's pending result, opened by
+    :meth:`AgentWorkflowRunner.open_callback`.
+
+    Opening, waiting and settling are separate so that a tool can do work once the call can be
+    resolved and before it waits: ``board_wait`` registers with its board in between.
+    """
+
+    def __init__(self, runner: AgentWorkflowRunner, tool_id: str, tool_name: str) -> None:
+        self._runner = runner
+        self._tool_id = tool_id
+        self._tool_name = tool_name
+
+    @property
+    def resolved(self) -> bool:
+        """Whether the call has its result, or was finalized without one."""
+        return self._runner._status.is_callback_resolved(self._tool_id)
+
+    async def wait(self, *, timeout: timedelta | None) -> _CallbackOutcome | None:
+        """Wait for the result, and return it. ``None`` if ``timeout`` passes first: the call is
+        still pending, for the caller to :meth:`settle`.
+
+        Raises :class:`CallbackToolError` if whoever fulfills the call reported an error or the
+        agent closed. A cancelled wait finalizes the call, so a result that arrives later is
+        refused as already resolved."""
+        runner = self._runner
+        try:
+            await workflow.wait_condition(
+                lambda: self.resolved or runner._closed, timeout=timeout
+            )
+        except TimeoutError:
+            # ``workflow.wait_condition(timeout=...)`` raises asyncio.TimeoutError (== builtin
+            # TimeoutError on 3.11+) when the deadline elapses with the condition still false.
+            pass
+        except asyncio.CancelledError:
+            self._finalize("error", "the call was cancelled before a result arrived")
+            raise
+        if not self.resolved and runner._closed:
+            self._finalize("timeout", "agent closed before the callback result arrived")
+        if not self.resolved:
+            return None
+        entry = runner._status.callback_entry(self._tool_id)
+        assert entry is not None
+        if entry.outcome != "ok":
+            raise CallbackToolError(self._tool_name, entry.error)
+        return _CallbackOutcome(outcome=entry.outcome, result=entry.result)
+
+    def settle(self, result: Any = None, *, timed_out: str | None = None) -> None:
+        """Finalize a call that is still pending: with ``result``, or as timed out for the
+        reason ``timed_out`` gives. Does nothing if the call has been resolved."""
+        if timed_out is not None:
+            self._finalize("timeout", timed_out)
+        else:
+            self._finalize("ok", None, result)
+
+    def _finalize(
+        self, outcome: Literal["ok", "error", "timeout"], error: str | None, result: Any = None
+    ) -> None:
+        if self.resolved:
+            return
+        # CAUSAL ORDERING (mirrors the approval gate): a result an update delivers is published
+        # by the update handler, in the order results arrive. The gate publishes only what no
+        # update resolved.
+        self._runner._status.resolve_callback(
+            self._tool_id, outcome=outcome, result=result, error=error
+        )
+        self._runner._publish_callback_resolved(self._tool_id)
 
 
 # ---------------------------------------------------------------------------
@@ -2148,6 +2205,10 @@ class AgentWorkflowRunner:
         # ``claim_steering``, or dropped when the turn ends; it never outlives a turn.
         self._steering: list[SteeringMessage] = []
 
+        self._start_hooks: list[Callable[[], Awaitable[None]]] = []
+        self._admission_observers: list[Callable[[AgentMessage, bool], None]] = []
+        self._stay_open: list[Callable[[], bool]] = []
+
         # Register protocol handlers dynamically so the containing workflow doesn't need to.
         workflow.set_update_handler(
             SEND_AGENT_MESSAGE_UPDATE,
@@ -2233,12 +2294,14 @@ class AgentWorkflowRunner:
         accepted_offset = self._stream._on_offset()
         handler = self._handlers[message.type]  # validator rejected an unknown type
         message_id = str(workflow.uuid4())
-
         # A MidTurn.ACCEPT message arriving while a turn is OPEN joins it: same turn_id, one
         # more participant, runs concurrently. Anything else takes a queue slot and will open
         # (or wait for) a turn of its own. MidTurn.REJECT never reaches here while busy — the
         # validator already failed it.
-        if handler.mid_turn is MidTurn.ACCEPT and self._status.turn_active:
+        joins = handler.mid_turn is MidTurn.ACCEPT and self._status.turn_active
+        for observe in self._admission_observers:
+            observe(message, joins)
+        if joins:
             turn_id, turn_number = self._status.join_turn()
             disposition = MessageDisposition.JOINED
             self._joining.append(
@@ -2873,7 +2936,7 @@ class AgentWorkflowRunner:
         The resolution event is published HERE (the resolution site), mirroring
         :meth:`_resolve_and_publish` — so the ``ok``/``error`` :class:`CallbackResolved` is
         emitted in the order results actually arrive. The timeout/close case, which no update
-        resolves, is published by the gate itself (:meth:`await_callback_result`)."""
+        resolves, is published by the gate itself (:class:`CallbackGate`)."""
         entry = self._status.callback_entry(result.tool_id)
         assert entry is not None  # guaranteed by the validator
         if result.error is not None:
@@ -2938,6 +3001,33 @@ class AgentWorkflowRunner:
         :func:`tool_defn` wrapper turns into a ``tool_error`` and surfaces to the model as an
         error result — so a failed callback does not crash the turn.
         """
+        gate = self.open_callback(
+            tool_id=tool_id,
+            tool_name=tool_name,
+            tool_input=tool_input,
+            output_adapter=output_adapter,
+            output_schema=output_schema,
+        )
+        outcome = await gate.wait(timeout=timeout)
+        if outcome is None:
+            reason = "callback timed out before a result arrived"
+            gate.settle(timed_out=reason)
+            raise CallbackToolError(tool_name, reason)
+        return outcome.result
+
+    def open_callback(
+        self,
+        *,
+        tool_id: str,
+        tool_name: str,
+        tool_input: dict[str, Any],
+        output_adapter: TypeAdapter[Any],
+        output_schema: dict[str, Any],
+    ) -> CallbackGate:
+        """Register a tool call as awaiting a result and publish :class:`CallbackRequested`.
+
+        Synchronous: once it returns, a ``provide_callback_result`` for ``tool_id`` is accepted,
+        so whatever will fulfill the call can be told about it."""
         ctx = self.current_stream_context
         if ctx is None:
             raise RuntimeError(
@@ -2963,31 +3053,7 @@ class AgentWorkflowRunner:
                 output_schema=output_schema,
             ),
         )
-        timed_out = False
-        try:
-            await workflow.wait_condition(
-                lambda: self._status.is_callback_resolved(tool_id) or self._closed,
-                timeout=timeout,
-            )
-        except TimeoutError:
-            # ``workflow.wait_condition(timeout=...)`` raises asyncio.TimeoutError (== builtin
-            # TimeoutError on 3.11+) when the deadline elapses with the condition still false.
-            timed_out = True
-
-        # CAUSAL ORDERING (mirrors the approval gate): the ok/error CallbackResolved is published
-        # at the resolution site (the update handler), in the order results arrive. The gate
-        # publishes ONLY the timeout/close case — the one no update resolved.
-        if not self._status.is_callback_resolved(tool_id):
-            outcome = self._status.finalize_callback(
-                tool_id, closed=self._closed, timed_out=timed_out
-            )
-            self._publish_callback_resolved(tool_id)
-        else:
-            outcome = self._status.finalize_callback(tool_id, closed=self._closed)
-
-        if outcome.outcome == "ok":
-            return outcome.result
-        raise CallbackToolError(tool_name, outcome.error)
+        return CallbackGate(self, tool_id, tool_name)
 
     def _handle_agent_status(self) -> AgentStatus:
         return self._status.to_agent_status()
@@ -3163,6 +3229,7 @@ class AgentWorkflowRunner:
                 await teardown()
             await self._exporter.finish()
 
+        await self._start()
         self._exporter.start()
         try:
             await self._run_turns(agent)
@@ -3170,6 +3237,26 @@ class AgentWorkflowRunner:
             await finish()
             raise
         await finish()
+
+    async def _start(self) -> None:
+        """Await everything registered with :meth:`_before_first_message`. The generated ``run``
+        calls it ahead of ``@agent.setup``; :meth:`run` calls it for an agent with an authored one."""
+        while self._start_hooks:
+            await self._start_hooks.pop(0)()
+
+    def _before_first_message(self, hook: Callable[[], Awaitable[None]]) -> None:
+        """Have ``hook`` awaited once, before ``@agent.setup`` and the agent's first message. For
+        what ``@agent.init`` declares but, being synchronous, cannot do."""
+        self._start_hooks.append(hook)
+
+    def _on_admission(self, observer: Callable[[AgentMessage, bool], None]) -> None:
+        """Have ``observer`` called with each message the agent admits, before its handler runs,
+        and with whether the message joins the open turn."""
+        self._admission_observers.append(observer)
+
+    def _stay_open_while(self, condition: Callable[[], bool]) -> None:
+        """Keep an idle agent from closing (``close_after_idle``) while ``condition`` is true."""
+        self._stay_open.append(condition)
 
     async def _run_turns(self, agent: object) -> None:
         while not self._closed:
@@ -3216,8 +3303,13 @@ class AgentWorkflowRunner:
         def has_work() -> bool:
             return self._status.can_open_turn or bool(self._joining) or self._closed
 
+        def held_open() -> bool:
+            return any(condition() for condition in self._stay_open)
+
         if self._close_after_idle is None:
             await workflow.wait_condition(has_work)
+        elif self._idle and held_open():
+            await workflow.wait_condition(lambda: has_work() or not held_open())
         elif not self._idle:
             await workflow.wait_condition(lambda: has_work() or self._idle)
         else:

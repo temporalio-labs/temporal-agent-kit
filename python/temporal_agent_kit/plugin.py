@@ -54,14 +54,14 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from temporalio import workflow
 from temporalio.contrib.pydantic import PydanticPayloadConverter
 from temporalio.converter import DataConverter, DefaultPayloadConverter, ExternalStorage
 from temporalio.plugin import SimplePlugin
-from temporalio.worker import WorkerConfig
+from temporalio.worker import Worker, WorkerConfig
 
 from temporal_agent_kit.evals.agent_experiment import AgentExperiment
 from temporal_agent_kit.evals.eval_workflow import is_eval_suite
@@ -72,6 +72,7 @@ from temporal_agent_kit.event_export import DEFAULT_EVENT_SINK, EventSink
 from temporal_agent_kit.utils.large_payload import DEFAULT_PAYLOAD_STORAGE
 
 if TYPE_CHECKING:
+    from temporal_agent_kit.boards.store import BoardStore
     from temporal_agent_kit.code_mode.activity_fs import AnyFileSystem
     from temporal_agent_kit.evals.evaluators import Evaluator
 
@@ -193,6 +194,9 @@ class AgentKitPlugin(SimplePlugin):
       ``tools``.
     * **Filesystem activities** — the ``vfs.<name>.*`` activities of each
       :class:`~temporal_agent_kit.code_mode.ActivityFileSystem` in ``filesystems``.
+    * **Boards** — with ``boards``, the ``board.*`` activities behind ``agent.join_board(...)``.
+      A worker on the store's notifier queue also runs the notifier
+      workflow that wakes waiting agents.
     * **Eval suite activities** — the trajectory capture and usage pricing Activities and the
       Activity bodies of Activity-backed evaluators declared in ``evaluators``.
     * **Experiment workflow** — ``AgentExperiment``, on every worker that registers an
@@ -225,6 +229,11 @@ class AgentKitPlugin(SimplePlugin):
             bucket in production, any :class:`~temporal_agent_kit.event_export.EventSink` of
             your own, or :class:`~temporal_agent_kit.event_export.NullEventSink` to export
             nothing.
+        boards: Where the boards its agents join are kept, such as
+            ``SqliteBoardStore.local()`` on one machine or a
+            :class:`~temporal_agent_kit.boards.PostgresBoardStore` in production. There is no
+            default, because agents whose workers kept separate boards would silently never meet.
+            Every worker in a namespace should have the same one.
     """
 
     def __init__(
@@ -237,8 +246,10 @@ class AgentKitPlugin(SimplePlugin):
         # to mean the one other thing a caller might want: no offloading at all.
         large_payload_offload: ExternalStorage | None = DEFAULT_PAYLOAD_STORAGE,
         event_sink: EventSink = DEFAULT_EVENT_SINK,
+        boards: BoardStore | None = None,
     ) -> None:
         self._event_sink = event_sink
+        self._boards = boards
         # Validate registrations at plugin construction so errors point to the caller.
         self._has_evaluators = bool(evaluators)
         self._eval_activities = _evaluator_activities(evaluators)
@@ -283,6 +294,15 @@ class AgentKitPlugin(SimplePlugin):
             ],
         )
         workflows = list(config.get("workflows") or [])
+        if self._boards is not None:
+            from temporal_agent_kit.boards.worker import board_registrations
+
+            board_activities, board_workflows = board_registrations(
+                client, self._boards, config.get("task_queue", "")
+            )
+            activities = _merge_activities(activities, board_activities)
+            workflows += board_workflows
+            config["workflows"] = workflows
         runs_suites = any(isinstance(cls, type) and is_eval_suite(cls) for cls in workflows)
         names = {_workflow_name(cls) for cls in workflows}
         if runs_suites and _workflow_name(AgentExperiment) not in names:
@@ -306,6 +326,18 @@ class AgentKitPlugin(SimplePlugin):
                 activities.append(fn)
         config["activities"] = activities
         return config
+
+    async def run_worker(self, worker: Worker, next: Callable[[Worker], Awaitable[None]]) -> None:
+        """See base class.
+
+        With ``boards``, also sets up the board store as the worker starts, and releases its
+        connections when the worker stops."""
+        if self._boards is None:
+            return await super().run_worker(worker, next)
+        from temporal_agent_kit.boards.worker import serve_boards
+
+        async with serve_boards(worker.client, self._boards, worker.task_queue):
+            await super().run_worker(worker, next)
 
     def _append_activities(
         self, activities: Sequence[Callable[..., Any]] | None

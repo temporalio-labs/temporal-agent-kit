@@ -1,0 +1,70 @@
+load("//bazel:pytest.bzl", "agent_kit_pytest_test")
+
+agent_kit_pytest_test(
+    name = "test_board_agents",
+    srcs = ["test_board_agents.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit:__init__",
+        "//python/temporal_agent_kit:agent",
+        "//python/temporal_agent_kit:agent_workflow",
+        "//python/temporal_agent_kit:plugin",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
+        "//python/temporal_agent_kit/ai_sdks/openai_agents",
+        "//python/temporal_agent_kit/boards:__init__",
+        "//python/temporal_agent_kit/boards:fold",
+        "//python/temporal_agent_kit/boards:models",
+        "//python/temporal_agent_kit/boards:operations",
+        "//python/temporal_agent_kit/boards:store",
+        "//python/temporal_agent_kit/boards:toolset",
+        "//python/temporal_agent_kit/event_export:__init__",
+        "//python/tests:conftest",
+        "@pypi//openai_agents",
+        "@pypi//pydantic",
+        "@pypi//pytest",
+        "@pypi//temporalio",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_board_stores",
+    srcs = ["test_board_stores.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/boards:__init__",
+        "//python/temporal_agent_kit/boards:_sql",
+        "//python/temporal_agent_kit/boards:conformance",
+        "//python/temporal_agent_kit/boards:fold",
+        "//python/temporal_agent_kit/boards:store",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_mentions",
+    srcs = ["test_mentions.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/boards:mentions",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+    ],
+)
+
+agent_kit_pytest_test(
+    name = "test_board_tool_schemas",
+    srcs = ["test_board_tool_schemas.py"],
+    imports = ["../.."],
+    deps = [
+        "//python/temporal_agent_kit/ai_sdks:pydantic_ai",
+        "//python/temporal_agent_kit/ai_sdks/google_genai_plugin:__init__",
+        "//python/temporal_agent_kit/ai_sdks/openai_agents",
+        "//python/temporal_agent_kit/ai_sdks/strands_agents:__init__",
+        "//python/temporal_agent_kit/boards:models",
+        "//python/temporal_agent_kit/boards:toolset",
+        "//python/temporal_agent_kit/code_mode:stubs",
+        "//python/tests:conftest",
+        "@pypi//pytest",
+    ],
+)
