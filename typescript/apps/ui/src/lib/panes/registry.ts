@@ -19,6 +19,8 @@ export type PaneKind =
   | "experimentDiagnostics"
   | "experimentCost"
   | "experimentOverview"
+  | "schedules"
+  | "schedule"
   | "metricsActivity"
   | "metricsTools"
   | "metricsSessions"
@@ -27,7 +29,7 @@ export type PaneKind =
   | "boardAgents";
 
 /** The desks shown with no session open, each a place or one of evals' sections. */
-export type Desk = "home" | "evalsHome" | "evals" | "experiments" | "metrics" | "boards";
+export type Desk = "home" | "evalsHome" | "evals" | "experiments" | "schedules" | "metrics" | "boards";
 
 /** An experiment's reports: the experiments desk shows one at a time beside the experiment. */
 export const EXPERIMENT_REPORTS = ["experimentResults", "experimentDiagnostics", "experimentCost"] as const satisfies readonly PaneKind[];
@@ -242,6 +244,9 @@ export const PANE_META: Record<PaneKind, PaneMeta> = {
   /* The experiment's top-level view: its setup, and the switch for the one report beside it. */
   experimentOverview: { kindLabel: "Experiment", accent: "--accent", defaultSize: 480, minSize: 340, content: "document", titleNames: "subject", desk: "experiments" },
   experimentCost: { kindLabel: "Cost and performance", accent: "--model", defaultSize: 560, minSize: 400, content: "document", flexible: true, titleNames: "subject", desk: "experiments" },
+  /* The schedules desk: every schedule that starts a registered agent, and the one open. */
+  schedules: { kindLabel: "Schedules", accent: "--accent", defaultSize: 860, minSize: 420, content: "viewport", flexible: true, titleNames: "kind", desk: "schedules" },
+  schedule: { kindLabel: "Schedule", accent: "--accent", defaultSize: 404, minSize: 340, content: "viewport", titleNames: "subject", desk: "schedules" },
   /* The metrics desk: the deployment read from the event lake, over one window every pane shares. */
   metricsActivity: { kindLabel: "Activity", accent: "--accent", defaultSize: 720, minSize: 360, content: "document", flexible: true, titleNames: "kind", desk: "metrics" },
   metricsTools: { kindLabel: "Tools", accent: "--tool", defaultSize: 460, minSize: 340, content: "document", titleNames: "kind", desk: "metrics" },
@@ -290,6 +295,8 @@ const SINGLETON_KINDS = new Set<PaneKind>([
   "experimentDiagnostics",
   "experimentCost",
   "experimentOverview",
+  "schedules",
+  "schedule",
   "metricsActivity",
   "metricsTools",
   "metricsSessions",

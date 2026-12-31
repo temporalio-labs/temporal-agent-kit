@@ -110,6 +110,28 @@ from temporal_agent_kit.web.registry_store import (
     RegistryStoreFactory,
 )
 from temporal_agent_kit.web.registry_workflow import workflow_registry_store
+from temporal_agent_kit.web.schedule_times import InvalidTiming
+from temporal_agent_kit.web.schedules import (
+    CreateScheduleRequest,
+    EditScheduleRequest,
+    InvalidSchedule,
+    PauseScheduleRequest,
+    ScheduleDetail,
+    ScheduledAgentRetired,
+    ScheduleIdTaken,
+    ScheduleListCache,
+    SchedulePreviewRequest,
+    UnknownSchedule,
+    create_schedule,
+    delete_schedule,
+    edit_schedule,
+    get_schedule,
+    list_schedules,
+    pause_schedule,
+    preview_schedule,
+    resume_schedule,
+    run_schedule_now,
+)
 from temporal_agent_kit.web.sessions import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -281,6 +303,7 @@ def create_agent_kit_app(
     app = FastAPI(lifespan=lifespan)
     # Filled at startup; None means the Temporal Web UI's address is unknown.
     app.state.temporal_workflows_url = None
+    schedule_list_cache = ScheduleListCache()
     # Open CORS: this is a local dev server whose API is meant to be driven by any client,
     # including a standalone HTML page opened from disk (origin ``null``).
     # Nothing here is credentialed, so the wildcard is safe.
@@ -610,6 +633,83 @@ def create_agent_kit_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    def schedule_response(detail: ScheduleDetail) -> JSONResponse:
+        return JSONResponse(
+            content=detail.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+        )
+
+    @app.get("/api/schedules")
+    async def list_schedules_route():
+        """The Temporal Schedules that start a registered agent, with each one's runs in the last
+        week and the times it falls due in the next."""
+        registry = await current_registry()
+        listed = await schedule_list_cache.read(lambda: list_schedules(app.state.temporal, registry))
+        return JSONResponse(
+            content=listed.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+        )
+
+    @app.post("/api/schedules")
+    async def create_schedule_route(req: CreateScheduleRequest):
+        """Create a schedule that starts a registered agent with init data and a first message."""
+        detail = await create_schedule(app.state.temporal, await current_registry(), req)
+        schedule_list_cache.invalidate()
+        return schedule_response(detail)
+
+    @app.post("/api/schedules/preview")
+    async def preview_schedule_route(req: SchedulePreviewRequest):
+        """When a schedule would run, without creating it."""
+        return JSONResponse(
+            content=preview_schedule(req).model_dump(mode="json"),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    # A schedule's ID is any text, slashes included.
+    @app.post("/api/schedules/{schedule_id:path}/pause")
+    async def pause_schedule_route(schedule_id: str, req: PauseScheduleRequest | None = None):
+        """Start no more runs until it is resumed. An open run carries on."""
+        detail = await pause_schedule(
+            app.state.temporal, await current_registry(), schedule_id, req.note if req else None
+        )
+        schedule_list_cache.invalidate()
+        return schedule_response(detail)
+
+    @app.post("/api/schedules/{schedule_id:path}/resume")
+    async def resume_schedule_route(schedule_id: str):
+        """Start runs again. The ones missed while it was paused are not caught up."""
+        detail = await resume_schedule(app.state.temporal, await current_registry(), schedule_id)
+        schedule_list_cache.invalidate()
+        return schedule_response(detail)
+
+    @app.post("/api/schedules/{schedule_id:path}/run")
+    async def run_schedule_route(schedule_id: str):
+        """Start a run now, even when it is paused or has ended."""
+        detail = await run_schedule_now(app.state.temporal, await current_registry(), schedule_id)
+        schedule_list_cache.invalidate()
+        return schedule_response(detail)
+
+    @app.get("/api/schedules/{schedule_id:path}")
+    async def get_schedule_route(schedule_id: str):
+        """One schedule: what it sends its agent, its settings, and its latest runs."""
+        return schedule_response(
+            await get_schedule(app.state.temporal, await current_registry(), schedule_id)
+        )
+
+    @app.put("/api/schedules/{schedule_id:path}")
+    async def edit_schedule_route(schedule_id: str, req: EditScheduleRequest):
+        """Change what a schedule starts from its next run on."""
+        detail = await edit_schedule(
+            app.state.temporal, await current_registry(), schedule_id, req
+        )
+        schedule_list_cache.invalidate()
+        return schedule_response(detail)
+
+    @app.delete("/api/schedules/{schedule_id:path}")
+    async def delete_schedule_route(schedule_id: str):
+        """Delete a schedule. Its open run carries on, and its sessions stay listed."""
+        await delete_schedule(app.state.temporal, await current_registry(), schedule_id)
+        schedule_list_cache.invalidate()
+        return JSONResponse(content={"ok": True}, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/sessions")
     async def list_sessions_route(
         page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -862,6 +962,32 @@ def create_agent_kit_app(
         # 422: the experiment was not started.
         return JSONResponse(
             status_code=422, content={"error": "eval_suite_conflict", "message": str(exc)}
+        )
+
+    @app.exception_handler(UnknownSchedule)
+    async def unknown_schedule_handler(request, exc):
+        return JSONResponse(
+            status_code=404, content={"error": "unknown_schedule", "message": str(exc)}
+        )
+
+    @app.exception_handler(ScheduleIdTaken)
+    async def schedule_id_taken_handler(request, exc):
+        return JSONResponse(
+            status_code=409, content={"error": "schedule_id_taken", "message": str(exc)}
+        )
+
+    @app.exception_handler(ScheduledAgentRetired)
+    async def scheduled_agent_retired_handler(request, exc):
+        return JSONResponse(
+            status_code=409, content={"error": "agent_retired", "message": str(exc)}
+        )
+
+    @app.exception_handler(InvalidTiming)
+    @app.exception_handler(InvalidSchedule)
+    async def invalid_schedule_handler(request, exc):
+        # 422: the schedule was not created or changed.
+        return JSONResponse(
+            status_code=422, content={"error": "invalid_schedule", "message": str(exc)}
         )
 
     @app.exception_handler(InvalidRegistration)

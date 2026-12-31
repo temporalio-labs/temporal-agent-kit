@@ -19,7 +19,7 @@
   import DockedDrawer from "$lib/components/primitives/DockedDrawer.svelte";
   import EmptyState from "$lib/components/primitives/EmptyState.svelte";
   import { restoredDrawerSize } from "$lib/components/primitives/resizeKeys";
-  import { Keyboard, PanelLeft, Plus, Search } from "@lucide/svelte";
+  import { Ellipsis, Keyboard, PanelLeft, Plus, RefreshCw, Search, Trash2 } from "@lucide/svelte";
   import Breadcrumbs, { type Place, type Sections } from "$lib/panes/Breadcrumbs.svelte";
   import { HttpAgentApi } from "$lib/api/httpClient";
   import EvalSuitesDialog from "$lib/components/evals/EvalSuitesDialog.svelte";
@@ -39,7 +39,12 @@
   import ExperimentCostPane from "$lib/components/evals/ExperimentCostPane.svelte";
   import ExperimentOverviewPane from "$lib/components/evals/ExperimentOverviewPane.svelte";
   import NewExperimentDialog from "$lib/components/evals/NewExperimentDialog.svelte";
+  import ScheduleDialog from "$lib/components/schedules/ScheduleDialog.svelte";
+  import SchedulePane from "$lib/components/schedules/SchedulePane.svelte";
+  import SchedulesPane from "$lib/components/schedules/SchedulesPane.svelte";
+  import { placeMenu } from "$lib/components/primitives/placeMenu";
   import { boards } from "$lib/state/boards.svelte";
+  import { schedules } from "$lib/state/schedules.svelte";
   import { evals } from "$lib/state/evalRuns.svelte";
   import { experiments } from "$lib/state/experiments.svelte";
   import { tick, untrack } from "svelte";
@@ -225,6 +230,21 @@
     if (!boardsStack.has(kind) && !boardsDrawer.has(kind)) boardsStack.openPane({ kind });
   }
 
+  /* The schedules desk: every schedule with its runs, and the one open. Fixed and kept like evals'. */
+  const SCHEDULE_PANES = ["schedules", "schedule"] as const;
+  const schedulesStack = createPaneStack({
+    initial: [[makePane({ kind: "schedules" })], [makePane({ kind: "schedule" })]],
+    fixed: true
+  });
+  const schedulesDrawer = createPaneStack({ initial: [], single: true, fixed: true, peer: schedulesStack });
+  schedulesStack.enterSession("schedules-desk");
+  schedulesDrawer.enterSession("schedules-desk-drawer");
+  keepDesk(schedulesStack, SCHEDULE_PANES);
+  keepDesk(schedulesDrawer, SCHEDULE_PANES);
+  for (const kind of SCHEDULE_PANES) {
+    if (!schedulesStack.has(kind) && !schedulesDrawer.has(kind)) schedulesStack.openPane({ kind });
+  }
+
   /* Both the smallest drawer worth drawing and the point below which it shuts, which
      is one constant on purpose: the drawer is either shut or tall enough for a trace,
      with no range in between where a header and a scale note are the only things that
@@ -285,6 +305,12 @@
     boardsStack.persistActiveDesk();
     boardsDrawer.persistActiveDesk();
   });
+  $effect(() => {
+    void schedulesStack.groups;
+    void schedulesDrawer.groups;
+    schedulesStack.persistActiveDesk();
+    schedulesDrawer.persistActiveDesk();
+  });
 
   let rail = $state<PaneRail | null>(null);
   let drawerRail = $state<PaneRail | null>(null);
@@ -294,11 +320,11 @@
      Temporal's UI lists workflows before one is opened. A link names its session, so
      while boot opens one the desk waits for it instead. */
   const linkedAtLoad = readUrlSessionId() != null;
-  /* Where the console is: Home, the overview; agents, their sessions; evals, their runs;
-     boards, the ones agents share; or metrics, the deployment read from its event sink. `?v=agents`,
-     `?v=evals`, `?v=boards` or `?v=metrics` names a place; a session open is always in agents. */
+  /* Where the console is: Home, the overview; agents, their sessions; schedules, what starts agents
+     on their own; evals, their runs; boards, the ones agents share; or metrics, the deployment read
+     from its event sink. `?v=` and its name is a place; a session open is always in agents. */
   const viewParam = new URLSearchParams(window.location.search).get("v");
-  let chosenPlace = $state<Place>(viewParam === "agents" || viewParam === "evals" || viewParam === "boards" || viewParam === "metrics" ? viewParam : "home");
+  let chosenPlace = $state<Place>(viewParam === "agents" || viewParam === "schedules" || viewParam === "evals" || viewParam === "boards" || viewParam === "metrics" ? viewParam : "home");
   /* No session on screen: none open, and none a link is opening. */
   const listing = $derived(!run.session && !(booting && linkedAtLoad));
   const place = $derived<Place>(listing ? chosenPlace : "agents");
@@ -306,6 +332,7 @@
   const atEvals = $derived(place === "evals");
   const atMetrics = $derived(place === "metrics");
   const atBoards = $derived(place === "boards");
+  const atSchedules = $derived(place === "schedules");
   /** A board's log is on screen, for the transport to step through. */
   const boardReplay = $derived(atBoards && boards.log !== null);
 
@@ -317,6 +344,13 @@
   }
   $effect(() => {
     if (atBoards) return untrack(() => boards.watch(evalApi));
+  });
+
+  /* A link to schedules can name the open one. */
+  const linkedSchedule = new URLSearchParams(window.location.search).get("schedule");
+  if (linkedSchedule) schedules.selected = linkedSchedule;
+  $effect(() => {
+    if (atSchedules) return untrack(() => schedules.watch(evalApi));
   });
 
   /* A link to evals can name its open run. */
@@ -332,7 +366,7 @@
   const atEvalRuns = $derived(atEvals && evalsView === "runs");
   const atExperiments = $derived(atEvals && evalsView === "experiments");
   /* The desk on screen with no session open, which says which panes it can open. */
-  const listingDesk = $derived<Desk>(atEvalsHome ? "evalsHome" : atExperiments ? "experiments" : atEvals ? "evals" : atBoards ? "boards" : atMetrics ? "metrics" : "home");
+  const listingDesk = $derived<Desk>(atEvalsHome ? "evalsHome" : atExperiments ? "experiments" : atEvals ? "evals" : atSchedules ? "schedules" : atBoards ? "boards" : atMetrics ? "metrics" : "home");
   /* The trail names which of the two evals shows, and switches between them; on the landing it
      offers both. */
   const evalsSections = $derived<Sections<EvalsSection> | null>(
@@ -453,8 +487,8 @@
   /* The rail and drawer on screen: the home desk's with no session open, the session's
      otherwise. One rail, one drawer and one transport row draw either, so the home desk
      gets every behavior a session's desk has, not a copy of it. */
-  const deskStack = $derived(home ? homeStack : atEvalsHome ? evalsHomeStack : atExperiments ? experimentsStack : atEvals ? evalsStack : atBoards ? boardsStack : atMetrics ? metricsStack : listing ? vacantStack : stack);
-  const deskDrawer = $derived(home ? homeDrawer : atEvalsHome ? evalsHomeDrawer : atExperiments ? experimentsDrawer : atEvals ? evalsDrawer : atBoards ? boardsDrawer : atMetrics ? metricsDrawer : listing ? vacantDrawer : drawer);
+  const deskStack = $derived(home ? homeStack : atEvalsHome ? evalsHomeStack : atExperiments ? experimentsStack : atEvals ? evalsStack : atSchedules ? schedulesStack : atBoards ? boardsStack : atMetrics ? metricsStack : listing ? vacantStack : stack);
+  const deskDrawer = $derived(home ? homeDrawer : atEvalsHome ? evalsHomeDrawer : atExperiments ? experimentsDrawer : atEvals ? evalsDrawer : atSchedules ? schedulesDrawer : atBoards ? boardsDrawer : atMetrics ? metricsDrawer : listing ? vacantDrawer : drawer);
 
   /* A session opened from anywhere is in agents, and closing it stays there. */
   $effect(() => {
@@ -472,6 +506,8 @@
     else url.searchParams.delete("board");
     if (atBoards && boards.task) url.searchParams.set("task", boards.task);
     else url.searchParams.delete("task");
+    if (atSchedules && schedules.selected) url.searchParams.set("schedule", schedules.selected);
+    else url.searchParams.delete("schedule");
     if (url.href !== window.location.href) history.replaceState(history.state, "", url);
   });
   const activeStack = $derived(drawerActive && deskDrawer.groups.length > 0 ? deskDrawer : deskStack);
@@ -765,6 +801,10 @@
         return { title: boards.task ?? PANE_META.boardTask.kindLabel };
       case "boardAgents":
         return { title: PANE_META.boardAgents.kindLabel, statusLabel: boards.board?.members.length ? `${boards.board.members.length} on the board` : null, statusTone: null };
+      case "schedules":
+        return { title: PANE_META.schedules.kindLabel, statusLabel: schedules.list ? schedules.rows.length.toLocaleString() : null, statusTone: null, controls: schedulesControls };
+      case "schedule":
+        return { title: schedules.selected ?? PANE_META.schedule.kindLabel, controls: schedules.detail ? scheduleControls : undefined };
       default: {
         const _exhaustive: never = pane.kind;
         throw new Error(`unhandled pane kind: ${_exhaustive}`);
@@ -851,7 +891,7 @@
   }
   /* The panes the desk on screen can open: the home desk's own, or a session's. */
   const paletteKinds = $derived(
-    home || atEvals || atBoards
+    home || atEvals || atSchedules || atBoards
       ? (Object.keys(PANE_META) as PaneKind[]).filter((kind) => PANE_META[kind].desk === listingDesk)
       : PANE_KINDS
   );
@@ -1051,8 +1091,8 @@
   }
 
   /* The left panel is a place's own list, sessions in agents, runs in evals and boards in boards; Home has none. */
-  /* Home and evals' landing list nothing to pick from, so neither has a sidebar. */
-  const sidebarShown = $derived(sessionManagerHeld && !home && !atEvalsHome && !atMetrics);
+  /* Home and evals' landing list nothing to pick from, and schedules list theirs in a pane, so none has a sidebar. */
+  const sidebarShown = $derived(sessionManagerHeld && !home && !atEvalsHome && !atSchedules && !atMetrics);
   /* Each place's list keeps its own width. */
   const sidebarWidth = $derived(atEvals ? evalRunsWidth : atBoards ? boardsWidth : sessionDrawerWidth);
   const sidebarDefaultWidth = $derived(atEvals ? EVAL_RUNS_DEFAULT_W : atBoards ? BOARDS_DEFAULT_W : SESSION_DRAWER_DEFAULT_W);
@@ -1202,7 +1242,7 @@
       atHome={home}
     >
       {#snippet lead()}
-        {#if !home && !atEvalsHome && !atMetrics}
+        {#if !home && !atEvalsHome && !atSchedules && !atMetrics}
         <button
           type="button"
           class={["head-button session-drawer-trigger", sessionDrawerOpen && "on"]}
@@ -1223,7 +1263,7 @@
         <Breadcrumbs
           {place}
           sections={evalsSections}
-          openId={atExperiments ? (experiments.current?.workflow_id ?? null) : atEvalRuns ? (evals.current?.workflowId ?? null) : atEvals ? null : atBoards ? boards.selected : (run.session?.workflow_id ?? null)}
+          openId={atExperiments ? (experiments.current?.workflow_id ?? null) : atEvalRuns ? (evals.current?.workflowId ?? null) : atEvals ? null : atSchedules ? schedules.selected : atBoards ? boards.selected : (run.session?.workflow_id ?? null)}
           onPlace={goTo}
         />
 
@@ -1572,6 +1612,16 @@
             void run.selectSession(sessionId);
           }}
         />
+      {:else if pane.kind === "schedules"}
+        <SchedulesPane agents={run.agents} />
+      {:else if pane.kind === "schedule"}
+        <SchedulePane
+          agents={run.agents}
+          onOpenSession={(sessionId) => {
+            chosenPlace = "agents";
+            void run.selectSession(sessionId);
+          }}
+        />
       {:else if pane.kind === "board"}
         <BoardPane />
       {:else if pane.kind === "boardTask"}
@@ -1709,6 +1759,43 @@
   </button>
 {/snippet}
 
+{#snippet schedulesControls()}
+  <Chip class="bay-add" size="xs" fill="solid" tone="accent" onclick={() => (schedules.form = { editing: null })}>
+    {#snippet lead()}<Plus size={12} aria-hidden="true" />{/snippet}
+    New schedule
+  </Chip>
+  <button
+    type="button"
+    class="head-button"
+    aria-label="Refresh schedules"
+    data-tip="Refresh schedules"
+    data-tip-below
+    data-tip-align="end"
+    disabled={schedules.listing}
+    onclick={() => void schedules.refresh()}
+  ><RefreshCw size={13} aria-hidden="true" /></button>
+{/snippet}
+
+{#snippet scheduleControls()}
+  <button
+    type="button"
+    class="head-button"
+    aria-label="More schedule actions"
+    aria-haspopup="menu"
+    popovertarget="schedule-actions"
+  ><Ellipsis size={14} aria-hidden="true" /></button>
+  <div id="schedule-actions" class="table-menu" popover="auto" role="menu" ontoggle={(event) => placeMenu(event, (event.currentTarget as HTMLElement).previousElementSibling as HTMLElement)}>
+    <button
+      type="button"
+      role="menuitem"
+      onclick={(event) => {
+        event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+        schedules.confirmingDelete = true;
+      }}
+    ><Trash2 size={13} aria-hidden="true" />Delete schedule</button>
+  </div>
+{/snippet}
+
 <HotkeyHelp open={hotkeyHelpOpen} onClose={() => (hotkeyHelpOpen = false)} board={atBoards} />
 
 {#if addingAgents}
@@ -1752,6 +1839,15 @@
       evalsView = "experiments";
     }}
     onClose={() => (newExperimentOpen = false)}
+  />
+{/if}
+
+{#if schedules.form}
+  <ScheduleDialog
+    agents={run.agents}
+    editing={schedules.form.editing}
+    preview={(request) => evalApi.previewSchedule(request)}
+    onClose={() => (schedules.form = null)}
   />
 {/if}
 

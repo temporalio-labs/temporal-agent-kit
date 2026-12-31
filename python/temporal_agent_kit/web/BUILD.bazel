@@ -38,6 +38,8 @@ py_library(
         ":registry_changes",
         ":registry_store",
         ":registry_workflow",
+        ":schedule_times",
+        ":schedules",
         ":sessions",
         ":task_queue_status",
         ":temporal_ui",
@@ -300,6 +302,34 @@ py_library(
     visibility = ["//python:__subpackages__"],
     deps = [
         "//python/temporal_agent_kit/boards:views",
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "schedule_times",
+    srcs = ["schedule_times.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        "@pypi//pydantic",
+        "@pypi//temporalio",
+    ],
+)
+
+py_library(
+    name = "schedules",
+    srcs = ["schedules.py"],
+    imports = ["../.."],
+    visibility = ["//python:__subpackages__"],
+    deps = [
+        ":agent_starts",
+        ":registry",
+        ":registry_changes",
+        ":schedule_times",
+        ":sessions",
+        "//python/temporal_agent_kit/agent_protocol:__init__",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

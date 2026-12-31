@@ -34,6 +34,7 @@ js_library(
         "//typescript/apps/ui/src/lib/mock:boardsScenario",
         "//typescript/apps/ui/src/lib/mock:metricsScenario",
         "//typescript/apps/ui/src/lib/mock:scenarios",
+        "//typescript/apps/ui/src/lib/mock:schedulesScenario",
     ],
 )
 

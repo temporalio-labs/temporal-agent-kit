@@ -9,8 +9,10 @@ import type {
   AgentRegistryResponse,
   AgentSseFrame,
   ChatRequest,
+  CreateScheduleRequest,
   CreateSessionRequest,
   CreateSessionResponse,
+  EditScheduleRequest,
   EvalRunDetail,
   EvalRunSummary,
   EvalRunsPage,
@@ -26,6 +28,10 @@ import type {
   OKFGraph,
   OKFGraphRequest,
   RegisterAgentsResponse,
+  ScheduleDetail,
+  ScheduleList,
+  SchedulePreview,
+  SchedulePreviewRequest,
   Session,
   SessionsPage,
   StartEvalRunRequest,
@@ -407,5 +413,62 @@ export class HttpAgentApi implements AgentApi {
 
   async boardEvents(boardId: string, after: number): Promise<BoardEventsAnswer> {
     return json<BoardEventsAnswer>(apiPath(`boards/${encodeURIComponent(boardId)}/events?after=${after}`));
+  }
+
+  async listSchedules(): Promise<ScheduleList> {
+    return json<ScheduleList>(apiPath("schedules"));
+  }
+
+  async getSchedule(scheduleId: string): Promise<ScheduleDetail | null> {
+    try {
+      return await json<ScheduleDetail>(apiPath(`schedules/${encodeURIComponent(scheduleId)}`));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async createSchedule(request: CreateScheduleRequest): Promise<ScheduleDetail> {
+    return json<ScheduleDetail>(apiPath("schedules"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request)
+    });
+  }
+
+  async editSchedule(scheduleId: string, request: EditScheduleRequest): Promise<ScheduleDetail> {
+    return json<ScheduleDetail>(apiPath(`schedules/${encodeURIComponent(scheduleId)}`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request)
+    });
+  }
+
+  async pauseSchedule(scheduleId: string, note: string | null): Promise<ScheduleDetail> {
+    return json<ScheduleDetail>(apiPath(`schedules/${encodeURIComponent(scheduleId)}/pause`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note })
+    });
+  }
+
+  async resumeSchedule(scheduleId: string): Promise<ScheduleDetail> {
+    return json<ScheduleDetail>(apiPath(`schedules/${encodeURIComponent(scheduleId)}/resume`), { method: "POST" });
+  }
+
+  async runScheduleNow(scheduleId: string): Promise<ScheduleDetail> {
+    return json<ScheduleDetail>(apiPath(`schedules/${encodeURIComponent(scheduleId)}/run`), { method: "POST" });
+  }
+
+  async deleteSchedule(scheduleId: string): Promise<void> {
+    await json<{ ok: boolean }>(apiPath(`schedules/${encodeURIComponent(scheduleId)}`), { method: "DELETE" });
+  }
+
+  async previewSchedule(request: SchedulePreviewRequest): Promise<SchedulePreview> {
+    return json<SchedulePreview>(apiPath("schedules/preview"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request)
+    });
   }
 }

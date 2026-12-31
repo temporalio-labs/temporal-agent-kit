@@ -10,8 +10,10 @@ import type {
   AgentRegistryResponse,
   AgentSseFrame,
   ChatRequest,
+  CreateScheduleRequest,
   CreateSessionRequest,
   CreateSessionResponse,
+  EditScheduleRequest,
   EvalRunDetail,
   EvalRunSummary,
   EvalRunsPage,
@@ -28,6 +30,10 @@ import type {
   OKFGraph,
   OKFGraphRequest,
   RegisterAgentsResponse,
+  ScheduleDetail,
+  ScheduleList,
+  SchedulePreview,
+  SchedulePreviewRequest,
   Session,
   SessionsPage,
   StartEvalRunRequest,
@@ -42,6 +48,7 @@ import type {
 import type { AgentApi } from "./client";
 import { boardEventsFixture, boardListFixture } from "$lib/mock/boardsScenario";
 import { metricsFixture } from "$lib/mock/metricsScenario";
+import { MockSchedules } from "$lib/mock/schedulesScenario";
 import { frame, meta, realisticQaScenario, type MockScenario } from "$lib/mock/scenarios";
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -147,12 +154,14 @@ export class MockAgentApi implements AgentApi {
   readonly #openedAt = Date.now();
   #sessions: Session[];
   #agents: AgentDescriptor[];
+  readonly #schedules: MockSchedules;
   #registrations = new Map<string, AgentRegistration>();
 
   constructor(scenario: MockScenario = realisticQaScenario) {
     this.#scenario = scenario;
     this.#sessions = [...scenario.sessions];
     this.#agents = [...scenario.agents];
+    this.#schedules = new MockSchedules(() => this.#agents, Date.now() / 1000);
   }
 
   async listAgents(): Promise<AgentRegistryResponse> {
@@ -271,6 +280,7 @@ export class MockAgentApi implements AgentApi {
   }
 
   async closeSession(sessionId: WorkflowId): Promise<void> {
+    this.#schedules.close(sessionId, Date.now() / 1000);
     // Mirrors the real close signal's observable effect, so the mock UI's stop control
     // behaves the same way it does against a live workflow.
     this.#sessions = this.#sessions.map((item) =>
@@ -483,5 +493,50 @@ export class MockAgentApi implements AgentApi {
   async boardEvents(boardId: string, after: number): Promise<BoardEventsAnswer> {
     await sleep(120);
     return boardEventsFixture(boardId, after, this.#openedAt, Date.now());
+  }
+
+  /* Made-up schedules in every state, changed in memory. */
+  async listSchedules(): Promise<ScheduleList> {
+    await sleep(120);
+    return this.#schedules.list(Date.now() / 1000);
+  }
+
+  async getSchedule(scheduleId: string): Promise<ScheduleDetail | null> {
+    await sleep(80);
+    return this.#schedules.get(scheduleId, Date.now() / 1000);
+  }
+
+  async createSchedule(request: CreateScheduleRequest): Promise<ScheduleDetail> {
+    await sleep(200);
+    return this.#schedules.create(request, Date.now() / 1000);
+  }
+
+  async editSchedule(scheduleId: string, request: EditScheduleRequest): Promise<ScheduleDetail> {
+    await sleep(200);
+    return this.#schedules.edit(scheduleId, request, Date.now() / 1000);
+  }
+
+  async pauseSchedule(scheduleId: string, note: string | null): Promise<ScheduleDetail> {
+    await sleep(120);
+    return this.#schedules.pause(scheduleId, note, Date.now() / 1000);
+  }
+
+  async resumeSchedule(scheduleId: string): Promise<ScheduleDetail> {
+    await sleep(120);
+    return this.#schedules.resume(scheduleId, Date.now() / 1000);
+  }
+
+  async runScheduleNow(scheduleId: string): Promise<ScheduleDetail> {
+    await sleep(120);
+    return this.#schedules.run(scheduleId, Date.now() / 1000);
+  }
+
+  async deleteSchedule(scheduleId: string): Promise<void> {
+    await sleep(120);
+    this.#schedules.delete(scheduleId);
+  }
+
+  async previewSchedule(request: SchedulePreviewRequest): Promise<SchedulePreview> {
+    return this.#schedules.preview(request, Date.now() / 1000);
   }
 }

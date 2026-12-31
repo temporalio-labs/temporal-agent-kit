@@ -1193,3 +1193,129 @@ export interface BoardEventsReady {
 
 /** `GET /api/boards/{board_id}/events`. */
 export type BoardEventsAnswer = BoardEventsReady | { status: "not_found"; board_id: string } | BoardsUnavailable;
+
+/* --- Schedules ---------------------------------------------------------------------------- */
+
+/** When a schedule runs, as the form can set it. */
+export type FormTiming =
+  | { kind: "interval"; every_seconds: number; offset_seconds: number }
+  /** At `HH:MM` on some days of the week, 0 being Sunday. */
+  | { kind: "days"; days: number[]; time: string }
+  | { kind: "cron"; expression: string };
+
+/** `other` is a timing the form can't set, such as several calendars at once. */
+export type ScheduleTiming = FormTiming | { kind: "other" };
+
+/** One session a schedule started. */
+export interface ScheduledRun {
+  session_id: WorkflowId;
+  /** When it was due, or when someone pressed "Run now". */
+  due_at: UnixEpochSeconds;
+  /** Null while it is open. */
+  closed_at: UnixEpochSeconds | null;
+  outcome: "open" | "finished" | "failed" | "stopped";
+}
+
+export type ScheduleStatus =
+  | { kind: "scheduled" }
+  | { kind: "running" }
+  /** An open run is keeping later ones from starting. */
+  | { kind: "skipping"; open_run: ScheduledRun; missed: number }
+  | { kind: "failed" }
+  | { kind: "paused"; note: string | null }
+  | { kind: "ended" };
+
+export interface ScheduleSummary {
+  schedule_id: string;
+  /** The agent's registry key, and its label. */
+  agent: string;
+  agent_label: string;
+  timing: ScheduleTiming;
+  time_zone: string;
+  status: ScheduleStatus;
+  /** Null while paused, or once ended. */
+  next_run_at: UnixEpochSeconds | null;
+  /** The last week's runs, newest first: the newest hundred, and when the oldest of all was due. */
+  past: { runs: ScheduledRun[]; since: UnixEpochSeconds | null };
+  /** The next week's times, soonest first: the first hundred, and the last of all. */
+  upcoming: { times: UnixEpochSeconds[]; until: UnixEpochSeconds | null };
+}
+
+/** `GET /api/schedules`. */
+export interface ScheduleList {
+  schedules: ScheduleSummary[];
+  read_at: UnixEpochSeconds;
+  /** The namespace holds more schedules than are read, so some may be missing. */
+  truncated: boolean;
+  /** Set when there were too many runs to read: earlier ones aren't listed. */
+  runs_since: UnixEpochSeconds | null;
+}
+
+export interface FirstMessage {
+  handler: string;
+  payload: JsonRecord;
+}
+
+/** What a run does when the one before it is still open. */
+export type ScheduleOverlap = "skip" | "buffer_one" | "buffer_all" | "cancel_other" | "terminate_other" | "allow_all";
+
+/** `GET /api/schedules/{schedule_id}`. */
+export interface ScheduleDetail extends ScheduleSummary {
+  task_queue: string;
+  /** What each run is sent; `unreadable` when it isn't an agent's config and init data. */
+  start:
+    | { kind: "readable"; init_data: JsonRecord | null; first_message: FirstMessage | null; close_after_idle_seconds: number | null }
+    | { kind: "unreadable" };
+  overlap: ScheduleOverlap;
+  created_at: UnixEpochSeconds;
+  changed_at: UnixEpochSeconds | null;
+  ends_at: UnixEpochSeconds | null;
+  /** Set when it ends after a number of runs, with about when it starts the last. */
+  runs_left: number | null;
+  last_run_at: UnixEpochSeconds | null;
+  /** About when Temporal removes it, once it has ended. */
+  removed_at: UnixEpochSeconds | null;
+  next_runs: UnixEpochSeconds[];
+  recent_runs: ScheduledRun[];
+}
+
+export type ScheduleEnds = { kind: "never" } | { kind: "date"; last_day: string } | { kind: "runs"; runs: number };
+
+/** What a schedule starts. */
+export interface ScheduledStart {
+  /** The agent's registry key. */
+  agent: string;
+  init_data: JsonRecord | null;
+  first_message: FirstMessage | null;
+  overlap: ScheduleOverlap;
+  /** Null leaves it to the agent, and 0 never closes an idle run. */
+  close_after_idle_seconds: number | null;
+}
+
+export interface CreateScheduleRequest extends ScheduledStart {
+  schedule_id: string;
+  timing: FormTiming;
+  time_zone: string;
+  ends: ScheduleEnds;
+}
+
+/** `when` and `ends` are null to stay as they are. */
+export interface EditScheduleRequest extends ScheduledStart {
+  when: { timing: FormTiming; time_zone: string } | null;
+  ends: ScheduleEnds | null;
+}
+
+export interface SchedulePreviewRequest {
+  timing: FormTiming;
+  time_zone: string;
+  ends: ScheduleEnds;
+}
+
+export interface SchedulePreview {
+  /** The first few times. */
+  next_runs: UnixEpochSeconds[];
+  /** Whether those are all of them. */
+  complete: boolean;
+  /** Times a week, not counting an end. */
+  runs_a_week: number;
+}
