@@ -2,7 +2,7 @@
 
 Build durable agents using Python, Temporal, and your preferred AI SDK.
 
-[Project overview](https://github.com/temporal-community/temporal-agent-kit/blob/main/README.md) · [TypeScript guide](https://github.com/temporal-community/temporal-agent-kit/blob/main/typescript/packages/core/README.md) · [Harness API](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/api/README.md)
+[Project overview](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/README.md) · [TypeScript guide](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/typescript/packages/core/README.md) · [Harness API](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/api/README.md)
 
 <a id="coding-agent-setup-and-starter"></a>
 
@@ -136,7 +136,7 @@ After upgrading the SDK, rerun the `skills install` commands to update unchanged
 Local edits produce a conflict and are preserved. Application-client guidance is in the installed
 skill's `references/api.md`.
 
-See [coding-agent development](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/agent-development.md)
+See [coding-agent development](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/agent-development.md)
 for skill discovery and updates. The `init`, `skills`, and `doctor` commands ship with the base
 package; `dev`, `serve`, and OpenAPI export require the `ui` extra.
 
@@ -151,10 +151,10 @@ The reference below covers existing projects, model integration extras, and repo
 
 Clone at a release tag. You need [just](https://just.systems/),
 [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`, and the
-[`temporal` CLI](https://docs.temporal.io/cli) (see [Requirements](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/examples.md#requirements)).
+[`temporal` CLI](https://docs.temporal.io/cli) (see [Requirements](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/examples.md#requirements)).
 
 ```bash
-git clone --branch 0.18.0 https://github.com/temporal-community/temporal-agent-kit.git
+git clone --branch 0.18.0 https://github.com/temporalio-labs/temporal-agent-kit.git
 cd temporal-agent-kit
 cp .env.example .env.local   # then set GEMINI_API_KEY (and/or OPENAI_API_KEY)
 ```
@@ -168,7 +168,7 @@ just dev            # 2. Agent Kit server and all example agent workers
 
 Open <http://localhost:8000> and start a session. There's no install step — the recipes build with
 Bazel, which fetches dependencies on first run. Every example follows the same three recipes; see
-[Run the examples](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/examples.md#run-the-examples) for the rest of them, including running all eight behind
+[Run the examples](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/examples.md#run-the-examples) for the rest of them, including running all eight behind
 one UI.
 
 Git will note that you're in "detached HEAD" — that's expected, it just means you're sitting on
@@ -237,7 +237,7 @@ is given (`serve one/agents.toml two/agents.toml`), so a single UI can list agen
 one project. A running server takes more without a restart:
 `uv run temporal-agent-kit agents add other/agents.toml`, or "Add agents" in the console.
 `agents list`, `agents retire <key>` and `agents delete <key>` manage what it holds. The same files
-register eval suites in `[[eval_suites]]` entries; see [Evaluate agent sessions](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/evals.md#run-eval-suites-from-the-console).
+register eval suites in `[[eval_suites]]` entries; see [Evaluate agent sessions](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/evals.md#run-eval-suites-from-the-console).
 
 That registry is what lists the launchable agents:
 
@@ -287,7 +287,7 @@ uv run temporal-agent-kit serve --temporal-config-file temporal.toml --temporal-
 `TEMPORAL_PROFILE`; `uv run temporal-agent-kit --help` documents the full precedence order.
 
 Need the API and UI mounted inside your own FastAPI service instead? See
-[Self-hosting the web app](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/api/hosting.md#self-hosting-the-web-app).
+[Self-hosting the web app](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/api/hosting.md#self-hosting-the-web-app).
 
 #### Add agents to a running server
 
@@ -347,7 +347,7 @@ Combine them in one spec, e.g. `uv add 'temporal-agent-kit[ui,code-mode,genai]==
 ## Versioning and stability
 
 **Pin to a release.** Every release is listed on the
-[releases page](https://github.com/temporal-community/temporal-agent-kit/releases) and
+[releases page](https://github.com/temporalio-labs/temporal-agent-kit/releases) and
 published to [PyPI](https://pypi.org/project/temporal-agent-kit/). A release tag marks a
 commit that is known-good at the moment it was cut: the tests passed, and the published wheel and
 sdist were built from that commit, browser UI included.
@@ -360,7 +360,7 @@ Two artifacts come out of a release, and they pin differently:
 
 **This project is very early and experimental - `main` may break at any time.**
 
-Releases are cut when the maintainers judge the state stable ([how](https://github.com/temporal-community/temporal-agent-kit/blob/main/RELEASE.md)). This project is
+Releases are cut when the maintainers judge the state stable ([how](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/RELEASE.md)). This project is
 **experimental** and pre-1.0: APIs will change between releases, without warning. Pinning is what
 keeps that churn from reaching you unannounced — so pin, and upgrade deliberately when you want
 to try out new Agent Kit capabilities.
@@ -515,7 +515,7 @@ shows nothing, so it must render the handler's output.
 A caller can override the agent's default when it starts a session, with
 `AgentConfig(stream_model_deltas=...)`. Set it to `False` for a session nobody watches live,
 such as a background job, or to `True` to stream for an agent whose default is off. Agent
-experiments start their trials with it off (see [Experiment inputs](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/evals.md#experiment-inputs)).
+experiments start their trials with it off (see [Experiment inputs](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/evals.md#experiment-inputs)).
 
 ### Starting an agent on a Schedule
 
@@ -599,7 +599,7 @@ seconds while a running turn publishes, after every 1,000 events, and once more 
 never waits for the copy, and a failed copy is retried, idle or not, until it
 succeeds: the events stay in the stream.
 
-The [event export README](https://github.com/temporal-community/temporal-agent-kit/blob/main/python/temporal_agent_kit/event_export/README.md)
+The [event export README](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/python/temporal_agent_kit/event_export/README.md)
 covers the tables, example queries, writing your own sink, and running a lake in production.
 
 By default the sink is a [DuckLake](https://ducklake.select) on the worker's machine, in
@@ -650,11 +650,11 @@ worker. See [Metrics for the console](temporal_agent_kit/event_export/README.md#
 
 ## Further reading
 
-- [Harness API and session lifecycle](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/api/README.md)
-- [Messages and handler behavior](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/messages.md)
-- [Approvals and auto mode](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/approvals.md)
-- [Boards: agents working together](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/boards.md)
-- [Code Mode, files, and subagents](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/code-mode.md)
-- [Build a React or Svelte UI](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/client-ui.md)
-- [Run the repository examples](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/guides/examples.md)
-- [Embed the web app in FastAPI](https://github.com/temporal-community/temporal-agent-kit/blob/main/docs/api/hosting.md)
+- [Harness API and session lifecycle](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/api/README.md)
+- [Messages and handler behavior](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/messages.md)
+- [Approvals and auto mode](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/approvals.md)
+- [Boards: agents working together](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/boards.md)
+- [Code Mode, files, and subagents](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/code-mode.md)
+- [Build a React or Svelte UI](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/client-ui.md)
+- [Run the repository examples](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/guides/examples.md)
+- [Embed the web app in FastAPI](https://github.com/temporalio-labs/temporal-agent-kit/blob/main/docs/api/hosting.md)
