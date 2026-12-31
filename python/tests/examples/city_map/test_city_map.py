@@ -234,6 +234,18 @@ async def test_a_crew_draws_a_map_whose_tiles_join(
         assert (await http.get("/api/cities/..%2Fother")).status_code == 404
 
 
+async def test_the_page_can_be_served_under_a_path_prefix(tmp_path: Path):
+    Gallery(tmp_path).plan("small", City(title="Small", mood="daylight", rows=2, cols=2))
+    page = httpx.ASGITransport(app=create_app(Gallery(tmp_path), base_path="/city-map"))
+    async with httpx.AsyncClient(transport=page, base_url="http://test") as http:
+        bare = await http.get("/city-map")
+        assert (bare.status_code, bare.headers["location"]) == (307, "/city-map/")
+        assert (await http.get("/city-map/")).status_code == 200
+        cities = await http.get("/city-map/api/cities")
+        assert cities.json() == [{"id": "small", "title": "Small"}]
+        assert (await http.get("/api/cities")).status_code == 404
+
+
 def test_a_large_map_is_looked_at_whole_or_a_part_at_a_time(tmp_path: Path):
     gallery = Gallery(tmp_path)
     city = City(title="Big", mood="night", rows=12, cols=12)

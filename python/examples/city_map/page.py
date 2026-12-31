@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from examples.city_map.art import tile_svg
 from examples.city_map.gallery import Gallery
 
 
-def create_app(gallery: Gallery) -> FastAPI:
+def create_app(gallery: Gallery, *, base_path: str = "") -> FastAPI:
+    """The page and its API, under ``base_path`` (e.g. ``/city-map``) if one is given."""
     app = FastAPI()
 
     @app.get("/")
@@ -48,4 +49,14 @@ def create_app(gallery: Gallery) -> FastAPI:
         headers = {"Cache-Control": "public, max-age=31536000, immutable"}
         return Response(tile_svg(drawing, plan), media_type="image/svg+xml", headers=headers)
 
-    return app
+    if not base_path:
+        return app
+    prefixed = FastAPI()
+
+    # The page's own URLs are relative, so it has to be opened with the trailing slash.
+    @prefixed.get(base_path)
+    def add_slash() -> RedirectResponse:
+        return RedirectResponse(f"{base_path}/")
+
+    prefixed.mount(base_path, app)
+    return prefixed
