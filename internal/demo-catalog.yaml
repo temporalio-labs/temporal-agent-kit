@@ -1,0 +1,163 @@
+# INTERNAL TO TEMPORAL: not part of the Agent Kit, and not an example to copy. If you use the Agent
+# Kit, ignore this file; nothing in the packages or the examples reads it.
+#
+# It configures Temporal's own internally hosted deployment of the examples, which runs the image
+# built from demo-catalog.DOCKERFILE beside it.
+apiVersion: registry.tmprl-demo.cloud/v1alpha1
+kind: DemoProject
+# Runs on live only; test has no copy.
+metadata:
+  name: agent-harness-examples
+  annotations:
+    registry.tmprl-demo.cloud/operator: v2
+spec:
+  registry:
+    title: Temporal Agent Kit Examples
+    summary: >-
+      Built with Python and TypeScript on the Temporal Agent Kit, with OpenAI,
+      Pydantic AI and Gemini agents. Demonstrates durable sessions, streaming,
+      tool approvals, subagents, Code Mode, a multi-agent flow studio and a
+      crew that draws a city map from a shared task board. Use case: the Agent
+      Kit's example agents.
+    tags: [AI Agents, Human-in-the-Loop]
+    temporalSdks: [Python, TypeScript]
+    aiSdks: [OpenAI Agents SDK, Pydantic AI, Google GenAI SDK, Temporal Agent Kit]
+
+  source:
+    repo: https://github.com/temporal-community/temporal-agent-kit
+
+  builds:
+    app:
+      context: .
+      dockerfile: internal/demo-catalog.DOCKERFILE
+
+  secrets:
+    openai:
+      shared: openai
+      requiredProperties: [OPENAI_API_KEY]
+    gemini:
+      shared: gemini
+      requiredProperties: [GEMINI_API_KEY]
+
+  # Every component but python-workers runs one program from the image (/app/bin).
+  # TASK_QUEUE_PREFIX puts every worker's queue and the server's routing under one
+  # base; it must be the same in every Temporal component.
+  components:
+    server:
+      build: app
+      command:
+        - /app/bin/cli
+        - serve
+        - python/examples/openai_hello/agents.toml
+        - python/examples/agent_dag/agents.toml
+        - python/examples/pydantic_ai_hello/agents.toml
+        - python/examples/monty/agents.toml
+        - python/examples/code_mode_memory/agents.toml
+        - python/examples/city_map/agents.toml
+        - typescript/examples/openai_hello/agents.toml
+        - typescript/examples/monty/agents.toml
+        - --port
+        - "8000"
+      temporalAccess: true
+      env:
+        - name: TASK_QUEUE_PREFIX
+          value: agent-harness-examples
+      ports:
+        - name: http
+          containerPort: 8000
+          servicePort: 80
+    # The Python workers and the city map's page, in one container so they share its disk. Each
+    # worker writes its events to a local store there (~/.temporal-agent-kit/events), which the
+    # server's metrics page reads through one worker only; the city map's page reads the drawings
+    # its worker keeps. Keep one replica: each pod has its own disk. Metrics, boards, maps and Code
+    # Mode Memory's memories reset when the container restarts. If one program exits, the script
+    # stops the others and the container restarts. Requests are six components' defaults.
+    #
+    # If we get a bucket (and a database for the event store's catalog), consider giving each
+    # worker its own component again, so they don't share resources, API keys and restarts. Do that
+    # deliberately, not on a whim: a store that outlives the pods is harder to maintain, for example
+    # when an Agent Kit upgrade needs a schema migration. The local store just resets itself. The
+    # city map's page would still have to run beside its worker.
+    python-workers:
+      build: app
+      command:
+        - /bin/bash
+        - -c
+        - |
+          trap 'kill $(jobs -p) 2>/dev/null; wait' EXIT
+          trap 'exit 0' TERM INT
+          /app/bin/py-openai_hello-worker &
+          /app/bin/py-agent_dag-worker &
+          /app/bin/py-pydantic_ai_hello-worker &
+          /app/bin/py-monty-worker &
+          /app/bin/py-code_mode_memory-worker &
+          /app/bin/py-city_map-worker &
+          BASE_PATH=/city-map /app/bin/city-map-page 5175 &
+          wait -n
+          echo "python-workers: a program exited with status $?; restarting all" >&2
+          exit 1
+      worker: true
+      replicas: 1
+      secrets: [openai, gemini]
+      resources:
+        requests:
+          cpu: 600m
+          memory: 1536Mi
+      env:
+        - name: TASK_QUEUE_PREFIX
+          value: agent-harness-examples
+      ports:
+        - name: city-map
+          containerPort: 5175
+    ts-openai-hello-worker:
+      build: app
+      command: [/app/bin/ts-openai-hello-worker]
+      worker: true
+      replicas: 1
+      secrets: [openai]
+      env:
+        - name: TASK_QUEUE_PREFIX
+          value: agent-harness-examples
+    ts-monty-worker:
+      build: app
+      command: [/app/bin/ts-monty-worker]
+      worker: true
+      replicas: 1
+      secrets: [gemini]
+      env:
+        - name: TASK_QUEUE_PREFIX
+          value: agent-harness-examples
+    # The agent_dag studio, served under /studio (the ingress keeps the prefix).
+    studio:
+      build: app
+      command: [/app/bin/agent-dag-studio, "5173"]
+      env:
+        - name: BASE_PATH
+          value: /studio
+      ports:
+        - name: http
+          containerPort: 5173
+
+  ingress:
+    subdomain: agent-harness-examples
+    temporalAuthRequired: true
+    routes:
+      - pathPrefix: /api
+        component: server
+        port: http
+      - pathPrefix: /studio
+        component: studio
+        port: http
+      # The city map being drawn, by the City Map Planner's crew.
+      - pathPrefix: /city-map
+        component: python-workers
+        port: city-map
+      - pathPrefix: /
+        component: server
+        port: http
+
+  # The console's page, served by the same process as the API.
+  smokeCheck:
+    path: /
+    expectedStatus: 200
+    timeoutSeconds: 15
