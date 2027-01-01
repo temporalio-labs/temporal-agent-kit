@@ -1,24 +1,49 @@
-"""Build an experiment from Python suite classes and typed parameters."""
+"""Build an experiment from Python agent and suite classes and typed parameters."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Generic, Self, overload
+from uuid import uuid4
 
-from pydantic import JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
 from typing_extensions import TypeVar
 
-from temporal_agent_kit.evals.agent_experiment import AgentExperimentInput, AgentVariant, ExperimentTask
+from temporal_agent_kit.agent_workflow import agent_handlers, agent_init_data, agent_workflow_type
+from temporal_agent_kit.evals.agent_experiment import (
+    AgentExperimentInput,
+    ExperimentTask,
+    ExperimentVariant,
+)
 from temporal_agent_kit.evals.eval_workflow import EvalSuite, _resolve_suite_checks, _suite_spec
 from temporal_agent_kit.evals.suite_params import (
     EvalSuiteParams,
     NoParams,
     _decode_params,
     _encode_params,
+    _fill_trial_uuid,
 )
 
 _D = TypeVar("_D", bound=EvalSuiteParams, default=NoParams)
 _P = TypeVar("_P", bound=EvalSuiteParams)
+
+
+class AgentVariant(BaseModel):
+    """One agent to compare: an ``@agent.defn`` class whose worker polls ``agent_task_queue``,
+    started with ``start_data``: its complete init data, or its defaults when unset."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1)
+    agent: type
+    agent_task_queue: str = Field(min_length=1)
+    start_data: dict[str, JsonValue] | None = None
+
+    @field_validator("agent", mode="before")
+    @classmethod
+    def _is_an_agent(cls, agent: type) -> type:
+        agent_workflow_type(agent)  # Raises TypeError for anything else.
+        return agent
 
 
 @dataclass(frozen=True)
@@ -29,13 +54,12 @@ class _Task:
 
 
 class ExperimentBuilder(Generic[_D]):
-    """Build a wire request after validating tasks against their selected suites."""
+    """Build a wire request after validating variants and tasks against the agents and suites that
+    run them."""
 
     def __init__(
         self,
         *,
-        agent: str,
-        agent_task_queue: str,
         default_eval_suite: type[EvalSuite[_D]] | None = None,
         default_eval_task_queue: str | None = None,
         repetitions: int = 1,
@@ -43,8 +67,6 @@ class ExperimentBuilder(Generic[_D]):
         trial_timeout_seconds: int = 300,
         stream_model_deltas: bool = False,
     ) -> None:
-        self._agent = agent
-        self._agent_task_queue = agent_task_queue
         self._default_suite = default_eval_suite
         self._default_task_queue = default_eval_task_queue
         self._suite_task_queues: dict[type[EvalSuite[Any]], str] = {}
@@ -106,6 +128,42 @@ class ExperimentBuilder(Generic[_D]):
         return self
 
     def build(self) -> AgentExperimentInput:
+        """The request, once every task fits its suite and every variant's agent, and every
+        variant's start data fits its own agent. Raises one ``ValueError`` listing what does not."""
+        problems: list[str] = []
+        for variant in self._variants:
+            where = f"variant {variant.id!r}: {variant.agent.__qualname__}"
+            init_data = agent_init_data(variant.agent)
+            if variant.start_data is None:
+                if init_data is not None and init_data.required:
+                    problems.append(f"{where} requires start_data ({init_data.model.__name__})")
+            elif init_data is None:
+                problems.append(f"{where} takes no start_data")
+            else:
+                try:
+                    # As the agent validates it when a trial starts, with the trial's UUID in place.
+                    init_data.model.model_validate(
+                        _fill_trial_uuid(variant.start_data, str(uuid4()))
+                    )
+                except ValidationError as exc:
+                    problems.append(f"{where} refuses its start_data: {exc}")
+        for agent in dict.fromkeys(variant.agent for variant in self._variants):
+            handlers = agent_handlers(agent)
+            for task in self._tasks:
+                handler = handlers.get(task.data.handler)
+                if handler is None:
+                    problems.append(
+                        f"task {task.data.id!r}: {agent.__qualname__} has no handler "
+                        f"{task.data.handler!r}, only {', '.join(sorted(handlers))}"
+                    )
+                    continue
+                try:
+                    handler.input_type.model_validate(task.data.payload)
+                except ValidationError as exc:
+                    problems.append(
+                        f"task {task.data.id!r}: {agent.__qualname__}.{handler.name} refuses its "
+                        f"payload: {exc}"
+                    )
         default = self._default_suite
         default_spec = _suite_spec(default) if default is not None else None
         suites_by_name: dict[str, type[EvalSuite[Any]]] = {}
@@ -121,26 +179,26 @@ class ExperimentBuilder(Generic[_D]):
             )
             registered = suites_by_name.setdefault(name, suite)
             if registered is not suite:
-                raise ValueError(
-                    f"Task {task.data.id!r}: Workflow Type {name!r} is used by both "
+                problems.append(
+                    f"task {task.data.id!r}: Workflow Type {name!r} is used by both "
                     f"{registered.__module__}.{registered.__qualname__} and "
                     f"{suite.__module__}.{suite.__qualname__}"
                 )
-            params_type = declaration.params
-            params = task.params
-            if params is not None and not isinstance(params, params_type):
-                raise TypeError(
-                    f"Task {task.data.id!r} uses {name}, which requires {params_type.__name__}"
+            data = None
+            if task.params is not None and not isinstance(task.params, declaration.params):
+                problems.append(
+                    f"task {task.data.id!r}: {name} requires {declaration.params.__name__}, not "
+                    f"{type(task.params).__name__}"
                 )
-            data = _encode_params(params) if params is not None else None
-            try:
-                validated_params = _decode_params(params_type, data)
-            except ValidationError as exc:
-                raise ValueError(f"Invalid eval params for task {task.data.id!r}: {exc}") from exc
-            try:
-                _resolve_suite_checks(declaration, validated_params)
-            except ValueError as exc:
-                raise ValueError(f"Task {task.data.id!r}: {exc}") from exc
+            else:
+                if task.params is not None:
+                    data = _encode_params(task.params)
+                try:
+                    _resolve_suite_checks(declaration, _decode_params(declaration.params, data))
+                except ValidationError as exc:
+                    problems.append(f"task {task.data.id!r}: {name} refuses its eval_params: {exc}")
+                except ValueError as exc:
+                    problems.append(f"task {task.data.id!r}: {exc}")
             tasks.append(
                 task.data.model_copy(
                     update={
@@ -151,20 +209,32 @@ class ExperimentBuilder(Generic[_D]):
             )
         eval_task_queues = {}
         for suite, task_queue in self._suite_task_queues.items():
-            name = _suite_spec(suite)[0]
-            if suites_by_name.get(name) is not suite:
-                raise ValueError(f"{suite.__qualname__} has a task queue but no task uses it")
-            eval_task_queues[name] = task_queue
-        return AgentExperimentInput(
-            agent=self._agent,
-            agent_task_queue=self._agent_task_queue,
-            default_eval_suite=default_spec[0] if default_spec is not None else None,
-            default_eval_task_queue=self._default_task_queue,
-            eval_task_queues=eval_task_queues,
-            tasks=tasks,
-            variants=list(self._variants),
-            repetitions=self._repetitions,
-            max_concurrency=self._max_concurrency,
-            trial_timeout_seconds=self._trial_timeout_seconds,
-            stream_model_deltas=self._stream_model_deltas,
-        )
+            if all(task.suite is not suite for task in self._tasks):
+                problems.append(f"{suite.__qualname__} has a task queue but no task uses it")
+                continue
+            eval_task_queues[_suite_spec(suite)[0]] = task_queue
+        try:
+            request = AgentExperimentInput(
+                default_eval_suite=default_spec[0] if default_spec is not None else None,
+                default_eval_task_queue=self._default_task_queue,
+                eval_task_queues=eval_task_queues,
+                tasks=tasks,
+                variants=[
+                    ExperimentVariant(
+                        id=variant.id,
+                        agent=agent_workflow_type(variant.agent),
+                        agent_task_queue=variant.agent_task_queue,
+                        start_data=variant.start_data,
+                    )
+                    for variant in self._variants
+                ],
+                repetitions=self._repetitions,
+                max_concurrency=self._max_concurrency,
+                trial_timeout_seconds=self._trial_timeout_seconds,
+                stream_model_deltas=self._stream_model_deltas,
+            )
+            if not problems:
+                return request
+        except ValidationError as exc:
+            problems.append(str(exc))
+        raise ValueError("Invalid experiment:\n" + "\n".join(problems))

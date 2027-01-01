@@ -290,6 +290,7 @@ py_library(
         ":sessions",
         "//python/temporal_agent_kit/evals:__init__",
         "//python/temporal_agent_kit/evals:agent_experiment",
+        "//python/temporal_agent_kit/evals:suite_params",
         "@pypi//pydantic",
         "@pypi//temporalio",
     ],

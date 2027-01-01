@@ -53,7 +53,7 @@ const RUN = {
   closed_at: Date.now() / 1000,
   execution_status: "COMPLETED",
   closed: true,
-  summary: { agent: "SupportAgent", eval_suite: "ReplyQualityEvals", tasks: 2, variants: 2, repetitions: 3 },
+  summary: { agents: ["SupportAgent"], eval_suite: "ReplyQualityEvals", tasks: 2, variants: 2, repetitions: 3 },
   stop: null
 };
 const trials = [];
@@ -226,11 +226,9 @@ describe("experiment panes", () => {
      order-status's second repetition running (one agent, one eval suite), the third repetition
      not started. */
   const LIVE_INPUT = {
-    agent: "SupportAgent",
-    agent_task_queue: "support",
     eval_suite: "ReplyQualityEvals",
     tasks: [{ id: "refund-request", handler: "ask", payload: {} }, { id: "order-status", handler: "ask", payload: {} }],
-    variants: [{ id: "baseline", start_data: null }, { id: "concise", start_data: null }],
+    variants: [{ id: "baseline", agent: "SupportAgent", agent_task_queue: "support", start_data: null }, { id: "concise", agent: "SupportAgent", agent_task_queue: "support", start_data: null }],
     repetitions: 3,
     max_concurrency: 4,
     trial_timeout_seconds: 300
@@ -323,13 +321,11 @@ describe("experiment panes", () => {
   it("the_experiment_pane_shows_the_run_what_differs_between_variants_and_each_task_while_it_runs", () => {
     const running = { ...RUN, execution_status: "RUNNING", closed: false, closed_at: null };
     const input = {
-      agent: "SupportAgent",
-      agent_task_queue: "support",
       default_eval_suite: "ReplyQualityEvals",
       tasks: [{ id: "refund-request", handler: "ask", payload: { text: "Where is my refund?" } }],
       variants: [
-        { id: "baseline", start_data: null },
-        { id: "terse", start_data: { model: "gpt-5-mini", instructions: "Be brief." } }
+        { id: "baseline", agent: "SupportAgent", agent_task_queue: "support", start_data: null },
+        { id: "terse", agent: "SupportAgent", agent_task_queue: "support", start_data: { model: "gpt-5-mini", instructions: "Be brief." } }
       ],
       repetitions: 3,
       max_concurrency: 4,
@@ -338,7 +334,7 @@ describe("experiment panes", () => {
     open(running, { experiment: running, input, result: null, failure: null });
     const { body } = render(ExperimentOverviewPane);
     assert.doesNotMatch(body, /Running \d+ trials/, "the setup is shown while the experiment runs");
-    assert.match(body, /SupportAgent[\s\S]*?support[\s\S]*?ReplyQualityEvals/);
+    assert.match(body, /SupportAgent[\s\S]*?ReplyQualityEvals/);
     assert.match(body, /6 trials[\s\S]*?1 task × 2 agent variants × 3 repetitions/);
     assert.match(body, /4 trials[\s\S]*?at a time/);
     assert.match(body, /5 min/);
@@ -348,8 +344,32 @@ describe("experiment panes", () => {
     assert.match(body, /refund-request[\s\S]*?sent to[\s\S]*?ask[\s\S]*?Where is my refund\?/);
   });
 
+  it("an_experiment_of_several_agents_names_each_variants_agent_and_queue", () => {
+    const running = { ...RUN, summary: null, execution_status: "RUNNING", closed: false, closed_at: null };
+    const input = {
+      default_eval_suite: "ReplyQualityEvals",
+      tasks: [{ id: "refund-request", handler: "ask", payload: {} }],
+      variants: [
+        { id: "openai", agent: "OpenAIAgent", agent_task_queue: "openai", start_data: null },
+        { id: "claude", agent: "ClaudeAgent", agent_task_queue: "claude", start_data: null },
+        { id: "claude-next", agent: "ClaudeAgent", agent_task_queue: "claude-next", start_data: null }
+      ],
+      repetitions: 1,
+      max_concurrency: 4,
+      trial_timeout_seconds: 300
+    };
+    open(running, { experiment: running, input, result: null, failure: null });
+    const text = render(ExperimentOverviewPane).body.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+    assert.match(text, /Agent OpenAIAgent, ClaudeAgent/, "each agent type once in the header");
+    assert.match(text, /3 trials of OpenAIAgent, ClaudeAgent/);
+    assert.doesNotMatch(text, /starts with the same init data/, "different agents have defaults of their own");
+    assert.match(text, /openai ?OpenAIAgent on openai.*?claude ?ClaudeAgent on claude .*?claude-next ?ClaudeAgent on claude-next/);
+    experiments.runs = [{ ...RUN, summary: { ...RUN.summary, agents: ["OpenAIAgent", "ClaudeAgent"] } }];
+    assert.match(render(ExperimentsPane).body, /OpenAIAgent, ClaudeAgent/);
+  });
+
   it("the_experiment_pane_names_the_experiment_and_switches_the_one_report_beside_it", () => {
-    const input = { agent: "SupportAgent", agent_task_queue: "support", default_eval_suite: "ReplyQualityEvals", tasks: [], variants: [{ id: "baseline", start_data: null }], repetitions: 3, max_concurrency: 4, trial_timeout_seconds: 300 };
+    const input = { default_eval_suite: "ReplyQualityEvals", tasks: [], variants: [{ id: "baseline", agent: "SupportAgent", agent_task_queue: "support", start_data: null }], repetitions: 3, max_concurrency: 4, trial_timeout_seconds: 300 };
     open(RUN, { ...DETAIL, input });
     const picked = [];
     const { body } = render(ExperimentOverviewPane, { props: { report: "experimentDiagnostics", onReport: (report) => picked.push(report) } });

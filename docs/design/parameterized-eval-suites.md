@@ -95,9 +95,8 @@ class OrderJsonEvals(EvalSuite[OrderJsonParams]):
     )
 
 experiment = (
-    ExperimentBuilder(agent="SupportAgent", agent_task_queue="support",
-                      default_eval_suite=ShortAnswerEvals)
-    .variant(AgentVariant(id="baseline"))
+    ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
+    .variant(AgentVariant(id="baseline", agent=SupportAgent, agent_task_queue="support"))
     .task("brief_reply", handler="ask",
           payload={"text": "What is a Temporal Workflow?"},
           eval_params=ShortAnswerParams(max_words=20))
@@ -120,12 +119,13 @@ starts, because `expected_json` is required.
 
 The runtime flow:
 
-- Python code builds experiments with the typed `ExperimentBuilder`, which takes only suite
-  classes and turns them into names. HTTP callers send suite registry keys and JSON params, and
-  the web route turns the keys into names. Both produce the same `AgentExperimentInput`, carrying
-  suite names and JSON.
-- Validation runs before any trial starts. Python callers get it in `build()`; the web route
-  validates against each suite's published params schema.
+- Python code builds experiments with the typed `ExperimentBuilder`, which takes agent and suite
+  classes and turns them into names. HTTP callers send agent and suite registry keys and JSON
+  params, and the web route turns the keys into names. Both produce the same
+  `AgentExperimentInput`, carrying names and JSON.
+- Validation runs before any trial starts, and reports everything the agents and suites refuse in
+  one error. Python callers get it in `build()`; the web route validates against the schemas each
+  agent and suite publishes.
 - `AgentExperiment` passes each task's params through unread to the suite's child workflow, as
   part of `EvalSuiteInput`, on the task queue that suite's worker polls.
 - The suite validates the params as `P`, fills in its criteria, runs its checks, and records the
@@ -214,8 +214,7 @@ Pyright verifies the link between a task's suite and its params for every task t
 including tasks on the default suite:
 
 ```python
-b = ExperimentBuilder(agent="SupportAgent", agent_task_queue="support",
-                      default_eval_suite=ShortAnswerEvals)
+b = ExperimentBuilder(default_eval_suite=ShortAnswerEvals)
 payload = {"text": "What is a Temporal Workflow?"}
 
 # OK: own suite, matching params
@@ -330,8 +329,6 @@ A queue belongs to a suite, not a task, so it is set once per suite. In Python:
 
 ```python
 ExperimentBuilder(
-    agent="SupportAgent",
-    agent_task_queue="support",
     default_eval_suite=ShortAnswerEvals,
     default_eval_task_queue="support-evals",  # optional
 ).eval_suite(RefundPolicyEvals, task_queue="billing-evals")  # optional, once per suite
@@ -343,16 +340,15 @@ queue, so HTTP callers never name queues.
 
 ## Building experiments: `ExperimentBuilder`
 
-Python code builds experiments through a typed builder that takes suite classes. Suite names
-exist only on the wire, in `AgentExperimentInput`, which the workflow, the console and the API
+Python code builds experiments through a typed builder that takes agent and suite classes. Their
+names exist only on the wire, in `AgentExperimentInput`, which the workflow, the console and the API
 share.
 
 ```python
 D = TypeVar("D", bound=EvalSuiteParams, default=NoParams)  # the default suite's params
 
 class ExperimentBuilder(Generic[D]):
-    def __init__(self, *, agent: str, agent_task_queue: str,
-                 default_eval_suite: type[EvalSuite[D]] | None = None,
+    def __init__(self, *, default_eval_suite: type[EvalSuite[D]] | None = None,
                  default_eval_task_queue: str | None = None, ...) -> None: ...
 
     def eval_suite(self, suite: type[EvalSuite[Any]], *, task_queue: str) -> Self: ...
@@ -375,12 +371,14 @@ class ExperimentBuilder(Generic[D]):
 - **`build()` validates the rest.** It validates each task's `eval_params` as its suite's `P`,
   which catches missing required params, and fills in each suite's criteria with them. It rejects
   two different suite classes with the same workflow type. Tasks with no suite, because none was
-  given and there is no default, fail with a `ValidationError` that names their IDs.
-- **The wire models stay with the workflow.** `ExperimentTask` and `AgentExperimentInput` live in
-  `evals/agent_experiment.py` beside the workflow that reads them, and only `AgentVariant` is
-  re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no static
-  checks; the web route validates them against published schemas, or else the suite does when it
-  runs.
+  given and there is no default, are named by ID. It also checks every task's handler and payload
+  against every variant's agent, and each variant's `start_data` against its own. All of it is
+  reported in one `ValueError`.
+- **The wire models stay with the workflow.** `ExperimentTask`, `ExperimentVariant` and
+  `AgentExperimentInput` live in `evals/agent_experiment.py` beside the workflow that reads them,
+  and none is re-exported from `temporal_agent_kit.evals`. Code that builds them by hand gets no
+  static checks; the web route validates them against published schemas, or else the suite does
+  when it runs.
 
 ## Results
 
@@ -428,15 +426,17 @@ anything starts.
 - **`POST /api/experiments`.** The request names the default suite by registry key as
   `default_eval_suite`, matching `AgentExperimentInput`. It is optional when every task names its
   own. A task's `eval_suite` is a registry key too, and its `eval_params` are checked against that
-  suite's params schema.
-  - Each suite's task queue comes from the registry, and the experiment runs on the default
-    suite's queue, or else the first task's suite's.
+  suite's params schema. Each variant names its `agent` by registry key.
+  - Each agent's and suite's task queue comes from the registry, and the experiment runs on the
+    default suite's queue, or else the first task's suite's.
   - An unknown task suite returns 404 `unknown_eval_suite`, and a retired one 409
     `eval_suite_retired`, as for the default.
-  - Params a schema refuses return 422 `invalid_eval_params`, naming each task and field.
+  - Everything the schemas refuse returns in one 422 `invalid_experiment`, naming each task or
+    variant and field. So does an agent that publishes no schema.
   - Two registered suites with one workflow type on different queues return 422
     `eval_suite_conflict`: one experiment's queue map can't route both.
-- **`POST /api/evals`.** Takes optional `params` for a stand-alone run, checked the same way.
+- **`POST /api/evals`.** Takes optional `params` for a stand-alone run, checked against the same
+  schema. Params it refuses return 422 `invalid_eval_params`.
 - **JSON Schema validation.** The routes validate with `jsonschema`, a direct dependency of the
   `ui` extra that serves them. JSON Schema counts `2.0` as an integer where the strict suite
   doesn't, so such a value passes the route and fails the suite's trials with `InvalidEvalParams`:
@@ -488,11 +488,11 @@ swe_bench_lite = (
   `AgentExperimentInput` when the experiment starts. The experiment's history then records exactly
   what ran, even if the catalog changes, and the workflow never looks anything up. Large sets
   (SWE-bench has thousands of tasks) need the repo's large-payload offload, or chunking.
-- **The agent's input is the gap.** A task's `handler` and `payload` must fit the agent being
-  tested, which typing doesn't cover. Cross-agent benchmarks probably need a task set to define a
-  standard input type, such as a coding task with repo, commit, and issue text, which agents opt
-  into handling. The registry already publishes agent schemas, so it could check that an agent
-  and a task set are compatible.
+- **The agent's input is the gap.** A task's `handler` and `payload` must fit every agent being
+  tested. `build()` and the web route check that before the experiment starts, but the agents
+  still have to share a handler. A benchmark for agents that share none needs a standard input type
+  in its task set, such as a coding task with repo, commit, and issue text, which agents opt into
+  handling.
 
 ## Alternatives considered
 

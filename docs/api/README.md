@@ -127,16 +127,23 @@ result's `usage` lists the evaluated turn's token totals by model.
 ## Run experiments
 
 `POST /api/experiments` starts an `AgentExperiment` on an eval suite's task queue, where
-`AgentKitPlugin` registers it beside the suite. Name the agent and the default suite by registry
-key:
+`AgentKitPlugin` registers it beside the suite. Name the default suite, and each variant's
+agent, by registry key:
 
 ```bash
 curl --fail-with-body http://localhost:8000/api/experiments \
   -H 'Content-Type: application/json' \
-  -d '{"agent":"openai-hello","default_eval_suite":"openai-hello-evals",
+  -d '{"default_eval_suite":"openai-hello-evals",
        "tasks":[{"id":"weather","handler":"ask","payload":{"text":"Weather in Paris?"}}],
-       "variants":[{"id":"default"}],"repetitions":2}'
+       "variants":[{"id":"default","agent":"openai-hello"}],"repetitions":2}'
 ```
+
+Variants can name different agents, to compare agent types on the same tasks. Before the experiment
+starts, the published schemas check every task's `handler` and `payload` against every variant's
+agent, each variant's `start_data` against its own, and each task's `eval_params` against its suite.
+Everything they refuse returns in one 422 (`invalid_experiment`), and so does an agent registered
+without a schema document. Rules a schema can't express, such as a custom Pydantic validator, are
+checked only when a trial runs.
 
 A task can name its own suite by registry key in `eval_suite`, and tune it with `eval_params`.
 Without a `default_eval_suite`, every task names its own. Each suite runs on the task queue it was
@@ -145,18 +152,16 @@ registered with, and the experiment on the default suite's queue, or else the fi
 ```bash
 curl --fail-with-body http://localhost:8000/api/experiments \
   -H 'Content-Type: application/json' \
-  -d '{"agent":"openai-hello","default_eval_suite":"openai-hello-evals",
+  -d '{"default_eval_suite":"openai-hello-evals",
        "tasks":[{"id":"brief","handler":"ask","payload":{"text":"Weather in Paris?"},
                  "eval_params":{"max_words":20}},
                 {"id":"refund","handler":"ask","payload":{"text":"Can I get a refund?"},
                  "eval_suite":"refund-evals"}],
-       "variants":[{"id":"default"}]}'
+       "variants":[{"id":"default","agent":"openai-hello"}]}'
 ```
 
-Each task's `eval_params` are checked against its suite's published params schema before the
-experiment starts; params it refuses return 422 (`invalid_eval_params`). Two suites with the same
-workflow type on different task queues cannot be used together, and return 422
-(`eval_suite_conflict`).
+Two suites with the same workflow type on different task queues cannot be used together, and return
+422 (`eval_suite_conflict`).
 
 `repetitions`, `max_concurrency` and `trial_timeout_seconds` default as in `AgentExperimentInput`,
 and `experiment_id` sets the workflow ID instead of a minted `agent-experiment-{uuid}`. An unknown
@@ -165,7 +170,7 @@ key returns 404 (`unknown_agent`, `unknown_eval_suite`), a retired one 409 (`age
 (`experiment_id_taken`).
 
 `GET /api/experiments` lists the experiments on the registered suites' task queues a page at a
-time, newest first, whoever started them, each with its `summary` (agent and suite workflow
+time, newest first, whoever started them, each with its `summary` (`agents` and suite workflow
 types and the number of tasks, variants and repetitions) from its memo, and its `stop`, with its
 `reason` and `requested_at`, when it was stopped.
 `GET /api/experiments/{workflow_id}` returns one with its `input`, and its

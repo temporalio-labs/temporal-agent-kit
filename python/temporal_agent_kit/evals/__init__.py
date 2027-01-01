@@ -7,7 +7,6 @@ from temporal_agent_kit.evals.agent_experiment import (
     STOP_EXPERIMENT_UPDATE,
     AgentExperiment,
     AgentExperimentResult,
-    AgentVariant,
     ExperimentSummary,
     StopExperimentAck,
     StopExperimentRequest,
@@ -48,7 +47,7 @@ from temporal_agent_kit.evals.eval_workflow import (
     Equals,
     EvalSuiteResult,
 )
-from temporal_agent_kit.evals.experiment_builder import ExperimentBuilder
+from temporal_agent_kit.evals.experiment_builder import AgentVariant, ExperimentBuilder
 from temporal_agent_kit.evals.evaluators import EvaluatorInput, EvaluatorResult
 from temporal_agent_kit.evals.suite_params import TRIAL_UUID, EvalSuiteParams, NoParams
 from temporal_agent_kit.evals.trajectory_activities import AgentTurn

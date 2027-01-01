@@ -1007,6 +1007,15 @@ def agent_handlers(cls: type) -> dict[str, _AcceptedHandler]:
     return discovered
 
 
+def agent_workflow_type(cls: type) -> str:
+    """The Workflow Type of an ``@agent.defn`` class. Raises ``TypeError`` for anything else."""
+    definition = workflow._Definition.from_class(cls)
+    # Eval suites and plain workflows have a definition too; only ``defn`` stamps handlers.
+    if definition is None or definition.name is None or not hasattr(cls, _HANDLERS_ATTR):
+        raise TypeError(f"{getattr(cls, '__qualname__', repr(cls))} is not an @agent.defn class")
+    return definition.name
+
+
 # ---------------------------------------------------------------------------
 # Agent lifecycle — @agent.init, the optional @agent.setup / @agent.teardown hooks, and the
 # @workflow.run that @agent.defn generates around them

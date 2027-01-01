@@ -3,7 +3,7 @@
 // and what each agent variant costs. Pure, so it can be tested without a DOM. Nothing here knows
 // an evaluator, task or agent variant by name.
 
-import type { AgentExperimentInput, AgentExperimentResult, AgentVariant, ExperimentTrialResult, ModelUsage, TrialScored, TrialUsage } from "$lib/api/types";
+import type { AgentExperimentInput, AgentExperimentResult, ExperimentTrialResult, ExperimentVariant, ModelUsage, TrialScored, TrialUsage } from "$lib/api/types";
 
 /** What counts as a trial's pass: the suite's verdict, or one check's outcome. */
 export type PassCriterion = { kind: "verdict" } | { kind: "check"; name: string };
@@ -624,6 +624,11 @@ export function pricingSources(result: AgentExperimentResult): string[] {
   return [...new Set(result.trials.flatMap((t) => usageOf(t)?.pricing ?? []))];
 }
 
+/** Each agent the variants run, by workflow type, once and in the variants' order. */
+export function agentsOf(variants: ExperimentVariant[]): string[] {
+  return [...new Set(variants.map((variant) => variant.agent))];
+}
+
 /** One top-level key of the agent variants' init data whose value is not the same in every one. */
 export interface VariantDifference {
   key: string;
@@ -633,7 +638,7 @@ export interface VariantDifference {
 
 /** The top-level init-data keys whose values differ between agent variants, in the order the
     variants first set them: what the experiment compares. A variant without init data sets none. */
-export function variantDifferences(variants: AgentVariant[]): VariantDifference[] {
+export function variantDifferences(variants: ExperimentVariant[]): VariantDifference[] {
   if (variants.length < 2) return [];
   const keys = [...new Set(variants.flatMap((variant) => Object.keys(variant.start_data ?? {})))];
   return keys.flatMap((key) => {

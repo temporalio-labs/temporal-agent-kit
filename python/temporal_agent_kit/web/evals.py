@@ -10,7 +10,7 @@ list one session's runs.
 from __future__ import annotations
 
 import uuid
-from typing import Literal, TypeGuard, get_args
+from typing import Any, Literal, TypeGuard, get_args
 
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -114,10 +114,16 @@ def eval_params_errors(suite: EvalSuiteDescriptor, params: dict[str, JsonValue])
     validates them again, strictly, when it runs."""
     if suite.params_schema is None:
         return [f"{suite.key!r} publishes no params schema"]
-    validator = Draft202012Validator(suite.params_schema)
+    return schema_errors(suite.params_schema, params)
+
+
+def schema_errors(schema: dict[str, Any], value: JsonValue) -> list[str]:
+    """Why ``value`` does not fit the JSON Schema ``schema``, in path order: empty when it does."""
     return [
         f"{error.json_path}: {error.message}"
-        for error in sorted(validator.iter_errors(params), key=lambda error: error.json_path)
+        for error in sorted(
+            Draft202012Validator(schema).iter_errors(value), key=lambda error: error.json_path
+        )
     ]
 
 
