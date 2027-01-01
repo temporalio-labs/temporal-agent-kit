@@ -290,6 +290,7 @@ class LifecycleProbeAgent:
         )
         self._data = data
         self._events: list[str] = []
+        self._child: str | None = None
 
     @agent.setup
     async def setup(self) -> None:
@@ -298,7 +299,20 @@ class LifecycleProbeAgent:
 
     @agent.teardown
     async def teardown(self) -> None:
+        if self._child:
+            await self._runner.stop_subagent(self._child)
+        if workflow.info().parent:
+            await workflow.sleep(1)  # Cleanup outlasts delivery of the close signal.
         self._events.append("teardown")
+
+    @agent.accepts(mid_turn=MidTurn.ENQUEUE)
+    async def launch(self, message: TextMessage) -> TextReply:
+        """Leave one child for teardown to stop."""
+        self._child = await self._runner.start_subagent(
+            "child", "LifecycleProbeAgent", workflow.info().task_queue
+        )
+        self._events.append("launched")
+        return TextReply(text=self._child)
 
     @agent.accepts(mid_turn=MidTurn.ENQUEUE)
     async def whoami(self, message: TextMessage) -> TextReply:
@@ -817,6 +831,28 @@ async def test_setup_runs_before_the_first_message_and_teardown_after_close(
         "whoami:Ada",
         "teardown",
     ]
+
+
+@pytest.mark.parametrize("already_closed", [False, True])
+async def test_teardown_can_stop_a_subagent(client_and_queue, already_closed):
+    client, task_queue = client_and_queue
+    parent = await _start_lifecycle(client, task_queue, AgentConfig())
+    await _send(parent, "launch", {"text": ""})
+    await _wait_for_events(parent, "setup", "launched")
+    status = await parent.query(AGENT_STATUS_QUERY, result_type=AgentStatus)
+    child = client.get_workflow_handle(status.subagents[0].workflow_id)
+    if already_closed:
+        await child.signal("close")
+        await asyncio.wait_for(child.result(), timeout=15)
+
+    await parent.signal("close")
+    await asyncio.wait_for(parent.result(), timeout=15)
+    assert (await child.describe()).status == WorkflowExecutionStatus.COMPLETED
+    assert await child.query(LifecycleProbeAgent.events) == ["setup", "teardown"]
+    assert not (await parent.query(AGENT_STATUS_QUERY, result_type=AgentStatus)).subagents
+    events = [item.data.event.type async for item in _subscribe_all(client, parent.id)]
+    assert events[-1] == AgentEventType.AGENT_CLOSED
+    assert AgentEventType.SUBAGENT_STOPPED not in events
 
 
 async def test_a_caller_that_knows_only_agentconfig_can_start_an_agent_with_optional_data(

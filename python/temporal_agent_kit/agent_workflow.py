@@ -1498,6 +1498,7 @@ class _SubagentInstance:
     handle: str
     workflow_id: str
     agent_key: str
+    child: workflow.ChildWorkflowHandle[Any, Any] | None = None
     last_consumed_offset: int = 0
     # FIFO gate: tickets handed out in call order; the holder whose ticket == _serving runs.
     _next_ticket: int = 0
@@ -2189,6 +2190,7 @@ class AgentWorkflowRunner:
                 "a handler) if that is not what you intended."
             )
         self._closed = False
+        self._in_teardown = False
         # Whether the ``TITLE_MEMO`` memo holds a title yet.
         self._titled = False
         # Observable state declared on the agent class with ``agent.state(...)``, keyed by
@@ -3226,7 +3228,11 @@ class AgentWorkflowRunner:
             # Exports the end of the session while ``teardown`` runs, however long that takes.
             self._exporter.request()
             if teardown is not None:
-                await teardown()
+                self._in_teardown = True
+                try:
+                    await teardown()
+                finally:
+                    self._in_teardown = False
             await self._exporter.finish()
 
         await self._start()
@@ -3489,7 +3495,7 @@ class AgentWorkflowRunner:
         child_config = (config if config is not None else AgentConfig()).model_copy(
             update={"agent_id": handle, "close_after_idle": timedelta(0)}
         )
-        await workflow.start_child_workflow(
+        child = await workflow.start_child_workflow(
             workflow_type,
             args=[child_config] if data is None else [child_config, data],
             id=workflow_id,
@@ -3515,7 +3521,7 @@ class AgentWorkflowRunner:
             #      run on every parent-exit path, including failure/cancellation.)
             parent_close_policy=workflow.ParentClosePolicy.TERMINATE,
         )
-        self._status.register_subagent(handle, workflow_id, agent_key)
+        self._status.register_subagent(handle, workflow_id, agent_key).child = child
         # Announce the subagent on this agent's stream (against the in-flight turn). The
         # ``workflow_id`` lets a consumer dynamically mount the subagent's own stream for a
         # consolidated view — subagent streams are never mirrored onto this one.
@@ -3530,9 +3536,36 @@ class AgentWorkflowRunner:
         Raises ``UnknownSubagent`` if ``handle`` isn't one this agent started. Resolves the
         handle to the child ``workflow_id``, sends it the harness ``close`` signal (the same one
         a human/UI uses), publishes :class:`SubagentStopped` (so a consumer can unmount its
-        stream), then deregisters so a later ``send_<function>`` to ``handle`` is rejected."""
+        stream), then deregisters so a later ``send_<function>`` to ``handle`` is rejected.
+
+        During teardown there is no turn to publish against. Give the child up to ten seconds
+        to finish its own cleanup before the parent exits and its close policy takes effect."""
         inst = self._status.subagent(handle)  # validate ownership (raises UnknownSubagent)
-        await workflow.get_external_workflow_handle(inst.workflow_id).signal("close")
+        teardown = self._in_teardown and not self._status.turn_active
+        try:
+            await workflow.get_external_workflow_handle(inst.workflow_id).signal("close")
+        except ApplicationError as exc:
+            if (
+                not teardown
+                or exc.type != "ExternalWorkflowExecutionNotFound"
+                or not workflow.patched("stop-subagent-during-teardown")
+            ):
+                raise
+            self._status.remove_subagent(handle)
+            return
+        # Check the marker after signaling: a stuck parent already recorded the signal.
+        if teardown and workflow.patched("stop-subagent-during-teardown"):
+            self._status.remove_subagent(handle)
+            if inst.child is not None and not inst.child.done():
+                try:
+                    await workflow.wait_condition(
+                        inst.child.done,
+                        timeout=timedelta(seconds=10),
+                        timeout_summary="stop_subagent",
+                    )
+                except TimeoutError:
+                    workflow.logger.warning("Timed out waiting for subagent %s to close", handle)
+            return
         self.publish(
             SubagentStopped(
                 subagent_id=inst.handle,
