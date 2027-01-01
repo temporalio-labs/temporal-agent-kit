@@ -246,10 +246,12 @@ def _build_tool(tool: ToolInput) -> Tool:
     ):
         return tool
     elif isinstance(tool, ShellToolInput):
+        # ShellTool requires an executor for a local environment and rejects one for a hosted one.
+        is_local = tool.environment is None or tool.environment["type"] == "local"
         return ShellTool(
             name=tool.name,
             environment=tool.environment,
-            executor=_noop_shell_executor,
+            executor=_noop_shell_executor if is_local else None,
         )
     elif isinstance(tool, ApplyPatchToolInput):
         return ApplyPatchTool(name=tool.name, editor=_NoopApplyPatchEditor())
