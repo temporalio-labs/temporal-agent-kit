@@ -19,7 +19,7 @@ import asyncio
 import contextvars
 import uuid
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import ValidationError
@@ -1471,6 +1471,53 @@ def test_protocol_types_use_concrete_annotations():
                 f"{cls.__name__}.{field_name} is a string annotation — "
                 f"agent_interface.py must not use `from __future__ import annotations`."
             )
+
+
+async def test_stop_subagent_when_child_already_closed(offline_build, monkeypatch):
+    runner = offline_build(AgentConfig())
+    runner._status.enqueue_message(
+        _Admission(AgentMessage(type="stop", payload={}), "turn-1", 1, "msg-1")
+    )
+    runner._status.open_next_turn()
+    inst = runner._status.register_subagent("abc", "child-wf", "sample")
+    signal = AsyncMock(
+        side_effect=ApplicationError("not found", type="ExternalWorkflowExecutionNotFound")
+    )
+    get_handle = MagicMock(return_value=MagicMock(signal=signal))
+    monkeypatch.setattr(workflow, "get_external_workflow_handle", get_handle)
+    monkeypatch.setattr(workflow, "patched", lambda _: True)
+
+    await runner.stop_subagent(inst.handle)
+
+    get_handle.assert_called_once_with(inst.workflow_id)
+    signal.assert_awaited_once_with("close")
+    assert runner._status.active_subagents() == []
+    runner._events.publish.assert_called_once()
+    stopped = runner._events.publish.call_args.args[0].event
+    assert stopped.type == AgentEventType.SUBAGENT_STOPPED
+    assert stopped.subagent_id == inst.handle
+    assert stopped.workflow_id == inst.workflow_id
+
+
+@pytest.mark.parametrize(
+    ("error_type", "patched"),
+    [("OtherError", True), ("ExternalWorkflowExecutionNotFound", False)],
+)
+async def test_stop_subagent_propagates_signal_error(
+    offline_build, monkeypatch, error_type, patched
+):
+    runner = offline_build(AgentConfig())
+    inst = runner._status.register_subagent("abc", "child-wf", "sample")
+    error = ApplicationError("signal failed", type=error_type)
+
+    child = MagicMock(signal=AsyncMock(side_effect=error))
+    monkeypatch.setattr(workflow, "get_external_workflow_handle", lambda _: child)
+    monkeypatch.setattr(workflow, "patched", lambda _: patched)
+    with pytest.raises(ApplicationError) as exc:
+        await runner.stop_subagent(inst.handle)
+    assert exc.value is error
+    assert runner._status.subagent(inst.handle) is inst
+    runner._events.publish.assert_not_called()
 
 
 def test_errored_subagent_turn_closes_bracket_on_actual_accepted_turn(offline_build):

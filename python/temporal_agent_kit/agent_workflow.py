@@ -3528,11 +3528,20 @@ class AgentWorkflowRunner:
         """Signal a subagent to close and drop it from the registry.
 
         Raises ``UnknownSubagent`` if ``handle`` isn't one this agent started. Resolves the
-        handle to the child ``workflow_id``, sends it the harness ``close`` signal (the same one
-        a human/UI uses), publishes :class:`SubagentStopped` (so a consumer can unmount its
-        stream), then deregisters so a later ``send_<function>`` to ``handle`` is rejected."""
+        handle to the child ``workflow_id`` and sends it the harness ``close`` signal. Even if the
+        child has already closed, publishes :class:`SubagentStopped` so a consumer can
+        unmount its stream and drops the handle from the registry."""
         inst = self._status.subagent(handle)  # validate ownership (raises UnknownSubagent)
-        await workflow.get_external_workflow_handle(inst.workflow_id).signal("close")
+        try:
+            await workflow.get_external_workflow_handle(inst.workflow_id).signal("close")
+        except ApplicationError as exc:
+            # Older histories surfaced the failed signal to the calling handler.
+            if exc.type != "ExternalWorkflowExecutionNotFound" or not workflow.patched(
+                "stop-already-closed-subagent"
+            ):
+                raise
+            self._forget_closed_subagent(inst)
+            return
         self.publish(
             SubagentStopped(
                 subagent_id=inst.handle,
